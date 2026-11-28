@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+.yarn/
+.npm/
+
+# Build / Tauri
+dist/
+dist-ssr/
+.vite/
+src-tauri/target/
+*.local
+
+# Rust
+target/
+**/*.rs.bk
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~
+
+# Logs / coverage
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+coverage/
+.nyc_output/
+
+# App runtime (never commit local library or machine config)
+data/
+data-path.txt
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Scratch may hold local notes; keep structure, ignore noise if any
+.scratch/**/tmp/
