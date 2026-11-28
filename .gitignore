@@ -1,51 +1,93 @@
-# Dependencies
+# --- Node / frontend ---
 node_modules/
 .pnpm-store/
 .yarn/
 .npm/
-
-# Build / Tauri
+.turbo/
+.parcel-cache/
+.vite/
 dist/
 dist-ssr/
-.vite/
-src-tauri/target/
 *.local
 
-# Rust
-target/
-**/*.rs.bk
+# Keep lockfiles in git (app, not a publishable library):
+# package-lock.json, pnpm-lock.yaml, yarn.lock
 
-# Env / secrets
+# --- Rust / Tauri ---
+# Cargo build output (workspace root or src-tauri)
+target/
+src-tauri/target/
+**/gen/schemas/
+*.rs.bk
+# Keep Cargo.lock in git for this application binary
+# Local cargo config / credentials
+.cargo/config.local.toml
+**/*.pdb
+
+# Tauri / installer artifacts
+src-tauri/WixTools/
+*.msi
+*.nsis
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*.exe
+!**/bin/**/*.exe
+
+# --- Env / secrets ---
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+credentials.json
+**/auth.json
 
-# IDE / OS
+# --- IDE / editor ---
 .idea/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
-.DS_Store
-Thumbs.db
-Desktop.ini
+!.vscode/tasks.json
+!.vscode/launch.json
+*.code-workspace
 *.swp
 *~
+.history/
 
-# Logs / coverage
+# --- OS ---
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# --- Logs / tests / coverage ---
+logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
 coverage/
 .nyc_output/
+playwright-report/
+test-results/
+blob-report/
 
-# App runtime (never commit local library or machine config)
+# --- AgentTools runtime (never commit) ---
+# Default library folder next to the app; user's real prompts/skills live here
 data/
 data-path.txt
+# Local SQLite search index / sync baseline dumps if ever placed in-repo
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
 
-# Scratch may hold local notes; keep structure, ignore noise if any
+# --- Local scratch noise (specs/tickets under .scratch/ ARE tracked) ---
 .scratch/**/tmp/
+.scratch/**/*.local.md
