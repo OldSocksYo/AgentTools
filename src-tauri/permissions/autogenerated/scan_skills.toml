@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-skills"
+description = "Enables the scan_skills command without any pre-configured scope."
+commands.allow = ["scan_skills"]
+
+[[permission]]
+identifier = "deny-scan-skills"
+description = "Denies the scan_skills command without any pre-configured scope."
+commands.deny = ["scan_skills"]

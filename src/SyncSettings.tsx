@@ -1,0 +1,348 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+
+export type SyncMode = "off" | "git" | "webdav";
+export type WebDavTier = "free" | "paid";
+
+type SyncSettingsView = {
+  mode: SyncMode;
+  statusLabel: string;
+  webdavUrl?: string;
+  webdavUsername?: string;
+  webdavTier?: WebDavTier;
+  webdavPassword?: string;
+};
+
+type Props = {
+  onClose: () => void;
+  onStatusChange: (statusLabel: string, mode: SyncMode, webdavUrl: string) => void;
+  onError: (message: string | null) => void;
+};
+
+/** Turn a keydown into a stable accelerator string (e.g. Ctrl+Shift+P). */
+function acceleratorFromKeydown(event: KeyboardEvent<HTMLElement>): string | null {
+  if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) {
+    return null;
+  }
+  const parts: string[] = [];
+  if (event.ctrlKey) {
+    parts.push("Ctrl");
+  }
+  if (event.altKey) {
+    parts.push("Alt");
+  }
+  if (event.shiftKey) {
+    parts.push("Shift");
+  }
+  if (event.metaKey) {
+    parts.push("Super");
+  }
+  // Global grab without a modifier is too aggressive; require at least one.
+  if (parts.length === 0) {
+    return null;
+  }
+  const key = codeToAcceleratorKey(event.code);
+  if (!key) {
+    return null;
+  }
+  parts.push(key);
+  return parts.join("+");
+}
+
+function codeToAcceleratorKey(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) {
+    return code.slice(3);
+  }
+  if (/^Digit[0-9]$/.test(code)) {
+    return code.slice(5);
+  }
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) {
+    return code;
+  }
+  const named: Record<string, string> = {
+    Space: "Space",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
+    Backquote: "`",
+  };
+  return named[code] ?? null;
+}
+
+const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
+  {
+    mode: "off",
+    title: "不同步",
+    description: "不访问网络。库只留在本机，直到你改选其他方式。",
+  },
+  {
+    mode: "git",
+    title: "Git",
+    description: "用本机 Git 同步库。远端与提交细节在选中后配置。",
+  },
+  {
+    mode: "webdav",
+    title: "WebDAV",
+    description: "用程序内 WebDAV 按文件同步。地址与账号在选中后配置。",
+  },
+];
+
+export default function SyncSettings({ onClose, onStatusChange, onError }: Props) {
+  const [mode, setMode] = useState<SyncMode>("off");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [webdavUrl, setWebdavUrl] = useState("");
+  const [webdavUsername, setWebdavUsername] = useState("");
+  const [webdavTier, setWebdavTier] = useState<WebDavTier>("free");
+  const [webdavPassword, setWebdavPassword] = useState("");
+  const [webdavSaving, setWebdavSaving] = useState(false);
+  const [hotkey, setHotkey] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [hotkeySaving, setHotkeySaving] = useState(false);
+  const recordRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [view, savedHotkey] = await Promise.all([
+          invoke<SyncSettingsView>("read_sync_settings"),
+          invoke<string>("read_hotkey"),
+        ]);
+        if (!cancelled) {
+          setMode(view.mode);
+          setWebdavUrl(view.webdavUrl ?? "");
+          setWebdavUsername(view.webdavUsername ?? "");
+          setWebdavTier(view.webdavTier ?? "free");
+          // Password is never echoed from the backend.
+          setWebdavPassword("");
+          setHotkey(savedHotkey);
+          onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "");
+          onError(null);
+          setLoading(false);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          onError(e instanceof Error ? e.message : String(e));
+          setLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [onError, onStatusChange]);
+
+  async function selectMode(next: SyncMode) {
+    if (saving || next === mode) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const view = await invoke<SyncSettingsView>("set_sync_mode", { mode: next });
+      setMode(view.mode);
+      setWebdavUrl(view.webdavUrl ?? webdavUrl);
+      setWebdavUsername(view.webdavUsername ?? webdavUsername);
+      setWebdavTier(view.webdavTier ?? webdavTier);
+      setWebdavPassword("");
+      onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? webdavUrl);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveWebdav(event: FormEvent) {
+    event.preventDefault();
+    if (webdavSaving) {
+      return;
+    }
+    setWebdavSaving(true);
+    try {
+      const view = await invoke<SyncSettingsView>("save_webdav_settings", {
+        input: {
+          url: webdavUrl.trim(),
+          username: webdavUsername.trim(),
+          tier: webdavTier,
+          password: webdavPassword,
+        },
+      });
+      setMode(view.mode);
+      setWebdavUrl(view.webdavUrl ?? "");
+      setWebdavUsername(view.webdavUsername ?? "");
+      setWebdavTier(view.webdavTier ?? "free");
+      setWebdavPassword("");
+      onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "");
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWebdavSaving(false);
+    }
+  }
+
+  async function saveRecordedHotkey(combo: string) {
+    if (hotkeySaving) {
+      return;
+    }
+    setHotkeySaving(true);
+    setRecording(false);
+    try {
+      const saved = await invoke<string>("set_hotkey", { hotkey: combo });
+      setHotkey(saved);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setHotkeySaving(false);
+    }
+  }
+
+  function onHotkeyKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (!recording || hotkeySaving) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const combo = acceleratorFromKeydown(event);
+    if (!combo) {
+      return;
+    }
+    void saveRecordedHotkey(combo);
+  }
+
+  return (
+    <section className="sync-settings" aria-label="设置">
+      <div className="sync-settings-header">
+        <h2 className="sync-settings-title">设置</h2>
+        <button type="button" className="sync-settings-close" onClick={onClose}>
+          关闭
+        </button>
+      </div>
+      {loading ? (
+        <p className="empty">读取中…</p>
+      ) : (
+        <>
+          <h3 className="settings-section-title">同步方式</h3>
+          <p className="sync-settings-lead">同一时刻只能选一种。顶栏只显示这台机器的状态。</p>
+          <fieldset className="sync-mode-list" disabled={saving || webdavSaving}>
+            <legend className="visually-hidden">同步方式</legend>
+            {OPTIONS.map((option) => {
+              const selected = mode === option.mode;
+              return (
+                <div key={option.mode} className="sync-mode-option">
+                  <label className={selected ? "sync-mode-label selected" : "sync-mode-label"}>
+                    <input
+                      type="radio"
+                      name="sync-mode"
+                      value={option.mode}
+                      checked={selected}
+                      onChange={() => void selectMode(option.mode)}
+                    />
+                    <span>{option.title}</span>
+                  </label>
+                  {selected ? <p className="sync-mode-description">{option.description}</p> : null}
+                </div>
+              );
+            })}
+          </fieldset>
+          {mode === "webdav" ? (
+            <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
+              <p className="webdav-warning">
+                用程序内 WebDAV 时，库不要放在网盘客户端正在同步的目录里。
+              </p>
+              <label className="webdav-field">
+                <span>地址</span>
+                <input
+                  type="url"
+                  value={webdavUrl}
+                  onChange={(e) => setWebdavUrl(e.target.value)}
+                  placeholder="https://dav.jianguoyun.com/dav/"
+                  autoComplete="off"
+                  required
+                />
+              </label>
+              <label className="webdav-field">
+                <span>账号</span>
+                <input
+                  type="text"
+                  value={webdavUsername}
+                  onChange={(e) => setWebdavUsername(e.target.value)}
+                  autoComplete="username"
+                  required
+                />
+              </label>
+              <label className="webdav-field">
+                <span>密码</span>
+                <input
+                  type="password"
+                  value={webdavPassword}
+                  onChange={(e) => setWebdavPassword(e.target.value)}
+                  placeholder="留空则不修改已保存的密码"
+                  autoComplete="new-password"
+                />
+              </label>
+              <fieldset className="webdav-tier">
+                <legend>档位</legend>
+                <label>
+                  <input
+                    type="radio"
+                    name="webdav-tier"
+                    checked={webdavTier === "free"}
+                    onChange={() => setWebdavTier("free")}
+                  />
+                  免费（600 次 / 30 分钟）
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="webdav-tier"
+                    checked={webdavTier === "paid"}
+                    onChange={() => setWebdavTier("paid")}
+                  />
+                  付费（1500 次 / 30 分钟）
+                </label>
+              </fieldset>
+              <button type="submit" className="webdav-save" disabled={webdavSaving}>
+                {webdavSaving ? "保存中…" : "保存 WebDAV 设置"}
+              </button>
+            </form>
+          ) : null}
+
+          <h3 className="settings-section-title">全局快捷键</h3>
+          <p className="sync-settings-lead">
+            未录制时不抢任何组合。点击下方按钮后按下组合键即可录制，并写入本机档案。
+          </p>
+          <div className="hotkey-record">
+            <p className="hotkey-current" aria-live="polite">
+              {hotkey ? `当前：${hotkey}` : "当前：未设置"}
+            </p>
+            <button
+              ref={recordRef}
+              type="button"
+              className={recording ? "hotkey-record-button recording" : "hotkey-record-button"}
+              disabled={hotkeySaving}
+              onClick={() => {
+                setRecording(true);
+                recordRef.current?.focus();
+              }}
+              onKeyDown={onHotkeyKeyDown}
+              onBlur={() => setRecording(false)}
+            >
+              {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

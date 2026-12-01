@@ -1,0 +1,769 @@
+//! Register Agents on this machine and read-only scan their skill slots.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::open::{
+    canonicalize_or_absolute, load_profile, save_profile, OpenError, OpenPaths,
+};
+use crate::profile::{RegisteredAgent, RegisteredSlot};
+
+/// Built-in preset definitions. Paths are relative to the injected home directory.
+#[derive(Debug, Clone, Copy)]
+struct PresetDef {
+    id: &'static str,
+    display_name: &'static str,
+    /// Relative to home.
+    slot_rel: &'static str,
+    /// Another preset agent id whose slots this agent also loads at runtime.
+    also_reads: Option<&'static str>,
+}
+
+const PRESETS: &[PresetDef] = &[
+    PresetDef {
+        id: "cursor",
+        display_name: "Cursor",
+        slot_rel: ".cursor/skills",
+        also_reads: Some("general"),
+    },
+    PresetDef {
+        id: "general",
+        display_name: "通用 Agent",
+        slot_rel: ".agents/skills",
+        also_reads: None,
+    },
+    PresetDef {
+        id: "claude",
+        display_name: "Claude Code",
+        slot_rel: ".claude/skills",
+        also_reads: None,
+    },
+    PresetDef {
+        id: "codex",
+        display_name: "Codex",
+        slot_rel: ".codex/skills",
+        also_reads: None,
+    },
+];
+
+fn preset_by_id(id: &str) -> Option<&'static PresetDef> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+/// A preset whose slot directory exists and is non-empty — offered for registration.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetOffer {
+    pub id: String,
+    pub display_name: String,
+    pub slot_path: String,
+    pub writable: bool,
+    /// When set, UI can show that this agent also loads another agent's slots.
+    pub also_reads_agent_id: Option<String>,
+}
+
+/// Input for registering a preset or a custom Agent.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRegistration {
+    pub id: String,
+    pub display_name: String,
+    pub slot_path: String,
+    /// true = 可管理, false = 只读.
+    pub writable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillPage {
+    pub agents: Vec<AgentScan>,
+    pub preset_offers: Vec<PresetOffer>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentScan {
+    pub id: String,
+    pub display_name: String,
+    pub slots: Vec<SlotScan>,
+    /// e.g. "还会读取通用 Agent" for Cursor.
+    pub also_reads_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotScan {
+    pub path: String,
+    pub writable: bool,
+    pub groups: Vec<SkillGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillGroup {
+    /// `localOnly`, `external`, `notInstalled`, `consistent`, or `modified`.
+    pub source: String,
+    pub folded_by_default: bool,
+    pub skills: Vec<SkillEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEntry {
+    pub name: String,
+    pub also_read_collision: bool,
+    pub in_library: bool,
+    pub expected_agents: Vec<String>,
+    pub expected_machines: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillsLockFile {
+    #[serde(default)]
+    skills: Vec<String>,
+}
+
+/// Preset directories that exist under `home` and already contain at least one entry.
+/// Empty or missing directories are omitted. Does not write the machine profile.
+pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
+    let mut offers = Vec::new();
+    for preset in PRESETS {
+        let slot = home.join(preset.slot_rel);
+        if !dir_has_entries(&slot) {
+            continue;
+        }
+        let slot_path = match canonicalize_or_absolute(&slot) {
+            Ok(p) => p.to_string_lossy().into_owned(),
+            Err(_) => slot.to_string_lossy().into_owned(),
+        };
+        offers.push(PresetOffer {
+            id: preset.id.to_string(),
+            display_name: preset.display_name.to_string(),
+            slot_path,
+            writable: true,
+            also_reads_agent_id: preset.also_reads.map(|s| s.to_string()),
+        });
+    }
+    offers
+}
+
+/// Persist an Agent (preset or custom) into the machine profile.
+pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Result<(), OpenError> {
+    let id = registration.id.trim();
+    let display_name = registration.display_name.trim();
+    let slot_path_raw = registration.slot_path.trim();
+    if id.is_empty() {
+        return Err(OpenError::ProfileWrite("agent id is required".into()));
+    }
+    if display_name.is_empty() {
+        return Err(OpenError::ProfileWrite("display name is required".into()));
+    }
+    if slot_path_raw.is_empty() {
+        return Err(OpenError::ProfileWrite("slot path is required".into()));
+    }
+
+    let absolute = canonicalize_or_absolute(Path::new(slot_path_raw))?;
+    let absolute_str = absolute.to_string_lossy().into_owned();
+
+    let mut profile = load_profile(&paths.config_dir)?;
+    if let Some(existing) = profile.agents.iter_mut().find(|a| a.id == id) {
+        existing.display_name = display_name.to_string();
+        if let Some(slot) = existing.slots.iter_mut().find(|s| paths_equal(&s.path, &absolute_str))
+        {
+            slot.writable = registration.writable;
+        } else {
+            existing.slots.push(RegisteredSlot {
+                path: absolute_str,
+                writable: registration.writable,
+            });
+        }
+    } else {
+        profile.agents.push(RegisteredAgent {
+            id: id.to_string(),
+            display_name: display_name.to_string(),
+            slots: vec![RegisteredSlot {
+                path: absolute_str,
+                writable: registration.writable,
+            }],
+        });
+    }
+
+    save_profile(&paths.config_dir, &profile)
+}
+
+/// Read-only scan of registered slots. Optional `name_query` filters skill names
+/// (case-insensitive substring). Does not create, modify, or delete slot files.
+pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<SkillPage, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let query = name_query.trim().to_ascii_lowercase();
+    let library = Path::new(&profile.library_path);
+    let expected = crate::skill::load_expected_install(library)?;
+    let library_names: HashSet<String> = crate::skill::list_library_skill_names(library)?
+        .into_iter()
+        .collect();
+    let mut library_hashes: HashMap<String, String> = HashMap::new();
+    for name in &library_names {
+        let hash = crate::skill::content_hash(&library.join("skills").join(name))?;
+        library_hashes.insert(name.clone(), hash);
+    }
+
+    // Map agent id -> skill names present in its slots (before filter), for also-read collisions.
+    let mut names_by_agent: HashMap<String, HashSet<String>> = HashMap::new();
+    for agent in &profile.agents {
+        let mut names = HashSet::new();
+        for slot in &agent.slots {
+            for name in list_skill_names(Path::new(&slot.path))? {
+                names.insert(name);
+            }
+        }
+        names_by_agent.insert(agent.id.clone(), names);
+    }
+
+    let mut agents = Vec::new();
+    for agent in &profile.agents {
+        let also_reads_id = preset_by_id(&agent.id).and_then(|p| p.also_reads);
+        let also_reads_note = also_reads_id.map(|other_id| {
+            let other_name = preset_by_id(other_id)
+                .map(|p| p.display_name)
+                .unwrap_or(other_id);
+            format!("还会读取{other_name}")
+        });
+
+        let collision_names: HashSet<String> = match also_reads_id {
+            Some(other_id) => {
+                let mine = names_by_agent.get(&agent.id);
+                let theirs = names_by_agent.get(other_id);
+                match (mine, theirs) {
+                    (Some(a), Some(b)) => a.intersection(b).cloned().collect(),
+                    _ => HashSet::new(),
+                }
+            }
+            None => {
+                // Skills on an agent that others also-read: mark when that peer is registered.
+                let mut set = HashSet::new();
+                for peer in &profile.agents {
+                    if let Some(p) = preset_by_id(&peer.id) {
+                        if p.also_reads == Some(agent.id.as_str()) {
+                            if let (Some(a), Some(b)) =
+                                (names_by_agent.get(&agent.id), names_by_agent.get(&peer.id))
+                            {
+                                set.extend(a.intersection(b).cloned());
+                            }
+                        }
+                    }
+                }
+                set
+            }
+        };
+
+        let mut slots = Vec::new();
+        for slot in &agent.slots {
+            let scanned = scan_slot(
+                Path::new(&slot.path),
+                &query,
+                &collision_names,
+                &agent.id,
+                &profile.machine_name,
+                &expected,
+                &library_names,
+                &library_hashes,
+            )?;
+            slots.push(SlotScan {
+                path: slot.path.clone(),
+                writable: slot.writable,
+                groups: scanned,
+            });
+        }
+
+        agents.push(AgentScan {
+            id: agent.id.clone(),
+            display_name: agent.display_name.clone(),
+            slots,
+            also_reads_note,
+        });
+    }
+
+    Ok(SkillPage {
+        agents,
+        preset_offers: preset_offers(home),
+    })
+}
+
+fn dir_has_entries(path: &Path) -> bool {
+    let Ok(mut entries) = fs::read_dir(path) else {
+        return false;
+    };
+    entries.next().is_some()
+}
+
+fn paths_equal(a: &str, b: &str) -> bool {
+    Path::new(a) == Path::new(b)
+        || a.replace('/', "\\").eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
+fn list_skill_names(slot: &Path) -> Result<BTreeSet<String>, OpenError> {
+    let mut names = BTreeSet::new();
+    if !slot.is_dir() {
+        return Ok(names);
+    }
+    for entry in fs::read_dir(slot)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.join("SKILL.md").is_file() {
+            names.insert(name.to_string());
+        }
+    }
+    Ok(names)
+}
+
+fn load_lock_names(slot: &Path) -> HashSet<String> {
+    let lock_path = slot.join("skills-lock.json");
+    let Ok(text) = fs::read_to_string(&lock_path) else {
+        return HashSet::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<SkillsLockFile>(&text) else {
+        return HashSet::new();
+    };
+    parsed.skills.into_iter().collect()
+}
+
+fn scan_slot(
+    slot: &Path,
+    query: &str,
+    collision_names: &HashSet<String>,
+    agent_id: &str,
+    machine_name: &str,
+    expected: &[crate::skill::ExpectedSkill],
+    library_names: &HashSet<String>,
+    library_hashes: &HashMap<String, String>,
+) -> Result<Vec<SkillGroup>, OpenError> {
+    let lock_names = load_lock_names(slot);
+    let mut local_only = Vec::new();
+    let mut external = Vec::new();
+    let mut consistent = Vec::new();
+    let mut modified = Vec::new();
+    let mut not_installed = Vec::new();
+    let mut on_slot: HashSet<String> = HashSet::new();
+
+    if slot.is_dir() {
+        for entry in fs::read_dir(slot)? {
+            let entry = entry?;
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                continue;
+            };
+            if name.starts_with(".agenttools-") {
+                continue;
+            }
+            if !path.join("SKILL.md").is_file() {
+                continue;
+            }
+            on_slot.insert(name.clone());
+            if !query.is_empty() && !name.to_ascii_lowercase().contains(query) {
+                continue;
+            }
+            let expected_row = crate::skill::expected_for(expected, &name);
+            let entry = SkillEntry {
+                also_read_collision: collision_names.contains(&name),
+                name: name.clone(),
+                in_library: library_names.contains(&name),
+                expected_agents: expected_row
+                    .map(|e| e.agents.clone())
+                    .unwrap_or_default(),
+                expected_machines: expected_row
+                    .map(|e| e.machines.clone())
+                    .unwrap_or_default(),
+            };
+            if lock_names.contains(&name) {
+                external.push(entry);
+            } else if library_names.contains(&name) {
+                let slot_hash = crate::skill::content_hash(&path)?;
+                let lib_hash = library_hashes.get(&name).map(String::as_str).unwrap_or("");
+                if slot_hash == lib_hash {
+                    consistent.push(entry);
+                } else {
+                    modified.push(entry);
+                }
+            } else {
+                local_only.push(entry);
+            }
+        }
+    }
+
+    for row in expected {
+        if !crate::skill::is_expected_on_machine(row, agent_id, machine_name) {
+            continue;
+        }
+        if on_slot.contains(&row.name) {
+            continue;
+        }
+        if !library_names.contains(&row.name) {
+            continue;
+        }
+        if !query.is_empty() && !row.name.to_ascii_lowercase().contains(query) {
+            continue;
+        }
+        not_installed.push(SkillEntry {
+            name: row.name.clone(),
+            also_read_collision: collision_names.contains(&row.name),
+            in_library: true,
+            expected_agents: row.agents.clone(),
+            expected_machines: row.machines.clone(),
+        });
+    }
+
+    local_only.sort_by(|a, b| a.name.cmp(&b.name));
+    external.sort_by(|a, b| a.name.cmp(&b.name));
+    consistent.sort_by(|a, b| a.name.cmp(&b.name));
+    modified.sort_by(|a, b| a.name.cmp(&b.name));
+    not_installed.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(vec![
+        SkillGroup {
+            source: "notInstalled".to_string(),
+            folded_by_default: false,
+            skills: not_installed,
+        },
+        SkillGroup {
+            source: "modified".to_string(),
+            folded_by_default: false,
+            skills: modified,
+        },
+        SkillGroup {
+            source: "consistent".to_string(),
+            folded_by_default: true,
+            skills: consistent,
+        },
+        SkillGroup {
+            source: "localOnly".to_string(),
+            folded_by_default: true,
+            skills: local_only,
+        },
+        SkillGroup {
+            source: "external".to_string(),
+            folded_by_default: true,
+            skills: external,
+        },
+    ])
+}
+
+/// Collect every regular file under `root` with its bytes (for read-only scan tests).
+#[cfg(test)]
+fn snapshot_tree_bytes(
+    root: &Path,
+) -> Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>, OpenError> {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    let mut map = BTreeMap::new();
+    if !root.exists() {
+        return Ok(map);
+    }
+    fn walk(dir: &Path, map: &mut BTreeMap<PathBuf, Vec<u8>>) -> Result<(), OpenError> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, map)?;
+            } else if path.is_file() {
+                map.insert(path.clone(), fs::read(&path)?);
+            }
+        }
+        Ok(())
+    }
+    walk(root, &mut map)?;
+    Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::MachineProfile;
+    use std::io::Write;
+
+    fn write_skill(slot: &Path, name: &str, body: &str) {
+        let dir = slot.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), body).unwrap();
+    }
+
+    fn open_paths_in(config: &Path, program: &Path) -> OpenPaths {
+        OpenPaths {
+            config_dir: config.to_path_buf(),
+            program_dir: program.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn preset_offers_only_nonempty_existing_dirs() {
+        let home = tempfile::tempdir().unwrap();
+        // Cursor: has content → offered
+        write_skill(&home.path().join(".cursor/skills"), "a", "# a\n");
+        // General: has content → offered
+        write_skill(&home.path().join(".agents/skills"), "b", "# b\n");
+        // Claude: empty dir → not offered
+        fs::create_dir_all(home.path().join(".claude/skills")).unwrap();
+        // Codex: missing → not offered
+        // Bundled editor skills must never be a preset
+        write_skill(&home.path().join(".cursor/skills-cursor"), "bundled", "# x\n");
+
+        let offers = preset_offers(home.path());
+        let ids: Vec<_> = offers.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, vec!["cursor", "general"]);
+        assert!(offers.iter().any(|o| o.also_reads_agent_id.as_deref() == Some("general")));
+    }
+
+    #[test]
+    fn custom_register_then_scan_keeps_readonly_and_sees_skill() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "mine", "# mine\n");
+
+        // Seed profile with machine fields so register does not drop them.
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: program.path().join("data").to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "custom-1".into(),
+                display_name: "My Tool".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: false,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        assert_eq!(page.agents.len(), 1);
+        assert_eq!(page.agents[0].display_name, "My Tool");
+        assert_eq!(page.agents[0].slots.len(), 1);
+        assert!(!page.agents[0].slots[0].writable);
+
+        let local = page.agents[0].slots[0]
+            .groups
+            .iter()
+            .find(|g| g.source == "localOnly")
+            .unwrap();
+        assert_eq!(local.skills.len(), 1);
+        assert_eq!(local.skills[0].name, "mine");
+        assert!(local.folded_by_default);
+
+        // machine_name / library_path preserved
+        let saved = load_profile(config.path()).unwrap();
+        assert_eq!(saved.machine_name, "box");
+        assert_eq!(saved.library_path, profile.library_path);
+    }
+
+    #[test]
+    fn lock_file_names_are_external_others_local_only() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "locked", "# locked\n");
+        write_skill(slot.path(), "local", "# local\n");
+        fs::write(
+            slot.path().join("skills-lock.json"),
+            r#"{"skills":["locked"]}"#,
+        )
+        .unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "x".into(),
+                display_name: "X".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let groups = &page.agents[0].slots[0].groups;
+        let external = groups.iter().find(|g| g.source == "external").unwrap();
+        let local = groups.iter().find(|g| g.source == "localOnly").unwrap();
+        assert_eq!(external.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["locked"]);
+        assert_eq!(local.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["local"]);
+        assert!(external.folded_by_default);
+        assert!(local.folded_by_default);
+    }
+
+    #[test]
+    fn scan_does_not_change_slot_bytes() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "s", "# s\n");
+        let mut lock = fs::File::create(slot.path().join("skills-lock.json")).unwrap();
+        lock.write_all(br#"{"skills":[]}"#).unwrap();
+
+        let before = snapshot_tree_bytes(slot.path()).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "y".into(),
+                display_name: "Y".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let _ = scan_skills(&paths, home.path(), "").unwrap();
+        let after = snapshot_tree_bytes(slot.path()).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn cursor_also_reads_and_collision_mark() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+
+        let cursor_slot = home.path().join(".cursor/skills");
+        let general_slot = home.path().join(".agents/skills");
+        write_skill(&cursor_slot, "shared", "# c\n");
+        write_skill(&cursor_slot, "only-cursor", "# oc\n");
+        write_skill(&general_slot, "shared", "# g\n");
+        write_skill(&general_slot, "only-general", "# og\n");
+
+        let paths = open_paths_in(config.path(), program.path());
+        for offer in preset_offers(home.path()) {
+            register_agent(
+                &paths,
+                AgentRegistration {
+                    id: offer.id,
+                    display_name: offer.display_name,
+                    slot_path: offer.slot_path,
+                    writable: offer.writable,
+                },
+            )
+            .unwrap();
+        }
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let cursor = page.agents.iter().find(|a| a.id == "cursor").unwrap();
+        let general = page.agents.iter().find(|a| a.id == "general").unwrap();
+        assert_eq!(cursor.also_reads_note.as_deref(), Some("还会读取通用 Agent"));
+        assert!(general.also_reads_note.is_none());
+
+        let cursor_skills: Vec<_> = cursor.slots[0]
+            .groups
+            .iter()
+            .flat_map(|g| g.skills.iter())
+            .collect();
+        let shared_c = cursor_skills.iter().find(|s| s.name == "shared").unwrap();
+        let only_c = cursor_skills.iter().find(|s| s.name == "only-cursor").unwrap();
+        assert!(shared_c.also_read_collision);
+        assert!(!only_c.also_read_collision);
+
+        let general_skills: Vec<_> = general.slots[0]
+            .groups
+            .iter()
+            .flat_map(|g| g.skills.iter())
+            .collect();
+        let shared_g = general_skills.iter().find(|s| s.name == "shared").unwrap();
+        assert!(shared_g.also_read_collision);
+    }
+
+    #[test]
+    fn scan_only_registered_slots_not_project_skills() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let registered = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        write_skill(registered.path(), "reg", "# r\n");
+        write_skill(&project.path().join("repo/.cursor/skills"), "proj", "# p\n");
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "only".into(),
+                display_name: "Only".into(),
+                slot_path: registered.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let names: Vec<_> = page.agents[0].slots[0]
+            .groups
+            .iter()
+            .flat_map(|g| g.skills.iter().map(|s| s.name.as_str()))
+            .collect();
+        assert_eq!(names, vec!["reg"]);
+        assert!(!names.contains(&"proj"));
+    }
+
+    #[test]
+    fn name_filter_narrows_current_slot_skills() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "alpha", "# a\n");
+        write_skill(slot.path(), "beta", "# b\n");
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "f".into(),
+                display_name: "F".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "alp").unwrap();
+        let names: Vec<_> = page.agents[0].slots[0]
+            .groups
+            .iter()
+            .flat_map(|g| g.skills.iter().map(|s| s.name.clone()))
+            .collect();
+        assert_eq!(names, vec!["alpha"]);
+    }
+
+    #[test]
+    fn open_app_does_not_auto_register_presets() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        write_skill(&home.path().join(".cursor/skills"), "a", "# a\n");
+
+        let paths = open_paths_in(config.path(), program.path());
+        let _ = crate::open_app(&paths).unwrap();
+        let profile = load_profile(config.path()).unwrap();
+        assert!(profile.agents.is_empty());
+        // Offers still available for the UI
+        assert!(!preset_offers(home.path()).is_empty());
+    }
+}

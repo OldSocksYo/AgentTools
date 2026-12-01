@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-copy-skills-overwrite"
+description = "Enables the copy_skills_overwrite command without any pre-configured scope."
+commands.allow = ["copy_skills_overwrite"]
+
+[[permission]]
+identifier = "deny-copy-skills-overwrite"
+description = "Denies the copy_skills_overwrite command without any pre-configured scope."
+commands.deny = ["copy_skills_overwrite"]

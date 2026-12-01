@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-due-sync"
+description = "Enables the run_due_sync command without any pre-configured scope."
+commands.allow = ["run_due_sync"]
+
+[[permission]]
+identifier = "deny-run-due-sync"
+description = "Denies the run_due_sync command without any pre-configured scope."
+commands.deny = ["run_due_sync"]

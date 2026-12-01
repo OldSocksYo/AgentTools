@@ -1,0 +1,27 @@
+[package]
+name = "agenttools"
+version = "0.1.0"
+description = "AgentTools desktop shell"
+authors = ["AgentTools"]
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "agenttools_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+agenttools-core = { workspace = true }
+arboard = { workspace = true }
+chrono = "0.4"
+dirs = { workspace = true }
+keyring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+ureq = { workspace = true }

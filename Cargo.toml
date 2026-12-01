@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/agenttools-core",
+    "src-tauri",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+agenttools-core = { path = "crates/agenttools-core" }
+arboard = "3"
+dirs = "6"
+keyring = "3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+toml = "0.8"
+ureq = "2"

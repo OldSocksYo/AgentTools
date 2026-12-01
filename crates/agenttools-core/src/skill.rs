@@ -1,0 +1,2203 @@
+//! Import a single skill into the library, set expected install, and install into slots.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::open::{canonicalize_or_absolute, load_profile, OpenError, OpenPaths};
+use crate::profile::MachineProfile;
+
+const EXPECTED_INSTALL_FILE: &str = "expected-install.toml";
+
+/// One skill's expected-install row. No absolute paths.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExpectedSkill {
+    pub name: String,
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub machines: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+struct ExpectedInstallDoc {
+    #[serde(default)]
+    skill: Vec<ExpectedSkill>,
+}
+
+/// Copy one skill directory from a slot into the library and write expected install.
+/// One skill name per call — there is no bulk-import API.
+pub fn import_skill(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+    agent_ids: &[String],
+) -> Result<(), OpenError> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        return Err(OpenError::Skill("skill name is required".into()));
+    }
+    if skill_name.contains(['/', '\\']) || skill_name == "." || skill_name == ".." {
+        return Err(OpenError::Skill("invalid skill name".into()));
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+
+    let source = Path::new(slot_path.trim()).join(skill_name);
+    if !source.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "skill `{skill_name}` not found in slot"
+        )));
+    }
+
+    let dest = library.join("skills").join(skill_name);
+    if dest.exists() {
+        fs::remove_dir_all(&dest)?;
+    }
+    copy_dir_all(&source, &dest)?;
+
+    upsert_expected(
+        &library,
+        skill_name,
+        agent_ids,
+        &[], // import: no machine filter — every PC with those Agents
+    )?;
+    Ok(())
+}
+
+/// Replace expected install for one skill. Agent ids and optional machine names only.
+pub fn set_expected_install(
+    paths: &OpenPaths,
+    skill_name: &str,
+    agent_ids: &[String],
+    machines: &[String],
+) -> Result<(), OpenError> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        return Err(OpenError::Skill("skill name is required".into()));
+    }
+    for id in agent_ids {
+        if id.contains(['/', '\\']) || Path::new(id).is_absolute() {
+            return Err(OpenError::Skill(
+                "expected install must not contain absolute paths".into(),
+            ));
+        }
+    }
+    for m in machines {
+        if m.contains(['/', '\\']) || Path::new(m).is_absolute() {
+            return Err(OpenError::Skill(
+                "expected install must not contain absolute paths".into(),
+            ));
+        }
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if !library.join("skills").join(skill_name).join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "library has no skill `{skill_name}`"
+        )));
+    }
+
+    upsert_expected(&library, skill_name, agent_ids, machines)
+}
+
+/// Write library body into a slot. Temp directory first, then rename into place.
+/// On rename/replace failure the temp directory is left and named in the error.
+pub fn install_skill(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+) -> Result<(), OpenError> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        return Err(OpenError::Skill("skill name is required".into()));
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    let source = library.join("skills").join(skill_name);
+    if !source.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "library has no skill `{skill_name}`"
+        )));
+    }
+
+    let slot = PathBuf::from(slot_path.trim());
+    let slot_abs = canonicalize_or_absolute(&slot)?;
+    let slot_str = slot_abs.to_string_lossy();
+
+    let mut found = false;
+    let mut writable = false;
+    for agent in &profile.agents {
+        for s in &agent.slots {
+            if paths_equal(&s.path, &slot_str) || paths_equal(&s.path, slot_path.trim()) {
+                found = true;
+                writable = s.writable;
+                break;
+            }
+        }
+        if found {
+            break;
+        }
+    }
+    if !found {
+        return Err(OpenError::Skill("slot is not registered".into()));
+    }
+    if !writable {
+        return Err(OpenError::Skill("slot is read-only".into()));
+    }
+
+    fs::create_dir_all(&slot_abs)?;
+    let target = slot_abs.join(skill_name);
+    let stamp = unique_stamp();
+    let temp = slot_abs.join(format!(".agenttools-tmp-{skill_name}-{stamp}"));
+
+    if temp.exists() {
+        fs::remove_dir_all(&temp)?;
+    }
+    copy_dir_all(&source, &temp)?;
+
+    let temp_display = temp.to_string_lossy().into_owned();
+
+    if target.exists() {
+        let backup = slot_abs.join(format!(".agenttools-bak-{skill_name}-{stamp}"));
+        if let Err(e) = fs::rename(&target, &backup) {
+            return Err(OpenError::Skill(format!(
+                "could not move existing skill aside ({e}); temporary directory left at {temp_display}"
+            )));
+        }
+        if let Err(e) = fs::rename(&temp, &target) {
+            let _ = fs::rename(&backup, &target);
+            return Err(OpenError::Skill(format!(
+                "could not rename install into place ({e}); temporary directory left at {temp_display}"
+            )));
+        }
+        let _ = fs::remove_dir_all(&backup);
+    } else if let Err(e) = fs::rename(&temp, &target) {
+        return Err(OpenError::Skill(format!(
+            "could not rename install into place ({e}); temporary directory left at {temp_display}"
+        )));
+    }
+
+    Ok(())
+}
+
+pub(crate) fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>, OpenError> {
+    let path = library.join(EXPECTED_INSTALL_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&path)?;
+    let doc: ExpectedInstallDoc =
+        toml::from_str(&text).map_err(|e| OpenError::Skill(e.to_string()))?;
+    Ok(doc.skill)
+}
+
+pub(crate) fn expected_for<'a>(
+    entries: &'a [ExpectedSkill],
+    skill_name: &str,
+) -> Option<&'a ExpectedSkill> {
+    entries.iter().find(|e| e.name == skill_name)
+}
+
+/// Empty `machines` means every computer that registered the Agent.
+pub(crate) fn is_expected_on_machine(
+    entry: &ExpectedSkill,
+    agent_id: &str,
+    machine_name: &str,
+) -> bool {
+    if !entry.agents.iter().any(|a| a == agent_id) {
+        return false;
+    }
+    if entry.machines.is_empty() {
+        return true;
+    }
+    entry.machines.iter().any(|m| m == machine_name)
+}
+
+pub(crate) fn list_library_skill_names(library: &Path) -> Result<Vec<String>, OpenError> {
+    let skills_dir = library.join("skills");
+    let mut names = Vec::new();
+    if !skills_dir.is_dir() {
+        return Ok(names);
+    }
+    for entry in fs::read_dir(&skills_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.join("SKILL.md").is_file() {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Content hash: LF newlines, `/` relative paths, sorted; ignore junk names.
+/// Hash fields inside `skills-lock.json` are stripped before hashing.
+pub(crate) fn content_hash(skill_dir: &Path) -> Result<String, OpenError> {
+    let files = collect_compare_files(skill_dir)?;
+    let mut hasher = Sha256::new();
+    for (rel, bytes) in files {
+        hasher.update(rel.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(&bytes);
+        hasher.update([0u8]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Relative paths whose prepared content differs between library and slot.
+/// Does not write. Paths use `/`, sorted.
+pub fn list_skill_diff_files(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+) -> Result<Vec<String>, OpenError> {
+    let (library_dir, slot_dir) = resolve_both_skill_dirs(paths, slot_path, skill_name)?;
+    let library_files = collect_compare_files(&library_dir)?;
+    let slot_files = collect_compare_files(&slot_dir)?;
+
+    let mut names: BTreeMap<String, ()> = BTreeMap::new();
+    for key in library_files.keys().chain(slot_files.keys()) {
+        names.insert(key.clone(), ());
+    }
+
+    let mut diff = Vec::new();
+    for rel in names.keys() {
+        let left = library_files.get(rel).map(Vec::as_slice).unwrap_or(&[]);
+        let right = slot_files.get(rel).map(Vec::as_slice).unwrap_or(&[]);
+        if left != right {
+            diff.push(rel.clone());
+        }
+    }
+    Ok(diff)
+}
+
+/// One file's library text (left) and slot text (right). Does not write.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillDiffSides {
+    pub relative_path: String,
+    pub library_text: String,
+    pub slot_text: String,
+}
+
+/// Read library and slot bodies for one relative path. Does not write.
+pub fn read_skill_diff_file(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+    relative_path: &str,
+) -> Result<SkillDiffSides, OpenError> {
+    let relative_path = relative_path.trim().replace('\\', "/");
+    validate_relative_path(&relative_path)?;
+    let (library_dir, slot_dir) = resolve_both_skill_dirs(paths, slot_path, skill_name)?;
+
+    let library_text = read_side_text(&library_dir, &relative_path)?;
+    let slot_text = read_side_text(&slot_dir, &relative_path)?;
+    Ok(SkillDiffSides {
+        relative_path,
+        library_text,
+        slot_text,
+    })
+}
+
+/// Replace the slot copy with the library body. Explicit only — scan/diff never call this.
+pub fn overwrite_from_library(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+) -> Result<(), OpenError> {
+    install_skill(paths, slot_path, skill_name)
+}
+
+/// Replace the library body with the slot copy. Explicit only — scan/diff never call this.
+pub fn adopt_from_slot(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+) -> Result<(), OpenError> {
+    let skill_name = validate_skill_name(skill_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+
+    let slot_skill = PathBuf::from(slot_path.trim()).join(&skill_name);
+    if !slot_skill.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "skill `{skill_name}` not found in slot"
+        )));
+    }
+
+    require_registered_slot(&profile, slot_path)?;
+
+    let skills_root = library.join("skills");
+    let target = skills_root.join(&skill_name);
+    if !target.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "library has no skill `{skill_name}`"
+        )));
+    }
+
+    fs::create_dir_all(&skills_root)?;
+    let stamp = unique_stamp();
+    let temp = skills_root.join(format!(".agenttools-tmp-{skill_name}-{stamp}"));
+    if temp.exists() {
+        fs::remove_dir_all(&temp)?;
+    }
+    copy_dir_all(&slot_skill, &temp)?;
+
+    let temp_display = temp.to_string_lossy().into_owned();
+    let backup = skills_root.join(format!(".agenttools-bak-{skill_name}-{stamp}"));
+    if let Err(e) = fs::rename(&target, &backup) {
+        return Err(OpenError::Skill(format!(
+            "could not move existing skill aside ({e}); temporary directory left at {temp_display}"
+        )));
+    }
+    if let Err(e) = fs::rename(&temp, &target) {
+        let _ = fs::rename(&backup, &target);
+        return Err(OpenError::Skill(format!(
+            "could not rename adopt into place ({e}); temporary directory left at {temp_display}"
+        )));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    Ok(())
+}
+
+/// Result of a non-overwrite copy or migrate: names written (or already identical),
+/// and names that need an explicit overwrite confirmation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CopySkillsResult {
+    pub copied: Vec<String>,
+    pub needs_confirm: Vec<String>,
+}
+
+/// Copy skill directories into another registered writable slot. Source stays.
+/// Same-name + different content → listed in `needs_confirm`, not overwritten.
+/// Does not copy `skills-lock.json`. Target classification is by content on next scan.
+pub fn copy_skills(
+    paths: &OpenPaths,
+    source_slot: &str,
+    skill_names: &[String],
+    target_slot: &str,
+) -> Result<CopySkillsResult, OpenError> {
+    copy_skills_inner(paths, source_slot, skill_names, target_slot, false)
+}
+
+/// Overwrite same-named skills in the target slot from the source. Explicit only.
+/// Still skips `skills-lock.json`. Uses temp directory then rename.
+pub fn copy_skills_overwrite(
+    paths: &OpenPaths,
+    source_slot: &str,
+    skill_names: &[String],
+    target_slot: &str,
+) -> Result<(), OpenError> {
+    let result = copy_skills_inner(paths, source_slot, skill_names, target_slot, true)?;
+    if !result.needs_confirm.is_empty() {
+        return Err(OpenError::Skill(format!(
+            "overwrite left unconfirmed: {}",
+            result.needs_confirm.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+/// Copy then, only if every name copied with no pending confirm, delete the sources.
+/// Any hard failure or `needs_confirm` leaves every source in place.
+pub fn migrate_skills(
+    paths: &OpenPaths,
+    source_slot: &str,
+    skill_names: &[String],
+    target_slot: &str,
+) -> Result<CopySkillsResult, OpenError> {
+    let result = copy_skills(paths, source_slot, skill_names, target_slot)?;
+    if !result.needs_confirm.is_empty() {
+        return Ok(result);
+    }
+    let source_abs = require_registered_slot_abs(paths, source_slot)?;
+    for name in &result.copied {
+        let dir = source_abs.join(name);
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir)?;
+        }
+    }
+    Ok(result)
+}
+
+/// Facts the UI must show before deleting. Does not write.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteSkillsPreview {
+    /// Last copy on every registered slot, and the library has no body.
+    pub last_copy_without_library: Vec<String>,
+    /// Named in the slot root `skills-lock.json`.
+    pub external: Vec<String>,
+    /// Human-readable notes (includes the external restore warning).
+    pub warnings: Vec<String>,
+}
+
+/// Preview warnings for deleting skill directories from one slot. Does not write.
+pub fn preview_delete_slot_skills(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_names: &[String],
+) -> Result<DeleteSkillsPreview, OpenError> {
+    let (profile, slot_abs, names) = prepare_delete(paths, slot_path, skill_names)?;
+    let library = PathBuf::from(&profile.library_path);
+    let lock_names = load_slot_lock_names(&slot_abs);
+
+    let mut last_copy_without_library = Vec::new();
+    let mut external = Vec::new();
+    let mut warnings = Vec::new();
+
+    for name in &names {
+        let in_library = library.join("skills").join(name).join("SKILL.md").is_file();
+        let elsewhere = skill_on_other_registered_slots(&profile, &slot_abs, name);
+        if !elsewhere && !in_library {
+            last_copy_without_library.push(name.clone());
+            warnings.push(format!(
+                "「{name}」是本机最后一份，库里也没有正文；删了就没了。"
+            ));
+        }
+        if lock_names.contains(name) {
+            external.push(name.clone());
+            warnings.push(format!(
+                "「{name}」来自外部；工具更新可能把目录补回来。"
+            ));
+        }
+    }
+
+    Ok(DeleteSkillsPreview {
+        last_copy_without_library,
+        external,
+        warnings,
+    })
+}
+
+/// Delete skill directories from one registered writable slot.
+/// Default leaves the library body alone. `also_delete_library` is single-name only
+/// and requires the library body to exist; multi-select with that flag is rejected.
+pub fn delete_slot_skills(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_names: &[String],
+    also_delete_library: bool,
+) -> Result<(), OpenError> {
+    let (profile, slot_abs, names) = prepare_delete(paths, slot_path, skill_names)?;
+    let (_, writable) = require_registered_slot_writable_info(&profile, slot_path)?;
+    if !writable {
+        return Err(OpenError::Skill("slot is read-only".into()));
+    }
+
+    let library = PathBuf::from(&profile.library_path);
+    if also_delete_library {
+        if names.len() != 1 {
+            return Err(OpenError::Skill(
+                "also_delete_library requires exactly one skill name".into(),
+            ));
+        }
+        if library.as_os_str().is_empty() {
+            return Err(OpenError::Skill("library path is not set".into()));
+        }
+        let lib_dir = library.join("skills").join(&names[0]);
+        if !lib_dir.join("SKILL.md").is_file() {
+            return Err(OpenError::Skill(format!(
+                "library has no skill `{}`",
+                names[0]
+            )));
+        }
+        fs::remove_dir_all(&lib_dir)?;
+    }
+
+    for name in &names {
+        let dir = slot_abs.join(name);
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir)?;
+        }
+    }
+    Ok(())
+}
+
+fn prepare_delete(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_names: &[String],
+) -> Result<(MachineProfile, PathBuf, Vec<String>), OpenError> {
+    if skill_names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+    let profile = load_profile(&paths.config_dir)?;
+    let (slot_abs, _) = require_registered_slot_writable_info(&profile, slot_path)?;
+
+    let mut names = Vec::new();
+    for raw in skill_names {
+        let name = validate_skill_name(raw)?;
+        if !names.iter().any(|n: &String| n == &name) {
+            names.push(name);
+        }
+    }
+    for name in &names {
+        if !slot_abs.join(name).join("SKILL.md").is_file() {
+            return Err(OpenError::Skill(format!(
+                "skill `{name}` not found in slot"
+            )));
+        }
+    }
+    Ok((profile, slot_abs, names))
+}
+
+fn load_slot_lock_names(slot: &Path) -> std::collections::HashSet<String> {
+    #[derive(Deserialize)]
+    struct LockFile {
+        #[serde(default)]
+        skills: Vec<String>,
+    }
+    let Ok(text) = fs::read_to_string(slot.join("skills-lock.json")) else {
+        return std::collections::HashSet::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<LockFile>(&text) else {
+        return std::collections::HashSet::new();
+    };
+    parsed.skills.into_iter().collect()
+}
+
+fn skill_on_other_registered_slots(
+    profile: &MachineProfile,
+    current_slot: &Path,
+    skill_name: &str,
+) -> bool {
+    let current = current_slot.to_string_lossy();
+    for agent in &profile.agents {
+        for s in &agent.slots {
+            if paths_equal(&s.path, &current) {
+                continue;
+            }
+            let other = PathBuf::from(&s.path);
+            if other.join(skill_name).join("SKILL.md").is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Relative paths that differ between source and target skill dirs (same prep as 有改动).
+pub fn list_skill_copy_diff_files(
+    paths: &OpenPaths,
+    source_slot: &str,
+    target_slot: &str,
+    skill_name: &str,
+) -> Result<Vec<String>, OpenError> {
+    let (source_dir, target_dir) =
+        resolve_two_slot_skill_dirs(paths, source_slot, target_slot, skill_name)?;
+    let source_files = collect_compare_files(&source_dir)?;
+    let target_files = collect_compare_files(&target_dir)?;
+
+    let mut names: BTreeMap<String, ()> = BTreeMap::new();
+    for key in source_files.keys().chain(target_files.keys()) {
+        names.insert(key.clone(), ());
+    }
+
+    let mut diff = Vec::new();
+    for rel in names.keys() {
+        let left = source_files.get(rel).map(Vec::as_slice).unwrap_or(&[]);
+        let right = target_files.get(rel).map(Vec::as_slice).unwrap_or(&[]);
+        if left != right {
+            diff.push(rel.clone());
+        }
+    }
+    Ok(diff)
+}
+
+/// One file: `library_text` is the source slot, `slot_text` is the target slot.
+pub fn read_skill_copy_diff_file(
+    paths: &OpenPaths,
+    source_slot: &str,
+    target_slot: &str,
+    skill_name: &str,
+    relative_path: &str,
+) -> Result<SkillDiffSides, OpenError> {
+    let relative_path = relative_path.trim().replace('\\', "/");
+    validate_relative_path(&relative_path)?;
+    let (source_dir, target_dir) =
+        resolve_two_slot_skill_dirs(paths, source_slot, target_slot, skill_name)?;
+    let library_text = read_side_text(&source_dir, &relative_path)?;
+    let slot_text = read_side_text(&target_dir, &relative_path)?;
+    Ok(SkillDiffSides {
+        relative_path,
+        library_text,
+        slot_text,
+    })
+}
+
+fn copy_skills_inner(
+    paths: &OpenPaths,
+    source_slot: &str,
+    skill_names: &[String],
+    target_slot: &str,
+    overwrite: bool,
+) -> Result<CopySkillsResult, OpenError> {
+    if skill_names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let source_abs = require_registered_slot_with_profile(&profile, source_slot)?;
+    let (target_abs, target_writable) =
+        require_registered_slot_writable_info(&profile, target_slot)?;
+    if !target_writable {
+        return Err(OpenError::Skill("slot is read-only".into()));
+    }
+    if paths_equal(
+        &source_abs.to_string_lossy(),
+        &target_abs.to_string_lossy(),
+    ) {
+        return Err(OpenError::Skill(
+            "source and target slots must be different".into(),
+        ));
+    }
+
+    let mut names = Vec::new();
+    for raw in skill_names {
+        let name = validate_skill_name(raw)?;
+        if !names.iter().any(|n: &String| n == &name) {
+            names.push(name);
+        }
+    }
+
+    fs::create_dir_all(&target_abs)?;
+
+    let mut copied = Vec::new();
+    let mut needs_confirm = Vec::new();
+
+    for skill_name in &names {
+        let source_dir = source_abs.join(skill_name);
+        if !source_dir.join("SKILL.md").is_file() {
+            return Err(OpenError::Skill(format!(
+                "skill `{skill_name}` not found in slot"
+            )));
+        }
+
+        let target_dir = target_abs.join(skill_name);
+        if target_dir.join("SKILL.md").is_file() {
+            let source_hash = content_hash(&source_dir)?;
+            let target_hash = content_hash(&target_dir)?;
+            if source_hash == target_hash {
+                copied.push(skill_name.clone());
+                continue;
+            }
+            if !overwrite {
+                needs_confirm.push(skill_name.clone());
+                continue;
+            }
+        }
+
+        install_skill_dir_into_slot(&source_dir, &target_abs, skill_name)?;
+        copied.push(skill_name.clone());
+    }
+
+    Ok(CopySkillsResult {
+        copied,
+        needs_confirm,
+    })
+}
+
+/// Write a skill directory into a slot via temp + rename. Skips `skills-lock.json`.
+fn install_skill_dir_into_slot(
+    source_dir: &Path,
+    slot_abs: &Path,
+    skill_name: &str,
+) -> Result<(), OpenError> {
+    let target = slot_abs.join(skill_name);
+    let stamp = unique_stamp();
+    let temp = slot_abs.join(format!(".agenttools-tmp-{skill_name}-{stamp}"));
+
+    if temp.exists() {
+        fs::remove_dir_all(&temp)?;
+    }
+    copy_skill_dir_skipping_lock(source_dir, &temp)?;
+
+    let temp_display = temp.to_string_lossy().into_owned();
+
+    if target.exists() {
+        let backup = slot_abs.join(format!(".agenttools-bak-{skill_name}-{stamp}"));
+        if let Err(e) = fs::rename(&target, &backup) {
+            return Err(OpenError::Skill(format!(
+                "could not move existing skill aside ({e}); temporary directory left at {temp_display}"
+            )));
+        }
+        if let Err(e) = fs::rename(&temp, &target) {
+            let _ = fs::rename(&backup, &target);
+            return Err(OpenError::Skill(format!(
+                "could not rename copy into place ({e}); temporary directory left at {temp_display}"
+            )));
+        }
+        let _ = fs::remove_dir_all(&backup);
+    } else if let Err(e) = fs::rename(&temp, &target) {
+        return Err(OpenError::Skill(format!(
+            "could not rename copy into place ({e}); temporary directory left at {temp_display}"
+        )));
+    }
+
+    Ok(())
+}
+
+fn copy_skill_dir_skipping_lock(src: &Path, dst: &Path) -> Result<(), OpenError> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if name == "skills-lock.json" {
+            continue;
+        }
+        let to = dst.join(&name);
+        if from.is_dir() {
+            copy_skill_dir_skipping_lock(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn require_registered_slot_abs(paths: &OpenPaths, slot_path: &str) -> Result<PathBuf, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    require_registered_slot_with_profile(&profile, slot_path)
+}
+
+fn require_registered_slot_with_profile(
+    profile: &MachineProfile,
+    slot_path: &str,
+) -> Result<PathBuf, OpenError> {
+    let slot_abs = canonicalize_or_absolute(Path::new(slot_path.trim()))?;
+    let slot_str = slot_abs.to_string_lossy();
+    for agent in &profile.agents {
+        for s in &agent.slots {
+            if paths_equal(&s.path, &slot_str) || paths_equal(&s.path, slot_path.trim()) {
+                return Ok(slot_abs);
+            }
+        }
+    }
+    Err(OpenError::Skill("slot is not registered".into()))
+}
+
+fn require_registered_slot_writable_info(
+    profile: &MachineProfile,
+    slot_path: &str,
+) -> Result<(PathBuf, bool), OpenError> {
+    let slot_abs = canonicalize_or_absolute(Path::new(slot_path.trim()))?;
+    let slot_str = slot_abs.to_string_lossy();
+    for agent in &profile.agents {
+        for s in &agent.slots {
+            if paths_equal(&s.path, &slot_str) || paths_equal(&s.path, slot_path.trim()) {
+                return Ok((slot_abs, s.writable));
+            }
+        }
+    }
+    Err(OpenError::Skill("slot is not registered".into()))
+}
+
+fn resolve_two_slot_skill_dirs(
+    paths: &OpenPaths,
+    source_slot: &str,
+    target_slot: &str,
+    skill_name: &str,
+) -> Result<(PathBuf, PathBuf), OpenError> {
+    let skill_name = validate_skill_name(skill_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let source_abs = require_registered_slot_with_profile(&profile, source_slot)?;
+    let target_abs = require_registered_slot_with_profile(&profile, target_slot)?;
+    let source_dir = source_abs.join(&skill_name);
+    let target_dir = target_abs.join(&skill_name);
+    if !source_dir.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "skill `{skill_name}` not found in slot"
+        )));
+    }
+    if !target_dir.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "skill `{skill_name}` not found in slot"
+        )));
+    }
+    Ok((source_dir, target_dir))
+}
+
+fn upsert_expected(
+    library: &Path,
+    skill_name: &str,
+    agent_ids: &[String],
+    machines: &[String],
+) -> Result<(), OpenError> {
+    let path = library.join(EXPECTED_INSTALL_FILE);
+    let mut doc = if path.exists() {
+        let text = fs::read_to_string(&path)?;
+        toml::from_str::<ExpectedInstallDoc>(&text)
+            .map_err(|e| OpenError::Skill(e.to_string()))?
+    } else {
+        ExpectedInstallDoc::default()
+    };
+
+    let agents: Vec<String> = agent_ids
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let machines: Vec<String> = machines
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    doc.skill.retain(|e| e.name != skill_name);
+    if !agents.is_empty() {
+        doc.skill.push(ExpectedSkill {
+            name: skill_name.to_string(),
+            agents,
+            machines,
+        });
+        doc.skill.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
+    fs::create_dir_all(library)?;
+    let text =
+        toml::to_string_pretty(&doc).map_err(|e| OpenError::Skill(e.to_string()))?;
+    fs::write(path, text)?;
+    Ok(())
+}
+
+fn paths_equal(a: &str, b: &str) -> bool {
+    Path::new(a) == Path::new(b)
+        || a.replace('/', "\\")
+            .eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
+fn unique_stamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn normalize_newlines(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                out.push(b'\n');
+                i += 2;
+            } else {
+                out.push(b'\n');
+                i += 1;
+            }
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn should_ignore_name(name: &str) -> bool {
+    matches!(name, "__pycache__" | ".git" | ".DS_Store" | "Thumbs.db")
+}
+
+fn validate_skill_name(skill_name: &str) -> Result<String, OpenError> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        return Err(OpenError::Skill("skill name is required".into()));
+    }
+    if skill_name.contains(['/', '\\']) || skill_name == "." || skill_name == ".." {
+        return Err(OpenError::Skill("invalid skill name".into()));
+    }
+    Ok(skill_name.to_string())
+}
+
+fn validate_relative_path(rel: &str) -> Result<(), OpenError> {
+    if rel.is_empty() || rel.starts_with('/') {
+        return Err(OpenError::Skill("invalid relative path".into()));
+    }
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
+            return Err(OpenError::Skill("invalid relative path".into()));
+        }
+        if should_ignore_name(part) {
+            return Err(OpenError::Skill("invalid relative path".into()));
+        }
+    }
+    Ok(())
+}
+
+fn require_registered_slot(profile: &MachineProfile, slot_path: &str) -> Result<(), OpenError> {
+    let slot_abs = canonicalize_or_absolute(Path::new(slot_path.trim()))?;
+    let slot_str = slot_abs.to_string_lossy();
+    for agent in &profile.agents {
+        for s in &agent.slots {
+            if paths_equal(&s.path, &slot_str) || paths_equal(&s.path, slot_path.trim()) {
+                return Ok(());
+            }
+        }
+    }
+    Err(OpenError::Skill("slot is not registered".into()))
+}
+
+fn resolve_both_skill_dirs(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_name: &str,
+) -> Result<(PathBuf, PathBuf), OpenError> {
+    let skill_name = validate_skill_name(skill_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+    require_registered_slot(&profile, slot_path)?;
+
+    let library_dir = library.join("skills").join(&skill_name);
+    let slot_dir = PathBuf::from(slot_path.trim()).join(&skill_name);
+    if !library_dir.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "library has no skill `{skill_name}`"
+        )));
+    }
+    if !slot_dir.join("SKILL.md").is_file() {
+        return Err(OpenError::Skill(format!(
+            "skill `{skill_name}` not found in slot"
+        )));
+    }
+    Ok((library_dir, slot_dir))
+}
+
+fn read_side_text(skill_dir: &Path, relative_path: &str) -> Result<String, OpenError> {
+    let mut path = skill_dir.to_path_buf();
+    for part in relative_path.split('/') {
+        path.push(part);
+    }
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    let bytes = fs::read(&path)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Prepared bytes for hashing/compare: lock hash fields stripped, newlines → LF.
+fn collect_compare_files(skill_dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, OpenError> {
+    let mut raw: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    if skill_dir.is_dir() {
+        collect_raw_files(skill_dir, skill_dir, &mut raw)?;
+    }
+    let mut prepared = BTreeMap::new();
+    for (rel, bytes) in raw {
+        prepared.insert(rel.clone(), prepare_file_bytes(&rel, &bytes));
+    }
+    Ok(prepared)
+}
+
+fn collect_raw_files(
+    root: &Path,
+    dir: &Path,
+    files: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), OpenError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if should_ignore_name(name) {
+            continue;
+        }
+        if path.is_dir() {
+            collect_raw_files(root, &path, files)?;
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| OpenError::Skill(e.to_string()))?;
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            files.insert(rel_str, fs::read(&path)?);
+        }
+    }
+    Ok(())
+}
+
+fn is_skills_lock_path(rel: &str) -> bool {
+    rel == "skills-lock.json" || rel.ends_with("/skills-lock.json")
+}
+
+fn prepare_file_bytes(rel: &str, bytes: &[u8]) -> Vec<u8> {
+    let base = if is_skills_lock_path(rel) {
+        strip_lock_hash_fields(bytes).unwrap_or_else(|| bytes.to_vec())
+    } else {
+        bytes.to_vec()
+    };
+    normalize_newlines(&base)
+}
+
+/// Drop `hash` / `hashes` keys (any nesting) so a foreign lock algorithm does not look like 有改动.
+fn strip_lock_hash_fields(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    strip_hash_keys(&mut value);
+    Some(canonical_json_bytes(&value))
+}
+
+fn strip_hash_keys(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|k, _| {
+                let lower = k.to_ascii_lowercase();
+                lower != "hash" && lower != "hashes"
+            });
+            for child in map.values_mut() {
+                strip_hash_keys(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for child in items {
+                strip_hash_keys(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn canonical_json_bytes(value: &serde_json::Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_canonical_json(value, &mut out);
+    out
+}
+
+fn write_canonical_json(value: &serde_json::Value, out: &mut Vec<u8>) {
+    match value {
+        serde_json::Value::Null => out.extend_from_slice(b"null"),
+        serde_json::Value::Bool(true) => out.extend_from_slice(b"true"),
+        serde_json::Value::Bool(false) => out.extend_from_slice(b"false"),
+        serde_json::Value::Number(n) => out.extend_from_slice(n.to_string().as_bytes()),
+        serde_json::Value::String(s) => {
+            out.extend_from_slice(serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).as_bytes());
+        }
+        serde_json::Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(b']');
+        }
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push(b'{');
+            for (i, key) in keys.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(
+                    serde_json::to_string(key)
+                        .unwrap_or_else(|_| "\"\"".into())
+                        .as_bytes(),
+                );
+                out.push(b':');
+                write_canonical_json(&map[*key], out);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), OpenError> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::{register_agent, scan_skills, AgentRegistration};
+    use crate::open::write_profile;
+    use crate::profile::MachineProfile;
+    use std::fs::File;
+
+    fn write_skill(slot: &Path, name: &str, body: &str) {
+        let dir = slot.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), body).unwrap();
+    }
+
+    fn open_paths_in(config: &Path, program: &Path) -> OpenPaths {
+        OpenPaths {
+            config_dir: config.to_path_buf(),
+            program_dir: program.to_path_buf(),
+        }
+    }
+
+    fn seed_profile(config: &Path, library: &Path, machine_name: &str) {
+        let profile = MachineProfile {
+            machine_name: machine_name.into(),
+            library_path: library.to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config).unwrap();
+        write_profile(&config.join("profile.toml"), &profile).unwrap();
+    }
+
+    fn find_group<'a>(
+        page: &'a crate::agent::SkillPage,
+        agent_id: &str,
+        source: &str,
+    ) -> &'a crate::agent::SkillGroup {
+        let agent = page.agents.iter().find(|a| a.id == agent_id).unwrap();
+        agent.slots[0]
+            .groups
+            .iter()
+            .find(|g| g.source == source)
+            .unwrap()
+    }
+
+    #[test]
+    fn import_one_skill_writes_library_and_expected_without_abs_paths() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# demo\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        import_skill(
+            &paths,
+            &slot.path().to_string_lossy(),
+            "demo",
+            &["cursor".into()],
+        )
+        .unwrap();
+
+        assert!(library.join("skills/demo/SKILL.md").is_file());
+        let expected_text = fs::read_to_string(library.join(EXPECTED_INSTALL_FILE)).unwrap();
+        assert!(!expected_text.contains(":\\"));
+        assert!(!expected_text.contains(slot.path().to_string_lossy().as_ref()));
+        let entries = load_expected_install(&library).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "demo");
+        assert_eq!(entries[0].agents, vec!["cursor"]);
+        assert!(entries[0].machines.is_empty());
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let consistent = find_group(&page, "cursor", "consistent");
+        assert!(consistent.skills.iter().any(|s| s.name == "demo"));
+        let _ = home;
+    }
+
+    #[test]
+    fn scan_without_install_shows_not_installed_and_slot_empty() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        let before = snapshot_slot(slot.path());
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let after = snapshot_slot(slot.path());
+        assert_eq!(before, after);
+        assert!(!slot.path().join("demo").exists());
+
+        let missing = find_group(&page, "cursor", "notInstalled");
+        assert_eq!(missing.skills.len(), 1);
+        assert_eq!(missing.skills[0].name, "demo");
+    }
+
+    #[test]
+    fn install_writes_slot_consistent_and_removes_temp() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        install_skill(&paths, &slot.path().to_string_lossy(), "demo").unwrap();
+
+        assert!(slot.path().join("demo/SKILL.md").is_file());
+        let leftovers: Vec<_> = fs::read_dir(slot.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(".agenttools-tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp left behind: {leftovers:?}");
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let consistent = find_group(&page, "cursor", "consistent");
+        assert!(consistent.skills.iter().any(|s| s.name == "demo"));
+        assert!(find_group(&page, "cursor", "notInstalled")
+            .skills
+            .is_empty());
+    }
+
+    #[test]
+    fn rename_failure_keeps_temp_directory() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# new\n").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# old\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        // Hold the existing skill file open so replacing the directory fails on Windows.
+        let lock = File::open(slot.path().join("demo/SKILL.md")).unwrap();
+        let result = install_skill(&paths, &slot.path().to_string_lossy(), "demo");
+        match result {
+            Err(OpenError::Skill(msg)) => {
+                assert!(
+                    msg.contains("temporary directory left at"),
+                    "error should name temp dir: {msg}"
+                );
+                let marker = "temporary directory left at ";
+                let temp_path = msg.split(marker).nth(1).unwrap().trim();
+                assert!(
+                    Path::new(temp_path).is_dir(),
+                    "temp dir should remain: {temp_path}"
+                );
+                assert!(Path::new(temp_path).join("SKILL.md").is_file());
+            }
+            Ok(()) => {
+                // Environment did not lock; force a visible failure by making slot a file.
+                drop(lock);
+                // Clean any successful install from an unlocked environment, then
+                // simulate failure: put a file where the skill directory must go.
+                let _ = fs::remove_dir_all(slot.path().join("demo"));
+                for entry in fs::read_dir(slot.path()).unwrap() {
+                    let p = entry.unwrap().path();
+                    if p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(".agenttools-"))
+                    {
+                        let _ = fs::remove_dir_all(&p);
+                    }
+                }
+                fs::write(slot.path().join("demo"), "blocker").unwrap();
+                let err = install_skill(&paths, &slot.path().to_string_lossy(), "demo").unwrap_err();
+                let msg = err.to_string();
+                assert!(msg.contains("temporary directory left at"), "{msg}");
+                let temp_path = msg
+                    .split("temporary directory left at ")
+                    .nth(1)
+                    .unwrap()
+                    .trim();
+                assert!(Path::new(temp_path).is_dir());
+                return;
+            }
+            Err(other) => panic!("unexpected error: {other}"),
+        }
+        drop(lock);
+    }
+
+    #[test]
+    fn expected_without_machine_applies_to_all_profiles_sharing_library() {
+        let library = tempfile::tempdir().unwrap();
+        fs::create_dir_all(library.path().join("skills/demo")).unwrap();
+        fs::write(library.path().join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+
+        let config_a = tempfile::tempdir().unwrap();
+        let config_b = tempfile::tempdir().unwrap();
+        let program_a = tempfile::tempdir().unwrap();
+        let program_b = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+
+        seed_profile(config_a.path(), library.path(), "pc-a");
+        seed_profile(config_b.path(), library.path(), "pc-b");
+        let paths_a = open_paths_in(config_a.path(), program_a.path());
+        let paths_b = open_paths_in(config_b.path(), program_b.path());
+
+        for (paths, slot) in [(&paths_a, slot_a.path()), (&paths_b, slot_b.path())] {
+            register_agent(
+                paths,
+                AgentRegistration {
+                    id: "cursor".into(),
+                    display_name: "Cursor".into(),
+                    slot_path: slot.to_string_lossy().into_owned(),
+                    writable: true,
+                },
+            )
+            .unwrap();
+        }
+
+        // Empty machines → both PCs expect install.
+        set_expected_install(&paths_a, "demo", &["cursor".into()], &[]).unwrap();
+        let page_a = scan_skills(&paths_a, home.path(), "").unwrap();
+        let page_b = scan_skills(&paths_b, home.path(), "").unwrap();
+        assert_eq!(find_group(&page_a, "cursor", "notInstalled").skills.len(), 1);
+        assert_eq!(find_group(&page_b, "cursor", "notInstalled").skills.len(), 1);
+
+        // Machine list names the other PC → this PC is not expected.
+        set_expected_install(&paths_a, "demo", &["cursor".into()], &["pc-b".into()]).unwrap();
+        let page_a2 = scan_skills(&paths_a, home.path(), "").unwrap();
+        let page_b2 = scan_skills(&paths_b, home.path(), "").unwrap();
+        assert!(find_group(&page_a2, "cursor", "notInstalled")
+            .skills
+            .is_empty());
+        assert_eq!(find_group(&page_b2, "cursor", "notInstalled").skills.len(), 1);
+    }
+
+    #[test]
+    fn crlf_and_lf_bodies_hash_equal() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        fs::write(a.path().join("SKILL.md"), "line1\r\nline2\r\n").unwrap();
+        fs::write(b.path().join("SKILL.md"), "line1\nline2\n").unwrap();
+        assert_eq!(content_hash(a.path()).unwrap(), content_hash(b.path()).unwrap());
+    }
+
+    #[test]
+    fn no_bulk_import_api_compiles_as_single_name_only() {
+        // import_skill takes one &str skill name — covered by the signature and other tests.
+        let _ = import_skill as fn(&OpenPaths, &str, &str, &[String]) -> Result<(), OpenError>;
+    }
+
+    fn seed_modified_pair(
+        config: &Path,
+        program: &Path,
+        library_body: &str,
+        slot_body: &str,
+    ) -> (OpenPaths, tempfile::TempDir, PathBuf) {
+        let library = program.join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), library_body).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", slot_body);
+        seed_profile(config, &library, "pc-a");
+        let paths = open_paths_in(config, program);
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        (paths, slot, library)
+    }
+
+    #[test]
+    fn list_diff_returns_paths_without_writing_slot() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let (paths, slot, library) = seed_modified_pair(
+            config.path(),
+            program.path(),
+            "# library\n",
+            "# slot\n",
+        );
+        fs::write(library.join("skills/demo/extra.md"), "lib extra\n").unwrap();
+        fs::write(slot.path().join("demo/extra.md"), "slot extra\n").unwrap();
+        fs::write(library.join("skills/demo/only-lib.md"), "only lib\n").unwrap();
+
+        let before = snapshot_slot(slot.path());
+        let diff = list_skill_diff_files(&paths, &slot.path().to_string_lossy(), "demo").unwrap();
+        let after = snapshot_slot(slot.path());
+        assert_eq!(before, after);
+        assert_eq!(
+            diff,
+            vec![
+                "SKILL.md".to_string(),
+                "extra.md".to_string(),
+                "only-lib.md".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn read_diff_file_left_is_library_right_is_slot() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let (paths, slot, _) = seed_modified_pair(
+            config.path(),
+            program.path(),
+            "# library body\n",
+            "# slot body\n",
+        );
+
+        let sides = read_skill_diff_file(
+            &paths,
+            &slot.path().to_string_lossy(),
+            "demo",
+            "SKILL.md",
+        )
+        .unwrap();
+        assert_eq!(sides.relative_path, "SKILL.md");
+        assert_eq!(sides.library_text, "# library body\n");
+        assert_eq!(sides.slot_text, "# slot body\n");
+    }
+
+    #[test]
+    fn overwrite_from_library_makes_slot_consistent() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (paths, slot, library) = seed_modified_pair(
+            config.path(),
+            program.path(),
+            "# library\n",
+            "# slot\n",
+        );
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        overwrite_from_library(&paths, &slot.path().to_string_lossy(), "demo").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(slot.path().join("demo/SKILL.md")).unwrap(),
+            fs::read_to_string(library.join("skills/demo/SKILL.md")).unwrap()
+        );
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let consistent = find_group(&page, "cursor", "consistent");
+        assert!(consistent.skills.iter().any(|s| s.name == "demo"));
+        assert!(find_group(&page, "cursor", "modified").skills.is_empty());
+    }
+
+    #[test]
+    fn adopt_from_slot_replaces_library_body() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (paths, slot, library) = seed_modified_pair(
+            config.path(),
+            program.path(),
+            "# library\n",
+            "# slot wins\n",
+        );
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        adopt_from_slot(&paths, &slot.path().to_string_lossy(), "demo").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(library.join("skills/demo/SKILL.md")).unwrap(),
+            "# slot wins\n"
+        );
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        assert!(find_group(&page, "cursor", "consistent")
+            .skills
+            .iter()
+            .any(|s| s.name == "demo"));
+    }
+
+    #[test]
+    fn newline_only_and_ignored_names_do_not_count_as_modified() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "line1\nline2\n").unwrap();
+        fs::create_dir_all(library.join("skills/demo/__pycache__")).unwrap();
+        fs::write(library.join("skills/demo/__pycache__/x.pyc"), b"lib").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "line1\r\nline2\r\n");
+        fs::create_dir_all(slot.path().join("demo/__pycache__")).unwrap();
+        fs::write(slot.path().join("demo/__pycache__/x.pyc"), b"slot").unwrap();
+        fs::write(slot.path().join("demo/.DS_Store"), b"slot-ds").unwrap();
+        fs::write(slot.path().join("demo/Thumbs.db"), b"slot-thumbs").unwrap();
+        fs::create_dir_all(slot.path().join("demo/.git")).unwrap();
+        fs::write(slot.path().join("demo/.git/config"), b"slot-git").unwrap();
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        let diff = list_skill_diff_files(&paths, &slot.path().to_string_lossy(), "demo").unwrap();
+        assert!(diff.is_empty(), "diff should be empty: {diff:?}");
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        assert!(find_group(&page, "cursor", "consistent")
+            .skills
+            .iter()
+            .any(|s| s.name == "demo"));
+        assert!(find_group(&page, "cursor", "modified").skills.is_empty());
+    }
+
+    #[test]
+    fn lock_hash_fields_alone_do_not_count_as_modified() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        fs::write(
+            library.join("skills/demo/skills-lock.json"),
+            r#"{"skills":["demo"],"hash":"aaa","meta":{"hashes":{"demo":"111"}}}"#,
+        )
+        .unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# demo\n");
+        fs::write(
+            slot.path().join("demo/skills-lock.json"),
+            r#"{"skills":["demo"],"hash":"bbb","meta":{"hashes":{"demo":"222"}}}"#,
+        )
+        .unwrap();
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        let diff = list_skill_diff_files(&paths, &slot.path().to_string_lossy(), "demo").unwrap();
+        assert!(diff.is_empty(), "diff should be empty: {diff:?}");
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        assert!(find_group(&page, "cursor", "consistent")
+            .skills
+            .iter()
+            .any(|s| s.name == "demo"));
+    }
+
+    fn snapshot_slot(slot: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut map = BTreeMap::new();
+        if !slot.exists() {
+            return map;
+        }
+        fn walk(dir: &Path, map: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, map);
+                } else if path.is_file() {
+                    map.insert(path.clone(), fs::read(&path).unwrap());
+                }
+            }
+        }
+        walk(slot, &mut map);
+        map
+    }
+
+    fn seed_two_agents(
+        config: &Path,
+        program: &Path,
+        slot_a: &Path,
+        slot_b: &Path,
+    ) -> OpenPaths {
+        let library = program.join("data");
+        fs::create_dir_all(&library).unwrap();
+        seed_profile(config, &library, "pc-a");
+        let paths = open_paths_in(config, program);
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot_a.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: slot_b.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        paths
+    }
+
+    #[test]
+    fn copy_keeps_source_and_writes_same_content_to_target() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "demo", "# demo\n");
+        let paths = seed_two_agents(config.path(), program.path(), slot_a.path(), slot_b.path());
+
+        let result = copy_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+        assert_eq!(result.copied, vec!["demo".to_string()]);
+        assert!(result.needs_confirm.is_empty());
+        assert!(slot_a.path().join("demo/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_to_string(slot_a.path().join("demo/SKILL.md")).unwrap(),
+            fs::read_to_string(slot_b.path().join("demo/SKILL.md")).unwrap()
+        );
+    }
+
+    #[test]
+    fn copy_conflict_does_not_overwrite_and_lists_same_diff_paths() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "demo", "# source\n");
+        write_skill(slot_b.path(), "demo", "# target\n");
+        fs::write(slot_a.path().join("demo/extra.md"), "src extra\n").unwrap();
+        fs::write(slot_b.path().join("demo/extra.md"), "tgt extra\n").unwrap();
+        let paths = seed_two_agents(config.path(), program.path(), slot_a.path(), slot_b.path());
+
+        let result = copy_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+        assert!(result.copied.is_empty());
+        assert_eq!(result.needs_confirm, vec!["demo".to_string()]);
+        assert_eq!(
+            fs::read_to_string(slot_b.path().join("demo/SKILL.md")).unwrap(),
+            "# target\n"
+        );
+
+        let diff = list_skill_copy_diff_files(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &slot_b.path().to_string_lossy(),
+            "demo",
+        )
+        .unwrap();
+        assert_eq!(
+            diff,
+            vec!["SKILL.md".to_string(), "extra.md".to_string()]
+        );
+
+        copy_skills_overwrite(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(slot_b.path().join("demo/SKILL.md")).unwrap(),
+            "# source\n"
+        );
+    }
+
+    #[test]
+    fn migrate_deletes_source_only_after_successful_copy() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "demo", "# demo\n");
+        let paths = seed_two_agents(config.path(), program.path(), slot_a.path(), slot_b.path());
+
+        let result = migrate_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+        assert_eq!(result.copied, vec!["demo".to_string()]);
+        assert!(!slot_a.path().join("demo").exists());
+        assert!(slot_b.path().join("demo/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn migrate_keeps_source_when_copy_fails() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "demo", "# demo\n");
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot_a.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: slot_b.path().to_string_lossy().into_owned(),
+                writable: false,
+            },
+        )
+        .unwrap();
+
+        let err = migrate_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("read-only"), "{err}");
+        assert!(slot_a.path().join("demo/SKILL.md").is_file());
+        assert!(!slot_b.path().join("demo").exists());
+    }
+
+    #[test]
+    fn migrate_keeps_source_when_needs_confirm() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "demo", "# source\n");
+        write_skill(slot_b.path(), "demo", "# target\n");
+        let paths = seed_two_agents(config.path(), program.path(), slot_a.path(), slot_b.path());
+
+        let result = migrate_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+        assert_eq!(result.needs_confirm, vec!["demo".to_string()]);
+        assert!(slot_a.path().join("demo/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_to_string(slot_b.path().join("demo/SKILL.md")).unwrap(),
+            "# target\n"
+        );
+    }
+
+    #[test]
+    fn copy_multiple_names_in_one_call() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "alpha", "# a\n");
+        write_skill(slot_a.path(), "beta", "# b\n");
+        let paths = seed_two_agents(config.path(), program.path(), slot_a.path(), slot_b.path());
+
+        let result = copy_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["alpha".into(), "beta".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+        assert_eq!(result.copied, vec!["alpha".to_string(), "beta".to_string()]);
+        assert!(slot_b.path().join("alpha/SKILL.md").is_file());
+        assert!(slot_b.path().join("beta/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn copy_does_not_carry_lock_and_reclassifies_by_content() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "locked", "# locked\n");
+        fs::write(
+            slot_a.path().join("skills-lock.json"),
+            r#"{"skills":["locked"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            slot_a.path().join("locked/skills-lock.json"),
+            r#"{"skills":["locked"],"hash":"aaa"}"#,
+        )
+        .unwrap();
+        let paths = seed_two_agents(config.path(), program.path(), slot_a.path(), slot_b.path());
+
+        copy_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["locked".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+
+        assert!(!slot_b.path().join("skills-lock.json").exists());
+        assert!(!slot_b.path().join("locked/skills-lock.json").exists());
+        assert!(slot_b.path().join("locked/SKILL.md").is_file());
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let local = find_group(&page, "codex", "localOnly");
+        assert!(local.skills.iter().any(|s| s.name == "locked"));
+        let external = find_group(&page, "codex", "external");
+        assert!(!external.skills.iter().any(|s| s.name == "locked"));
+    }
+
+    #[test]
+    fn copy_matching_library_body_scans_as_consistent() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        write_skill(slot_a.path(), "demo", "# demo\n");
+        fs::write(
+            slot_a.path().join("skills-lock.json"),
+            r#"{"skills":["demo"]}"#,
+        )
+        .unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot_a.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: slot_b.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["codex".into()], &[]).unwrap();
+
+        copy_skills(
+            &paths,
+            &slot_a.path().to_string_lossy(),
+            &["demo".into()],
+            &slot_b.path().to_string_lossy(),
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        assert!(find_group(&page, "codex", "consistent")
+            .skills
+            .iter()
+            .any(|s| s.name == "demo"));
+        assert!(!find_group(&page, "codex", "external")
+            .skills
+            .iter()
+            .any(|s| s.name == "demo"));
+    }
+
+    #[test]
+    fn delete_slot_keeps_library_body() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# library\n").unwrap();
+        write_skill(slot.path(), "demo", "# slot\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        delete_slot_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["demo".into()],
+            false,
+        )
+        .unwrap();
+
+        assert!(!slot.path().join("demo").exists());
+        assert_eq!(
+            fs::read_to_string(library.join("skills/demo/SKILL.md")).unwrap(),
+            "# library\n"
+        );
+    }
+
+    #[test]
+    fn also_delete_library_single_only_and_rejects_multi() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/alpha")).unwrap();
+        fs::write(library.join("skills/alpha/SKILL.md"), "# a\n").unwrap();
+        fs::create_dir_all(library.join("skills/beta")).unwrap();
+        fs::write(library.join("skills/beta/SKILL.md"), "# b\n").unwrap();
+        write_skill(slot.path(), "alpha", "# a\n");
+        write_skill(slot.path(), "beta", "# b\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        delete_slot_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["alpha".into()],
+            true,
+        )
+        .unwrap();
+        assert!(!slot.path().join("alpha").exists());
+        assert!(!library.join("skills/alpha").exists());
+
+        write_skill(slot.path(), "alpha", "# a\n");
+        fs::create_dir_all(library.join("skills/alpha")).unwrap();
+        fs::write(library.join("skills/alpha/SKILL.md"), "# a\n").unwrap();
+
+        let err = delete_slot_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["alpha".into(), "beta".into()],
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("also_delete_library"),
+            "{err}"
+        );
+        assert!(slot.path().join("alpha/SKILL.md").is_file());
+        assert!(slot.path().join("beta/SKILL.md").is_file());
+        assert!(library.join("skills/alpha/SKILL.md").is_file());
+        assert!(library.join("skills/beta/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn preview_last_copy_without_library() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        write_skill(slot.path(), "solo", "# solo\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let preview = preview_delete_slot_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["solo".into()],
+        )
+        .unwrap();
+        assert_eq!(preview.last_copy_without_library, vec!["solo".to_string()]);
+        assert!(preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("删了就没了")));
+    }
+
+    #[test]
+    fn preview_external_warns_about_tool_restore() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/locked")).unwrap();
+        fs::write(library.join("skills/locked/SKILL.md"), "# locked\n").unwrap();
+        write_skill(slot.path(), "locked", "# locked\n");
+        fs::write(
+            slot.path().join("skills-lock.json"),
+            r#"{"skills":["locked"]}"#,
+        )
+        .unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let preview = preview_delete_slot_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["locked".into()],
+        )
+        .unwrap();
+        assert_eq!(preview.external, vec!["locked".to_string()]);
+        assert!(preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("工具更新可能把目录补回来")));
+    }
+
+    #[test]
+    fn delete_multiple_names_from_slot() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        write_skill(slot.path(), "alpha", "# a\n");
+        write_skill(slot.path(), "beta", "# b\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        delete_slot_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["alpha".into(), "beta".into()],
+            false,
+        )
+        .unwrap();
+        assert!(!slot.path().join("alpha").exists());
+        assert!(!slot.path().join("beta").exists());
+    }
+}

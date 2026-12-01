@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-prompt"
+description = "Enables the read_prompt command without any pre-configured scope."
+commands.allow = ["read_prompt"]
+
+[[permission]]
+identifier = "deny-read-prompt"
+description = "Denies the read_prompt command without any pre-configured scope."
+commands.deny = ["read_prompt"]

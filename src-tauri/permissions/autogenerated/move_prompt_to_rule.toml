@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-prompt-to-rule"
+description = "Enables the move_prompt_to_rule command without any pre-configured scope."
+commands.allow = ["move_prompt_to_rule"]
+
+[[permission]]
+identifier = "deny-move-prompt-to-rule"
+description = "Denies the move_prompt_to_rule command without any pre-configured scope."
+commands.deny = ["move_prompt_to_rule"]
