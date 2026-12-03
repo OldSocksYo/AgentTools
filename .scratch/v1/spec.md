@@ -1,6 +1,8 @@
-Status: ready-for-agent
+Status: wontfix
 
 # AgentTools 第一版
+
+> **v2 note:** 提示词/规则相关目标已被 `.scratch/v2` 取代并删除（ADR-0006）。Skill 同步与 ADR-0001～0004 继续有效。
 
 ## Problem Statement
 

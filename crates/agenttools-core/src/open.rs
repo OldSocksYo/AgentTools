@@ -17,22 +17,11 @@ pub struct OpenPaths {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptSummary {
-    pub file_name: String,
-    pub title: String,
-    pub category: String,
-    pub tags: Vec<String>,
-    pub copy_count: u64,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
 pub struct OpenedApp {
     pub window_title: String,
     pub page: String,
     pub machine_name: String,
     pub library_path: String,
-    pub prompts: Vec<PromptSummary>,
     /// Top-bar sync label from the use case (e.g. 「不同步」). Window must not invent it.
     pub sync_status: String,
     /// Optional sync notice (e.g. missing Git committer identity). Not a top-bar label.
@@ -48,18 +37,10 @@ pub enum OpenError {
     ProfileParse(String),
     #[error("profile write error: {0}")]
     ProfileWrite(String),
-    #[error("invalid prompt file name")]
-    InvalidFileName,
-    #[error("prompt not found")]
-    NotFound,
-    #[error("clipboard error: {0}")]
-    Clipboard(String),
-    #[error("prompt counts error: {0}")]
-    Counts(String),
-    #[error("search index error: {0}")]
-    Index(String),
     #[error("skill error: {0}")]
     Skill(String),
+    #[error("mcp error: {0}")]
+    Mcp(String),
     #[error("sync network error: {0}")]
     SyncNetwork(String),
     #[error("{0}")]
@@ -107,6 +88,8 @@ pub(crate) fn prepare(paths: &OpenPaths) -> Result<Prepared, OpenError> {
         write_profile(&profile_path, &profile)?;
     }
 
+    scrub_retired_artifacts(Path::new(&profile.library_path), &paths.config_dir);
+
     Ok(Prepared {
         machine_name: profile.machine_name,
         library_path: profile.library_path,
@@ -114,10 +97,17 @@ pub(crate) fn prepare(paths: &OpenPaths) -> Result<Prepared, OpenError> {
     })
 }
 
-/// Idempotent open: ensure config + library dirs, fill missing profile fields, list prompts.
+/// Drop retired prompts/rules artifacts from library and local profile.
+fn scrub_retired_artifacts(library: &Path, config_dir: &Path) {
+    let _ = fs::remove_dir_all(library.join("prompts"));
+    let _ = fs::remove_dir_all(library.join("rules"));
+    let _ = fs::remove_file(library.join("prompt-counts.toml"));
+    let _ = fs::remove_file(config_dir.join("search-index.sqlite"));
+}
+
+/// Idempotent open: ensure config + library dirs, fill missing profile fields.
 pub fn open_app(paths: &OpenPaths) -> Result<OpenedApp, OpenError> {
     let prepared = prepare(paths)?;
-    let prompts = load_prompt_summaries(Path::new(&prepared.library_path))?;
     let sync_status = match prepared.sync_mode {
         SyncMode::Off => SyncStatus::Off,
         SyncMode::Git | SyncMode::Webdav => SyncStatus::Offline,
@@ -126,10 +116,9 @@ pub fn open_app(paths: &OpenPaths) -> Result<OpenedApp, OpenError> {
 
     Ok(OpenedApp {
         window_title: "AgentTools".to_string(),
-        page: "prompts".to_string(),
+        page: "skills".to_string(),
         machine_name: prepared.machine_name,
         library_path: prepared.library_path,
-        prompts,
         sync_status,
         sync_message: None,
     })
@@ -189,41 +178,6 @@ fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
-pub(crate) fn load_prompt_summaries(library: &Path) -> Result<Vec<PromptSummary>, OpenError> {
-    let prompts_dir = library.join("prompts");
-    if !prompts_dir.is_dir() {
-        return Ok(Vec::new());
-    }
-
-    let counts = crate::counts::load_counts(library)?;
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(&prompts_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if !name.to_ascii_lowercase().ends_with(".md") {
-            continue;
-        }
-        let raw = fs::read_to_string(&path)?;
-        let mut summary = crate::prompt::parse_prompt_text(name, &raw).summary();
-        summary.copy_count = crate::counts::count_for(&counts, name);
-        entries.push(summary);
-    }
-
-    // Highest copy count first; same count → title ascending. Missing key is 0.
-    entries.sort_by(|a, b| {
-        b.copy_count
-            .cmp(&a.copy_count)
-            .then_with(|| a.title.cmp(&b.title))
-    });
-    Ok(entries)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,9 +191,10 @@ mod tests {
 
     fn assert_no_network_or_git_or_counts(library: &Path, program_dir: &Path) {
         assert!(!library.join("prompt-counts.toml").exists());
+        assert!(!library.join("prompts").exists());
+        assert!(!library.join("rules").exists());
         assert!(!library.join(".git").exists());
         assert!(!program_dir.join(".git").exists());
-        // No network assertion beyond "we did not open sockets" — this use case is local-only.
         let _ = program_dir;
     }
 
@@ -259,8 +214,7 @@ mod tests {
         let expected_abs = canonicalize_or_absolute(&expected_library).unwrap();
         assert_eq!(opened.library_path, expected_abs.to_string_lossy());
         assert_eq!(opened.machine_name, expected_machine_name());
-        assert!(opened.prompts.is_empty());
-        assert_eq!(opened.page, "prompts");
+        assert_eq!(opened.page, "skills");
         assert_eq!(opened.window_title, "AgentTools");
 
         let profile_text = fs::read_to_string(config.path().join("profile.toml")).unwrap();
@@ -323,12 +277,11 @@ mod tests {
         assert_eq!(opened.machine_name, "custom-box");
         assert_eq!(opened.library_path, profile.library_path);
         assert!(!program.path().join("data").exists());
-        assert!(opened.prompts.is_empty());
         assert_no_network_or_git_or_counts(custom_library.path(), program.path());
     }
 
     #[test]
-    fn lists_md_filename_when_present() {
+    fn open_scrubs_retired_prompt_and_rule_artifacts() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
         let paths = OpenPaths {
@@ -336,15 +289,19 @@ mod tests {
             program_dir: program.path().to_path_buf(),
         };
         let opened = open_app(&paths).unwrap();
-        let prompts_dir = PathBuf::from(&opened.library_path).join("prompts");
-        fs::create_dir_all(&prompts_dir).unwrap();
-        fs::write(prompts_dir.join("hello.md"), "body\n").unwrap();
+        let library = PathBuf::from(&opened.library_path);
+        fs::create_dir_all(library.join("prompts")).unwrap();
+        fs::write(library.join("prompts").join("old.md"), "x\n").unwrap();
+        fs::create_dir_all(library.join("rules")).unwrap();
+        fs::write(library.join("rules").join("old.md"), "y\n").unwrap();
+        fs::write(library.join("prompt-counts.toml"), "\"old.md\" = 1\n").unwrap();
+        fs::write(paths.config_dir.join("search-index.sqlite"), b"sqlite").unwrap();
 
         let again = open_app(&paths).unwrap();
-        assert_eq!(again.prompts.len(), 1);
-        assert_eq!(again.prompts[0].file_name, "hello.md");
-        assert_eq!(again.prompts[0].title, "hello");
-        assert_eq!(again.prompts[0].category, "");
-        assert!(again.prompts[0].tags.is_empty());
+        assert_eq!(again.page, "skills");
+        assert!(!library.join("prompts").exists());
+        assert!(!library.join("rules").exists());
+        assert!(!library.join("prompt-counts.toml").exists());
+        assert!(!paths.config_dir.join("search-index.sqlite").exists());
     }
 }

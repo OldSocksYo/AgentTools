@@ -10,9 +10,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@codemirror/lang-markdown": "^6.3.2",
     "@tauri-apps/api": "^2",
-    "@uiw/react-codemirror": "^4.23.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

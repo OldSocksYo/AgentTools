@@ -15,7 +15,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 agenttools-core = { workspace = true }
-arboard = { workspace = true }
 chrono = "0.4"
 dirs = { workspace = true }
 keyring = { workspace = true }

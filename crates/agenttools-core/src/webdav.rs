@@ -9,9 +9,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::counts::{
-    merge_counts_by_addition, parse_counts_toml, retain_existing_prompt_keys, save_counts,
-};
 use crate::open::{load_profile, prepare, save_profile, OpenError, OpenPaths};
 use crate::profile::{MachineProfile, SyncMode, WebDavTier};
 use crate::sync::{GitSyncOutcome, SyncStatus};
@@ -20,7 +17,6 @@ use crate::sync::{GitSyncOutcome, SyncStatus};
 pub const WEBDAV_PAGE_SIZE: usize = 750;
 
 const REQUEST_WINDOW: Duration = Duration::from_secs(30 * 60);
-const COUNTS_FILE: &str = "prompt-counts.toml";
 const BASELINE_FILE: &str = "webdav-baseline.toml";
 const QUEUE_FILE: &str = "webdav-queue.toml";
 const REQUESTS_FILE: &str = "webdav-requests.toml";
@@ -93,9 +89,6 @@ impl From<WebDavRemoteError> for OpenError {
 struct BaselineFile {
     #[serde(default)]
     files: BTreeMap<String, BaselineEntry>,
-    /// Last aligned `prompt-counts.toml` text (ADR-0005 baseline for WebDAV).
-    #[serde(default)]
-    counts_baseline: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,7 +111,6 @@ enum QueuedOp {
     DeleteRemote { path: String },
     DeleteLocal { path: String },
     ConflictFromRemote { path: String },
-    MergeCounts,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -435,10 +427,7 @@ fn decide_ops(
     keys.extend(remote.keys().cloned());
     keys.extend(baseline.files.keys().cloned());
 
-    let mut counts_both_changed = false;
-
     for key in keys {
-        let is_counts = key == COUNTS_FILE;
         let local_hash = local.get(&key);
         let remote_etag = remote.get(&key);
         let base = baseline.files.get(&key);
@@ -447,32 +436,19 @@ fn decide_ops(
             // Unchanged on both sides.
             (Some(h), Some(e), Some(b)) if h == &b.hash && e == &b.etag => {}
 
-            // Only local changed → upload (counts included; merge handled if both).
+            // Only local changed → upload.
             (Some(_h), Some(e), Some(b)) if e == &b.etag => {
-                if is_counts {
-                    // Local-only change for counts: upload after possible merge path.
-                    ops.push(QueuedOp::Upload { path: key });
-                } else {
-                    ops.push(QueuedOp::Upload { path: key });
-                }
+                ops.push(QueuedOp::Upload { path: key });
             }
 
-            // Only remote changed → download / merge counts.
+            // Only remote changed → download.
             (Some(h), Some(_e), Some(b)) if h == &b.hash => {
-                if is_counts {
-                    ops.push(QueuedOp::MergeCounts);
-                } else {
-                    ops.push(QueuedOp::Download { path: key });
-                }
+                ops.push(QueuedOp::Download { path: key });
             }
 
             // Both changed.
             (Some(_), Some(_), Some(_)) => {
-                if is_counts {
-                    counts_both_changed = true;
-                } else {
-                    ops.push(QueuedOp::ConflictFromRemote { path: key });
-                }
+                ops.push(QueuedOp::ConflictFromRemote { path: key });
             }
 
             // Local new (no baseline).
@@ -480,13 +456,8 @@ fn decide_ops(
                 ops.push(QueuedOp::Upload { path: key });
             }
             (Some(_), Some(_), None) => {
-                // Present both sides, never baselined: treat as both-new → conflict for ordinary,
-                // merge for counts.
-                if is_counts {
-                    counts_both_changed = true;
-                } else {
-                    ops.push(QueuedOp::ConflictFromRemote { path: key });
-                }
+                // Present both sides, never baselined: treat as both-new → conflict.
+                ops.push(QueuedOp::ConflictFromRemote { path: key });
             }
 
             // Remote only.
@@ -501,14 +472,9 @@ fn decide_ops(
                 ops.push(QueuedOp::ConflictFromRemote { path: key });
             }
             (None, Some(_), None) => {
-                // Remote exists; local and baseline lack it → download (needs complete listing
-                // per acceptance: "完整列目录之后").
+                // Remote exists; local and baseline lack it → download after complete listing.
                 if listing_complete {
-                    if is_counts {
-                        ops.push(QueuedOp::Download { path: key });
-                    } else {
-                        ops.push(QueuedOp::Download { path: key });
-                    }
+                    ops.push(QueuedOp::Download { path: key });
                 }
             }
 
@@ -536,11 +502,7 @@ fn decide_ops(
         }
     }
 
-    if counts_both_changed {
-        ops.push(QueuedOp::MergeCounts);
-    }
-
-    // Dedup MergeCounts / same path ops while preserving order.
+    // Dedup same path ops while preserving order.
     let mut seen = BTreeSet::new();
     let mut deduped = Vec::new();
     for op in ops {
@@ -550,7 +512,6 @@ fn decide_ops(
             QueuedOp::DeleteRemote { path } => format!("del_remote:{path}"),
             QueuedOp::DeleteLocal { path } => format!("del_local:{path}"),
             QueuedOp::ConflictFromRemote { path } => format!("conflict:{path}"),
-            QueuedOp::MergeCounts => "merge_counts".into(),
         };
         if seen.insert(key) {
             deduped.push(op);
@@ -635,10 +596,6 @@ fn execute_queue(
                                 etag,
                             },
                         );
-                        if path == COUNTS_FILE {
-                            baseline.counts_baseline =
-                                String::from_utf8_lossy(&bytes).into_owned();
-                        }
                         Ok(())
                     }
                     Err(WebDavRemoteError::RateLimited) => Err(WebDavRemoteError::RateLimited),
@@ -656,9 +613,6 @@ fn execute_queue(
                         path.clone(),
                         BaselineEntry { hash, etag },
                     );
-                    if path == COUNTS_FILE {
-                        baseline.counts_baseline = String::from_utf8_lossy(&bytes).into_owned();
-                    }
                     Ok(())
                 }
                 Err(WebDavRemoteError::RateLimited) => Err(WebDavRemoteError::RateLimited),
@@ -668,9 +622,6 @@ fn execute_queue(
                 Ok(()) => {
                     gate.after_request(request_log, config_dir, now)?;
                     baseline.files.remove(path);
-                    if path == COUNTS_FILE {
-                        baseline.counts_baseline.clear();
-                    }
                     Ok(())
                 }
                 Err(WebDavRemoteError::RateLimited) => Err(WebDavRemoteError::RateLimited),
@@ -683,9 +634,6 @@ fn execute_queue(
                     fs::remove_file(&abs)?;
                 }
                 baseline.files.remove(path);
-                if path == COUNTS_FILE {
-                    baseline.counts_baseline.clear();
-                }
                 Ok(())
             }
             QueuedOp::ConflictFromRemote { path } => {
@@ -737,90 +685,6 @@ fn execute_queue(
                     Err(e) => Err(e),
                 }
             }
-            QueuedOp::MergeCounts => match remote.download(COUNTS_FILE) {
-                Ok(RemoteBytes { bytes, etag }) => {
-                    gate.after_request(request_log, config_dir, now)?;
-                    let remote_text = String::from_utf8_lossy(&bytes).into_owned();
-                    let local_text = fs::read_to_string(library.join(COUNTS_FILE))
-                        .unwrap_or_default();
-                    let base_text = baseline.counts_baseline.clone();
-                    let local = parse_counts_toml(&local_text)?;
-                    let remote_counts = parse_counts_toml(&remote_text)?;
-                    let base = parse_counts_toml(&base_text)?;
-                    let merged = merge_counts_by_addition(&local, &remote_counts, &base);
-                    let pruned = retain_existing_prompt_keys(&merged, library)?;
-                    save_counts(library, &pruned)?;
-                    let merged_bytes = fs::read(library.join(COUNTS_FILE))?;
-                    // Upload merged result (second request).
-                    if !gate.before_request(request_log, config_dir, now)? {
-                        // Put MergeCounts back; download already applied locally — re-queue upload.
-                        queue.pop_front();
-                        queue.push_front(QueuedOp::Upload {
-                            path: COUNTS_FILE.into(),
-                        });
-                        save_queue(
-                            config_dir,
-                            &QueueFile {
-                                ops: queue.iter().cloned().collect(),
-                            },
-                        )?;
-                        // Update baseline hash locally; etag still old until upload.
-                        baseline.files.insert(
-                            COUNTS_FILE.into(),
-                            BaselineEntry {
-                                hash: file_hash(&merged_bytes),
-                                etag,
-                            },
-                        );
-                        baseline.counts_baseline =
-                            String::from_utf8_lossy(&merged_bytes).into_owned();
-                        save_baseline(config_dir, baseline)?;
-                        return status_with_conflicts(library, SyncStatus::RateLimited);
-                    }
-                    match remote.upload(COUNTS_FILE, &merged_bytes) {
-                        Ok(new_etag) => {
-                            gate.after_request(request_log, config_dir, now)?;
-                            let hash = file_hash(&merged_bytes);
-                            baseline.files.insert(
-                                COUNTS_FILE.into(),
-                                BaselineEntry {
-                                    hash,
-                                    etag: new_etag,
-                                },
-                            );
-                            baseline.counts_baseline =
-                                String::from_utf8_lossy(&merged_bytes).into_owned();
-                            Ok(())
-                        }
-                        Err(WebDavRemoteError::RateLimited) => {
-                            queue.pop_front();
-                            queue.push_front(QueuedOp::Upload {
-                                path: COUNTS_FILE.into(),
-                            });
-                            save_queue(
-                                config_dir,
-                                &QueueFile {
-                                    ops: queue.iter().cloned().collect(),
-                                },
-                            )?;
-                            baseline.files.insert(
-                                COUNTS_FILE.into(),
-                                BaselineEntry {
-                                    hash: file_hash(&merged_bytes),
-                                    etag,
-                                },
-                            );
-                            baseline.counts_baseline =
-                                String::from_utf8_lossy(&merged_bytes).into_owned();
-                            save_baseline(config_dir, baseline)?;
-                            return status_with_conflicts(library, SyncStatus::RateLimited);
-                        }
-                        Err(e) => Err(e),
-                    }
-                }
-                Err(WebDavRemoteError::RateLimited) => Err(WebDavRemoteError::RateLimited),
-                Err(e) => Err(e),
-            },
         };
 
         match result {
@@ -956,7 +820,6 @@ pub fn run_webdav_sync(
     if listing_complete {
         let mut still = BaselineFile {
             files: BTreeMap::new(),
-            counts_baseline: baseline.counts_baseline.clone(),
         };
         for (k, v) in baseline.files.iter() {
             if local_map.contains_key(k) || remote_map.contains_key(k) {
@@ -1235,7 +1098,6 @@ mod tests {
     fn write_baseline(
         paths: &OpenPaths,
         files: &[(&str, &str, &str)],
-        counts_baseline: &str,
     ) {
         let mut baseline = BaselineFile::default();
         for (path, hash, etag) in files {
@@ -1247,7 +1109,6 @@ mod tests {
                 },
             );
         }
-        baseline.counts_baseline = counts_baseline.into();
         save_baseline(&paths.config_dir, &baseline).unwrap();
     }
 
@@ -1301,12 +1162,12 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("a.md"), "hello\n").unwrap();
-        let hash = hash_file(&prompts.join("a.md")).unwrap();
-        write_baseline(&paths, &[("prompts/a.md", &hash, "e1")], "");
-        let mut remote = FakeWebDav::new().with_file("prompts/a.md", b"hello\n", "e1");
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("a.md"), "hello\n").unwrap();
+        let hash = hash_file(&skills.join("a.md")).unwrap();
+        write_baseline(&paths, &[("skills/a.md", &hash, "e1")]);
+        let mut remote = FakeWebDav::new().with_file("skills/a.md", b"hello\n", "e1");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1325,12 +1186,12 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("a.md"), "local-new\n").unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("a.md"), "local-new\n").unwrap();
         let old_hash = file_hash(b"old\n");
-        write_baseline(&paths, &[("prompts/a.md", &old_hash, "e1")], "");
-        let mut remote = FakeWebDav::new().with_file("prompts/a.md", b"old\n", "e1");
+        write_baseline(&paths, &[("skills/a.md", &old_hash, "e1")]);
+        let mut remote = FakeWebDav::new().with_file("skills/a.md", b"old\n", "e1");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1340,8 +1201,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.status, SyncStatus::Aligned);
-        assert!(remote.ops.iter().any(|o| o == "upload:prompts/a.md"));
-        assert_eq!(remote.files["prompts/a.md"].0, b"local-new\n");
+        assert!(remote.ops.iter().any(|o| o == "upload:skills/a.md"));
+        assert_eq!(remote.files["skills/a.md"].0, b"local-new\n");
     }
 
     #[test]
@@ -1349,12 +1210,12 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("a.md"), "same\n").unwrap();
-        let hash = hash_file(&prompts.join("a.md")).unwrap();
-        write_baseline(&paths, &[("prompts/a.md", &hash, "e1")], "");
-        let mut remote = FakeWebDav::new().with_file("prompts/a.md", b"remote-new\n", "e2");
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("a.md"), "same\n").unwrap();
+        let hash = hash_file(&skills.join("a.md")).unwrap();
+        write_baseline(&paths, &[("skills/a.md", &hash, "e1")]);
+        let mut remote = FakeWebDav::new().with_file("skills/a.md", b"remote-new\n", "e2");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1364,8 +1225,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.status, SyncStatus::Aligned);
-        assert!(remote.ops.iter().any(|o| o == "download:prompts/a.md"));
-        assert_eq!(fs::read(prompts.join("a.md")).unwrap(), b"remote-new\n");
+        assert!(remote.ops.iter().any(|o| o == "download:skills/a.md"));
+        assert_eq!(fs::read(skills.join("a.md")).unwrap(), b"remote-new\n");
     }
 
     #[test]
@@ -1373,10 +1234,10 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("new.md"), "brand\n").unwrap();
-        let mut remote = FakeWebDav::new().with_file("prompts/only-remote.md", b"from-far\n", "r1");
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("new.md"), "brand\n").unwrap();
+        let mut remote = FakeWebDav::new().with_file("skills/only-remote.md", b"from-far\n", "r1");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1386,9 +1247,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.status, SyncStatus::Aligned);
-        assert!(remote.ops.iter().any(|o| o == "upload:prompts/new.md"));
-        assert!(remote.ops.iter().any(|o| o == "download:prompts/only-remote.md"));
-        assert!(prompts.join("only-remote.md").is_file());
+        assert!(remote.ops.iter().any(|o| o == "upload:skills/new.md"));
+        assert!(remote.ops.iter().any(|o| o == "download:skills/only-remote.md"));
+        assert!(skills.join("only-remote.md").is_file());
     }
 
     #[test]
@@ -1396,26 +1257,25 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
         // Local still has keep.md; remote-deleted.md is local-only with matching baseline → delete local.
-        fs::write(prompts.join("keep.md"), "k\n").unwrap();
-        fs::write(prompts.join("gone-remote.md"), "g\n").unwrap();
-        let keep_hash = hash_file(&prompts.join("keep.md")).unwrap();
-        let gone_hash = hash_file(&prompts.join("gone-remote.md")).unwrap();
+        fs::write(skills.join("keep.md"), "k\n").unwrap();
+        fs::write(skills.join("gone-remote.md"), "g\n").unwrap();
+        let keep_hash = hash_file(&skills.join("keep.md")).unwrap();
+        let gone_hash = hash_file(&skills.join("gone-remote.md")).unwrap();
         // Remote has stale.md with matching baseline; local missing → delete remote.
         write_baseline(
             &paths,
             &[
-                ("prompts/keep.md", &keep_hash, "k1"),
-                ("prompts/gone-remote.md", &gone_hash, "g1"),
-                ("prompts/stale.md", &file_hash(b"s\n"), "s1"),
-            ],
-            "",
+                ("skills/keep.md", &keep_hash, "k1"),
+                ("skills/gone-remote.md", &gone_hash, "g1"),
+                ("skills/stale.md", &file_hash(b"s\n"), "s1"),
+            ]
         );
         let mut remote = FakeWebDav::new()
-            .with_file("prompts/keep.md", b"k\n", "k1")
-            .with_file("prompts/stale.md", b"s\n", "s1");
+            .with_file("skills/keep.md", b"k\n", "k1")
+            .with_file("skills/stale.md", b"s\n", "s1");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1425,9 +1285,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.status, SyncStatus::Aligned);
-        assert!(!prompts.join("gone-remote.md").exists());
-        assert!(!remote.files.contains_key("prompts/stale.md"));
-        assert!(remote.ops.iter().any(|o| o == "delete:prompts/stale.md"));
+        assert!(!skills.join("gone-remote.md").exists());
+        assert!(!remote.files.contains_key("skills/stale.md"));
+        assert!(remote.ops.iter().any(|o| o == "delete:skills/stale.md"));
     }
 
     #[test]
@@ -1435,22 +1295,21 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
         // Local changed, remote deleted.
-        fs::write(prompts.join("local-kept.md"), "changed\n").unwrap();
+        fs::write(skills.join("local-kept.md"), "changed\n").unwrap();
         let old = file_hash(b"old\n");
         // Local deleted, remote changed.
         write_baseline(
             &paths,
             &[
-                ("prompts/local-kept.md", &old, "e1"),
-                ("prompts/remote-kept.md", &file_hash(b"base\n"), "r1"),
-            ],
-            "",
+                ("skills/local-kept.md", &old, "e1"),
+                ("skills/remote-kept.md", &file_hash(b"base\n"), "r1"),
+            ]
         );
         let mut remote =
-            FakeWebDav::new().with_file("prompts/remote-kept.md", b"remote-changed\n", "r2");
+            FakeWebDav::new().with_file("skills/remote-kept.md", b"remote-changed\n", "r2");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1460,8 +1319,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.status, SyncStatus::Conflict);
-        assert!(prompts.join("local-kept.md").is_file());
-        assert!(remote.files.contains_key("prompts/remote-kept.md"));
+        assert!(skills.join("local-kept.md").is_file());
+        assert!(remote.files.contains_key("skills/remote-kept.md"));
         assert!(!remote.ops.iter().any(|o| o.starts_with("delete:")));
         let conflicts = list_conflict_copies(&library).unwrap();
         assert!(!conflicts.is_empty());
@@ -1472,12 +1331,12 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("note.md"), "local-body\n").unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("note.md"), "local-body\n").unwrap();
         let old_hash = file_hash(b"old\n");
-        write_baseline(&paths, &[("prompts/note.md", &old_hash, "e1")], "");
-        let mut remote = FakeWebDav::new().with_file("prompts/note.md", b"remote-body\n", "e2");
+        write_baseline(&paths, &[("skills/note.md", &old_hash, "e1")]);
+        let mut remote = FakeWebDav::new().with_file("skills/note.md", b"remote-body\n", "e2");
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1487,7 +1346,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.status, SyncStatus::Conflict);
-        assert_eq!(fs::read_to_string(prompts.join("note.md")).unwrap(), "local-body\n");
+        assert_eq!(fs::read_to_string(skills.join("note.md")).unwrap(), "local-body\n");
         let conflicts = list_conflict_copies(&library).unwrap();
         assert_eq!(conflicts.len(), 1);
         let name = conflicts[0].file_name().unwrap().to_string_lossy();
@@ -1516,72 +1375,26 @@ mod tests {
         assert_ne!(cleared.status, SyncStatus::Conflict);
     }
 
-    #[test]
-    fn counts_both_changed_adds_without_conflict_copy() {
-        let (_c, _p, paths) = temp_paths();
-        let mut creds = MemoryCredentials::new();
-        let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(
-            prompts.join("keep.md"),
-            "---\ntitle: Keep\ncategory: 通用\ntags: []\n---\nbody\n",
-        )
-        .unwrap();
-        let local = "\"keep.md\" = 3\n\"gone.md\" = 9\n";
-        let remote_text = "\"keep.md\" = 4\n\"gone.md\" = 2\n";
-        let base = "\"keep.md\" = 1\n\"gone.md\" = 1\n";
-        fs::write(library.join(COUNTS_FILE), local).unwrap();
-        let local_hash = file_hash(local.as_bytes());
-        write_baseline(
-            &paths,
-            &[(COUNTS_FILE, &local_hash, "c1")],
-            base,
-        );
-        // Overwrite baseline hash to "old" so both sides look changed.
-        write_baseline(
-            &paths,
-            &[(COUNTS_FILE, &file_hash(b"old-counts\n"), "c1")],
-            base,
-        );
-        let mut remote = FakeWebDav::new().with_file(COUNTS_FILE, remote_text.as_bytes(), "c2");
-        let outcome = run_webdav_sync(
-            &paths,
-            &mut remote,
-            &creds,
-            SystemTime::UNIX_EPOCH + Duration::from_secs(1000),
-            "2026-11-28 12:00:00",
-        )
-        .unwrap();
-        assert_ne!(outcome.status, SyncStatus::Conflict);
-        assert!(list_conflict_copies(&library).unwrap().is_empty());
-        let written = fs::read_to_string(library.join(COUNTS_FILE)).unwrap();
-        let parsed: crate::counts::PromptCounts = toml::from_str(&written).unwrap();
-        assert_eq!(parsed.get("keep.md").copied(), Some(6));
-        assert!(!parsed.contains_key("gone.md"));
-        assert!(remote.ops.iter().any(|o| o == "upload:prompt-counts.toml"));
-    }
 
     #[test]
     fn incomplete_listing_skips_deletes_allows_transfer() {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("fresh.md"), "up\n").unwrap();
-        fs::write(prompts.join("should-stay.md"), "stay\n").unwrap();
-        let stay_hash = hash_file(&prompts.join("should-stay.md")).unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("fresh.md"), "up\n").unwrap();
+        fs::write(skills.join("should-stay.md"), "stay\n").unwrap();
+        let stay_hash = hash_file(&skills.join("should-stay.md")).unwrap();
         write_baseline(
             &paths,
             &[
-                ("prompts/should-stay.md", &stay_hash, "s1"),
-                ("prompts/stale-remote.md", &file_hash(b"x\n"), "x1"),
-            ],
-            "",
+                ("skills/should-stay.md", &stay_hash, "s1"),
+                ("skills/stale-remote.md", &file_hash(b"x\n"), "x1"),
+            ]
         );
         let mut remote = FakeWebDav::new()
-            .with_file("prompts/stale-remote.md", b"x\n", "x1");
+            .with_file("skills/stale-remote.md", b"x\n", "x1");
         remote.fail_list_page = Some(0);
         let outcome = run_webdav_sync(
             &paths,
@@ -1593,10 +1406,10 @@ mod tests {
         .unwrap();
         // Upload of local-new can still happen after incomplete listing.
         // But delete of stale-remote must not.
-        assert!(remote.files.contains_key("prompts/stale-remote.md"));
+        assert!(remote.files.contains_key("skills/stale-remote.md"));
         assert!(!remote.ops.iter().any(|o| o.starts_with("delete:")));
         // Local file that would be deleted if listing were complete stays.
-        assert!(prompts.join("should-stay.md").is_file());
+        assert!(skills.join("should-stay.md").is_file());
         let _ = outcome;
         // Re-run with working list: also verify upload of fresh happened or can happen.
         remote.fail_list_page = None;
@@ -1605,10 +1418,10 @@ mod tests {
         // Actually when list fails we still scan local and decide with empty remote_map + incomplete.
         // Local new → upload is allowed without complete listing.
         assert!(
-            remote.ops.iter().any(|o| o == "upload:prompts/fresh.md")
+            remote.ops.iter().any(|o| o == "upload:skills/fresh.md")
                 || {
                     let mut remote2 = FakeWebDav::new()
-                        .with_file("prompts/stale-remote.md", b"x\n", "x1");
+                        .with_file("skills/stale-remote.md", b"x\n", "x1");
                     // baseline still has should-stay; local has fresh + should-stay
                     let _ = run_webdav_sync(
                         &paths,
@@ -1617,8 +1430,8 @@ mod tests {
                         SystemTime::UNIX_EPOCH + Duration::from_secs(2000),
                         "2026-11-28 12:05:00",
                     );
-                    remote2.ops.iter().any(|o| o == "upload:prompts/fresh.md")
-                        || remote2.files.contains_key("prompts/fresh.md")
+                    remote2.ops.iter().any(|o| o == "upload:skills/fresh.md")
+                        || remote2.files.contains_key("skills/fresh.md")
                 }
         );
     }
@@ -1628,10 +1441,10 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
         for i in 0..3 {
-            fs::write(prompts.join(format!("f{i}.md")), format!("body{i}\n")).unwrap();
+            fs::write(skills.join(format!("f{i}.md")), format!("body{i}\n")).unwrap();
         }
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(50_000);
         // Free pause_at = 540. Leave room for 1 list + 1 upload then pause.
@@ -1669,7 +1482,7 @@ mod tests {
         .unwrap();
         assert_eq!(outcome2.status, SyncStatus::Aligned);
         for i in 0..3 {
-            assert!(remote.files.contains_key(&format!("prompts/f{i}.md")));
+            assert!(remote.files.contains_key(&format!("skills/f{i}.md")));
         }
         // Completed files from first pass stay; queue drained.
         assert!(load_queue(&paths.config_dir).unwrap().ops.is_empty());
@@ -1681,10 +1494,10 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("a.md"), "a\n").unwrap();
-        fs::write(prompts.join("b.md"), "b\n").unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("a.md"), "a\n").unwrap();
+        fs::write(skills.join("b.md"), "b\n").unwrap();
         let remote = FakeWebDav::new();
         // Allow list, then rate-limit on first upload.
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(80_000);
@@ -1736,10 +1549,10 @@ mod tests {
         let (_c, _p, paths) = temp_paths();
         let mut creds = MemoryCredentials::new();
         let library = setup_webdav(&paths, &mut creds);
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(prompts.join("a.md"), "a\n").unwrap();
-        fs::write(prompts.join("b.md"), "b\n").unwrap();
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("a.md"), "a\n").unwrap();
+        fs::write(skills.join("b.md"), "b\n").unwrap();
         let mut remote = FakeWebDav::new();
         let _ = run_webdav_sync(
             &paths,

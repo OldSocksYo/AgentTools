@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: 复制正文并按复制次数排序
 
-**Status:** resolved
+**Status:** wontfix
 
 - [x] 顶栏能进入规则页，规则不出现在提示词列表里
 - [x] 规则可以搜索、编辑、保存，复制时剪贴板只有正文
@@ -15,3 +15,7 @@
 ## Comments
 
 规则在 `{library}/rules/`，顶栏进入 `RulesPage`。复制只放正文且不改 `prompt-counts.toml`。收成规则后提示词消失、次数字段删除、正文保留。没有把规则写入槽位的用例。`cargo test -p agenttools-core` 报 24 通过。
+
+## v2 note
+
+**Status override: wontfix** — 提示词/规则能力已被 `.scratch/v2` 取代并删除（见 `01-remove-prompts-rules.md` / ADR-0006）。

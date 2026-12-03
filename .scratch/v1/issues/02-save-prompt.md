@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: 打开就看到空的提示词页
 
-**Status:** resolved
+**Status:** wontfix
 
 - [x] 新建时分类是「通用」，可以改成别的名字，也可以写多个标签
 - [x] 保存后列表里能看到这条提示词的标题、分类和标签
@@ -16,3 +16,7 @@
 ## Comments
 
 `save_prompt` / `read_prompt` 写在 `库/prompts/`。分类空着时落成「通用」，正文按 LF 保存，撞名加 `-2`，改标题不改文件名。编辑在提示词页内，用 CodeMirror 源码模式。对应单测已通过。前端 `npm run build` 已通过。
+
+## v2 note
+
+**Status override: wontfix** — 提示词/规则能力已被 `.scratch/v2` 取代并删除（见 `01-remove-prompts-rules.md` / ADR-0006）。

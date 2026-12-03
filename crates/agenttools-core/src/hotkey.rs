@@ -1,4 +1,4 @@
-//! Hotkey stored on the machine profile, plus the focus-prompts activation decision.
+//! Hotkey stored on the machine profile, plus the focus-skills activation decision.
 //! Tests exercise these use cases only — they never register a real OS hotkey.
 
 use serde::Serialize;
@@ -8,7 +8,7 @@ use crate::open::{load_profile, prepare, save_profile, OpenError, OpenPaths};
 /// What the shell should do when a recorded hotkey fires or a second launch is blocked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FocusExistingPrompts {
+pub struct FocusExistingSkills {
     /// Always true: reuse the running window; never open another.
     pub focus_existing_window: bool,
     /// Page to show after focusing.
@@ -36,11 +36,11 @@ pub fn set_hotkey(paths: &OpenPaths, hotkey: String) -> Result<String, OpenError
     Ok(profile.hotkey)
 }
 
-/// Decision for hotkey press or second-instance launch: focus existing window, prompts page.
-pub fn activation_focus_prompts() -> FocusExistingPrompts {
-    FocusExistingPrompts {
+/// Decision for hotkey press or second-instance launch: focus existing window, skills page.
+pub fn activation_focus_skills() -> FocusExistingSkills {
+    FocusExistingSkills {
         focus_existing_window: true,
-        page: "prompts".to_string(),
+        page: "skills".to_string(),
     }
 }
 
@@ -102,9 +102,9 @@ mod tests {
     }
 
     #[test]
-    fn activation_focuses_existing_prompts_page() {
-        let decision = activation_focus_prompts();
+    fn activation_focuses_existing_skills_page() {
+        let decision = activation_focus_skills();
         assert!(decision.focus_existing_window);
-        assert_eq!(decision.page, "prompts");
+        assert_eq!(decision.page, "skills");
     }
 }

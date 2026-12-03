@@ -1,7 +1,7 @@
 //! Real Git adapter for the shell. Calls the machine `git` binary and relies on
 //! the system credential helper. Never writes `user.name` / `user.email`.
 
-use agenttools_core::{CountsTriple, GitBackend, PullOutcome};
+use agenttools_core::{GitBackend, PullOutcome};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -55,16 +55,6 @@ impl SystemGit {
         }
     }
 
-    fn show_file(library: &Path, rev_path: &str) -> Result<Option<String>, String> {
-        let output = Self::git(library, &["show", rev_path])?;
-        if output.status.success() {
-            Ok(Some(
-                String::from_utf8_lossy(&output.stdout).to_string(),
-            ))
-        } else {
-            Ok(None)
-        }
-    }
 }
 
 impl Default for SystemGit {
@@ -210,49 +200,6 @@ impl GitBackend for SystemGit {
             .filter(|l| !l.is_empty())
             .map(PathBuf::from)
             .collect())
-    }
-
-    fn diverged_prompt_counts(&self, library: &Path) -> Result<Option<CountsTriple>, String> {
-        // Prefer merge stages when a merge is in progress.
-        let stage1 = Self::show_file(library, ":1:prompt-counts.toml")?;
-        let stage2 = Self::show_file(library, ":2:prompt-counts.toml")?;
-        let stage3 = Self::show_file(library, ":3:prompt-counts.toml")?;
-        if let (Some(base), Some(local), Some(remote)) = (stage1, stage2, stage3) {
-            return Ok(Some(CountsTriple {
-                local,
-                remote,
-                base,
-            }));
-        }
-
-        // Otherwise compare HEAD vs upstream against merge-base when both differ.
-        let upstream = Self::git_ok(library, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
-        let Ok(upstream) = upstream else {
-            return Ok(None);
-        };
-        let merge_base = Self::git_ok(library, &["merge-base", "HEAD", &upstream])?;
-        let local = Self::show_file(library, "HEAD:prompt-counts.toml")?
-            .unwrap_or_default();
-        let remote = Self::show_file(library, &format!("{upstream}:prompt-counts.toml"))?
-            .unwrap_or_default();
-        let base = Self::show_file(library, &format!("{merge_base}:prompt-counts.toml"))?
-            .unwrap_or_default();
-        if local == remote {
-            return Ok(None);
-        }
-        if local == base || remote == base {
-            // Only one side changed — git content already has the right tip; no additive merge needed.
-            return Ok(None);
-        }
-        Ok(Some(CountsTriple {
-            local,
-            remote,
-            base,
-        }))
-    }
-
-    fn mark_counts_resolved(&mut self, library: &Path) -> Result<(), String> {
-        Self::git_ok(library, &["add", "--", "prompt-counts.toml"]).map(|_| ())
     }
 
     fn is_online(&self, library: &Path) -> Result<bool, String> {

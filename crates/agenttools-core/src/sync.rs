@@ -7,9 +7,6 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::counts::{
-    merge_counts_by_addition, parse_counts_toml, retain_existing_prompt_keys, save_counts,
-};
 use crate::open::{load_profile, prepare, save_profile, OpenError, OpenPaths};
 use crate::profile::{MachineProfile, SyncMode, WebDavTier};
 use crate::webdav::{self, CredentialStore, WebDavRemote};
@@ -159,20 +156,12 @@ pub fn note_library_saved(state: &mut SyncIdleState, now: SystemTime) {
     state.due_at = Some(now + SYNC_IDLE_DELAY);
 }
 
-/// Three versions of `prompt-counts.toml` for additive merge (ADR-0005).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CountsTriple {
-    pub local: String,
-    pub remote: String,
-    pub base: String,
-}
-
 /// Result of a pull through [`GitBackend`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullOutcome {
-    /// Fast-forward or clean merge; may still need counts merge via [`GitBackend::diverged_prompt_counts`].
+    /// Fast-forward or clean merge.
     Clean,
-    /// Ordinary file conflicts left in the working tree. Counts may still need additive merge.
+    /// Ordinary file conflicts left in the working tree.
     Conflict { paths: Vec<PathBuf> },
     /// Remote unreachable.
     Offline,
@@ -195,10 +184,6 @@ pub trait GitBackend {
     fn push(&mut self, library: &Path) -> Result<(), String>;
     fn has_conflicts(&self, library: &Path) -> Result<bool, String>;
     fn conflict_paths(&self, library: &Path) -> Result<Vec<PathBuf>, String>;
-    /// When both sides changed counts, return local / remote / merge-base contents.
-    fn diverged_prompt_counts(&self, library: &Path) -> Result<Option<CountsTriple>, String>;
-    /// After writing the merged counts file, mark it resolved (e.g. `git add`).
-    fn mark_counts_resolved(&mut self, library: &Path) -> Result<(), String>;
     fn is_online(&self, library: &Path) -> Result<bool, String>;
 }
 
@@ -224,27 +209,6 @@ fn agenttools_commit_message(local_time_label: &str) -> String {
 
 fn missing_identity_message() -> String {
     "未配置 Git 提交者身份（user.name / user.email）。请在本机自行设置后再同步；AgentTools 不会改写 git config。".to_string()
-}
-
-fn apply_counts_merge(
-    library: &Path,
-    git: &mut dyn GitBackend,
-) -> Result<(), OpenError> {
-    let Some(triple) = git
-        .diverged_prompt_counts(library)
-        .map_err(OpenError::Git)?
-    else {
-        return Ok(());
-    };
-    let local = parse_counts_toml(&triple.local)?;
-    let remote = parse_counts_toml(&triple.remote)?;
-    let base = parse_counts_toml(&triple.base)?;
-    let merged = merge_counts_by_addition(&local, &remote, &base);
-    let pruned = retain_existing_prompt_keys(&merged, library)?;
-    save_counts(library, &pruned)?;
-    git.mark_counts_resolved(library)
-        .map_err(OpenError::Git)?;
-    Ok(())
 }
 
 fn status_after_push_attempt(
@@ -311,50 +275,19 @@ fn run_open_reconcile(
     }
 
     let pull = git.pull(library).map_err(OpenError::Git)?;
-    match &pull {
-        PullOutcome::Offline => {
-            return Ok(GitSyncOutcome {
-                status: SyncStatus::Offline,
-                explanation: None,
-                conflict_paths: Vec::new(),
-            });
-        }
-        PullOutcome::Clean | PullOutcome::Conflict { .. } => {
-            apply_counts_merge(library, git)?;
-        }
+    if matches!(pull, PullOutcome::Offline) {
+        return Ok(GitSyncOutcome {
+            status: SyncStatus::Offline,
+            explanation: None,
+            conflict_paths: Vec::new(),
+        });
     }
 
     let conflict_paths = match pull {
-        PullOutcome::Conflict { paths } => {
-            // Counts are resolved separately; only ordinary conflicts remain.
-            let remaining: Vec<PathBuf> = paths
-                .into_iter()
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|n| n != "prompt-counts.toml")
-                        .unwrap_or(true)
-                })
-                .collect();
-            if remaining.is_empty() {
-                // Counts-only conflict: treat as aligned path and continue.
-                Vec::new()
-            } else {
-                remaining
-            }
-        }
+        PullOutcome::Conflict { paths } => paths,
         PullOutcome::Clean | PullOutcome::Offline => {
             if git.has_conflicts(library).map_err(OpenError::Git)? {
-                git.conflict_paths(library)
-                    .map_err(OpenError::Git)?
-                    .into_iter()
-                    .filter(|p| {
-                        p.file_name()
-                            .and_then(|n| n.to_str())
-                            .map(|n| n != "prompt-counts.toml")
-                            .unwrap_or(true)
-                    })
-                    .collect()
+                git.conflict_paths(library).map_err(OpenError::Git)?
             } else {
                 Vec::new()
             }
@@ -369,7 +302,7 @@ fn run_open_reconcile(
         });
     }
 
-    // Counts merge (or finishing a merge commit) may leave the tree dirty.
+    // Finishing a merge commit may leave the tree dirty.
     if git
         .has_uncommitted_changes(library)
         .map_err(OpenError::Git)?
@@ -561,8 +494,6 @@ mod tests {
         ops: Vec<&'static str>,
         /// When pull runs, optionally enqueue a conflict outcome.
         pull_outcomes: VecDeque<PullOutcome>,
-        counts_triple: Option<CountsTriple>,
-        counts_resolved: bool,
     }
 
     impl FakeGit {
@@ -582,8 +513,6 @@ mod tests {
                     push_count: 0,
                     ops: Vec::new(),
                     pull_outcomes: VecDeque::new(),
-                    counts_triple: None,
-                    counts_resolved: false,
                 })),
             }
         }
@@ -686,27 +615,6 @@ mod tests {
 
         fn conflict_paths(&self, _library: &Path) -> Result<Vec<PathBuf>, String> {
             Ok(self.lock().conflict_paths.clone())
-        }
-
-        fn diverged_prompt_counts(
-            &self,
-            _library: &Path,
-        ) -> Result<Option<CountsTriple>, String> {
-            Ok(self.lock().counts_triple.clone())
-        }
-
-        fn mark_counts_resolved(&mut self, _library: &Path) -> Result<(), String> {
-            let mut g = self.lock();
-            g.counts_resolved = true;
-            g.conflict_paths
-                .retain(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|n| n != "prompt-counts.toml")
-                        .unwrap_or(true)
-                });
-            g.ops.push("resolve_counts");
-            Ok(())
         }
 
         fn is_online(&self, _library: &Path) -> Result<bool, String> {
@@ -924,7 +832,7 @@ mod tests {
         let library = library_of(&paths);
         set_sync_mode(&paths, SyncMode::Git).unwrap();
 
-        let conflict_rel = PathBuf::from("prompts").join("clash.md");
+        let conflict_rel = PathBuf::from("skills").join("clash").join("SKILL.md");
         let mut git = FakeGit::new().with(|g| {
             g.dirty = false;
             g.ahead = 1;
@@ -963,44 +871,6 @@ mod tests {
         assert!(conflict_abs.is_file());
     }
 
-    #[test]
-    fn prompt_counts_merge_adds_and_drops_missing_prompts() {
-        let (_c, _p, paths) = temp_paths();
-        let library = library_of(&paths);
-        set_sync_mode(&paths, SyncMode::Git).unwrap();
-
-        let prompts = library.join("prompts");
-        fs::create_dir_all(&prompts).unwrap();
-        fs::write(
-            prompts.join("keep.md"),
-            "---\ntitle: Keep\ncategory: 通用\ntags: []\n---\nbody\n",
-        )
-        .unwrap();
-
-        let local = "\"keep.md\" = 3\n\"gone.md\" = 9\n";
-        let remote = "\"keep.md\" = 4\n\"gone.md\" = 2\n";
-        let base = "\"keep.md\" = 1\n\"gone.md\" = 1\n";
-
-        let mut git = FakeGit::new().with(|g| {
-            g.counts_triple = Some(CountsTriple {
-                local: local.to_string(),
-                remote: remote.to_string(),
-                base: base.to_string(),
-            });
-            g.ahead = 0;
-        });
-
-        let outcome = reconcile_git_on_open(&paths, &mut git, "2026-11-28 12:00:00").unwrap();
-        assert!(git.lock().counts_resolved);
-        assert_ne!(outcome.status, SyncStatus::Conflict);
-
-        let written = fs::read_to_string(library.join("prompt-counts.toml")).unwrap();
-        let parsed: crate::counts::PromptCounts = toml::from_str(&written).unwrap();
-        assert_eq!(parsed.get("keep.md").copied(), Some(6)); // 3+4-1
-        assert!(!parsed.contains_key("gone.md"));
-        assert!(!library.join("prompt-counts.toml.conflict").exists());
-        assert!(!library.join("prompt-counts.toml.local").exists());
-    }
 
     #[test]
     fn offline_status_and_pending_count() {
@@ -1063,15 +933,6 @@ mod tests {
             fn conflict_paths(&self, library: &Path) -> Result<Vec<PathBuf>, String> {
                 self.base.conflict_paths(library)
             }
-            fn diverged_prompt_counts(
-                &self,
-                library: &Path,
-            ) -> Result<Option<CountsTriple>, String> {
-                self.base.diverged_prompt_counts(library)
-            }
-            fn mark_counts_resolved(&mut self, library: &Path) -> Result<(), String> {
-                self.base.mark_counts_resolved(library)
-            }
             fn is_online(&self, library: &Path) -> Result<bool, String> {
                 self.base.is_online(library)
             }
@@ -1090,12 +951,4 @@ mod tests {
         assert_eq!(pending_outcome.status_label(), "待传 2");
     }
 
-    #[test]
-    fn merge_counts_formula_unit() {
-        let local = parse_counts_toml("\"a.md\" = 3\n").unwrap();
-        let remote = parse_counts_toml("\"a.md\" = 4\n").unwrap();
-        let base = parse_counts_toml("\"a.md\" = 1\n").unwrap();
-        let merged = merge_counts_by_addition(&local, &remote, &base);
-        assert_eq!(merged.get("a.md").copied(), Some(6));
-    }
 }

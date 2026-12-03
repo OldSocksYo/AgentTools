@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: 保存一条提示词
 
-**Status:** resolved
+**Status:** wontfix
 
 - [x] 「复制正文」和回车都只把正文放进剪贴板，不含标题、分类、标签
 - [x] 复制成功才加一次；失败不加
@@ -15,3 +15,7 @@
 ## Comments
 
 次数在库根 `prompt-counts.toml`，键是提示词文件名。复制走 `copy_prompt`：剪贴板成功才加一，失败不加，不改提示词文件。列表按次数降序再按标题。提示词列表上的回车调用复制，编辑器里的回车仍是换行。单测覆盖成功、失败和排序。
+
+## v2 note
+
+**Status override: wontfix** — 提示词/规则能力已被 `.scratch/v2` 取代并删除（见 `01-remove-prompts-rules.md` / ADR-0006）。
