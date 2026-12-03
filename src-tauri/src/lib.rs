@@ -3,33 +3,44 @@ mod git_backend;
 mod webdav_backend;
 
 use agenttools_core::{
-    activation_focus_prompts, adopt_from_slot as core_adopt_from_slot,
-    copy_prompt as core_copy_prompt, copy_rule as core_copy_rule,
+    activation_focus_skills, adopt_from_slot as core_adopt_from_slot,
+    adopt_mcp_from_client as core_adopt_mcp_from_client,
+    apply_upgradable as core_apply_upgradable,
+    check_skill_updates as core_check_skill_updates,
+    cleanup_duplicates as core_cleanup_duplicates,
+    copy_mcp as core_copy_mcp, copy_mcp_overwrite as core_copy_mcp_overwrite,
     copy_skills as core_copy_skills, copy_skills_overwrite as core_copy_skills_overwrite,
-    delete_slot_skills as core_delete_slot_skills, hotkey_is_recorded,
-    import_skill as core_import_skill, install_skill as core_install_skill,
-    list_prompts as core_list_prompts, list_rules as core_list_rules,
+    delete_mcp_from_client as core_delete_mcp_from_client,
+    delete_slot_skills as core_delete_slot_skills,
+    find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
+    import_mcp as core_import_mcp, import_skill as core_import_skill,
+    install_mcp as core_install_mcp, install_skill as core_install_skill,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
     list_skill_diff_files as core_list_skill_diff_files,
-    migrate_skills as core_migrate_skills, move_prompt_to_rule as core_move_prompt_to_rule,
+    migrate_mcp as core_migrate_mcp, migrate_skills as core_migrate_skills,
     note_library_saved as core_note_library_saved, open_app as core_open_app,
-    overwrite_from_library as core_overwrite_from_library, preset_offers as core_preset_offers,
+    overwrite_from_library as core_overwrite_from_library,
+    overwrite_mcp_from_library as core_overwrite_mcp_from_library,
+    preset_offers as core_preset_offers, preview_dedupe_cleanup as core_preview_dedupe_cleanup,
+    preview_delete_mcp as core_preview_delete_mcp,
     preview_delete_slot_skills as core_preview_delete_slot_skills,
-    read_hotkey as core_read_hotkey, read_prompt as core_read_prompt,
-    read_rule as core_read_rule, read_skill_copy_diff_file as core_read_skill_copy_diff_file,
+    read_hotkey as core_read_hotkey, read_mcp_diff as core_read_mcp_diff,
+    read_skill_copy_diff_file as core_read_skill_copy_diff_file,
     read_skill_diff_file as core_read_skill_diff_file,
     read_sync_settings_with_credentials as core_read_sync_settings,
     reconcile_git_on_open as core_reconcile_git_on_open,
     reconcile_webdav_on_open as core_reconcile_webdav_on_open,
-    register_agent as core_register_agent, run_due_sync as core_run_due_sync,
-    save_prompt as core_save_prompt, save_rule as core_save_rule,
-    save_webdav_settings as core_save_webdav_settings, scan_skills as core_scan_skills,
-    search_rules as core_search_rules, set_expected_install as core_set_expected_install,
-    set_hotkey as core_set_hotkey, set_sync_mode as core_set_sync_mode, webdav_credential_key,
-    AgentRegistration, CopySkillsResult, CredentialStore, DeleteSkillsPreview, MachineProfile,
-    OpenPaths, OpenedApp, PresetOffer, PromptDocument, PromptDraft, PromptList, PromptSummary,
-    RuleDocument, RuleDraft, RuleSummary, SkillDiffSides, SkillPage, SyncIdleState, SyncMode,
-    SyncSettingsView, TextClipboard, WebDavTier,
+    register_agent as core_register_agent, register_mcp_client as core_register_mcp_client,
+    run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
+    scan_mcp as core_scan_mcp, scan_skills as core_scan_skills,
+    set_expected_install as core_set_expected_install,
+    set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
+    set_sync_mode as core_set_sync_mode, upgrade_skills as core_upgrade_skills,
+    webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
+    DedupeCleanupPreview, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup, MachineProfile,
+    McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, PresetOffer,
+    SkillDiffSides, SkillPage, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState, SyncMode,
+    SyncSettingsView, SystemSkillsCli, WebDavTier,
 };
 use credentials::SystemCredentials;
 use git_backend::SystemGit;
@@ -71,6 +82,11 @@ fn open_paths() -> Result<OpenPaths, String> {
 
 fn home_dir() -> Result<PathBuf, String> {
     dirs::home_dir().ok_or_else(|| "could not resolve home directory".to_string())
+}
+
+/// Windows `%APPDATA%` (Roaming). Used for Qoder MCP preset path resolution.
+fn appdata_dir() -> Result<PathBuf, String> {
+    dirs::config_dir().ok_or_else(|| "could not resolve appdata / config directory".to_string())
 }
 
 fn mark_library_saved(state: &AppSyncState) {
@@ -127,38 +143,6 @@ fn open_app() -> Result<OpenedApp, String> {
 }
 
 #[tauri::command]
-fn save_prompt(state: State<'_, AppSyncState>, draft: PromptDraft) -> Result<PromptSummary, String> {
-    let saved = core_save_prompt(&open_paths()?, draft).map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(saved)
-}
-
-#[tauri::command]
-fn read_prompt(file_name: String) -> Result<PromptDocument, String> {
-    core_read_prompt(&open_paths()?, file_name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn list_prompts(category: String, query: String) -> Result<PromptList, String> {
-    core_list_prompts(&open_paths()?, &category, &query).map_err(|e| e.to_string())
-}
-
-struct SystemClipboard;
-
-impl TextClipboard for SystemClipboard {
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
-        let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-        clipboard.set_text(text.to_string()).map_err(|e| e.to_string())
-    }
-}
-
-#[tauri::command]
-fn copy_prompt(file_name: String) -> Result<String, String> {
-    let mut clipboard = SystemClipboard;
-    core_copy_prompt(&open_paths()?, &file_name, &mut clipboard).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn list_preset_offers() -> Result<Vec<PresetOffer>, String> {
     Ok(core_preset_offers(&home_dir()?))
 }
@@ -171,6 +155,50 @@ fn register_agent(registration: AgentRegistration) -> Result<(), String> {
 #[tauri::command]
 fn scan_skills(name_query: String) -> Result<SkillPage, String> {
     core_scan_skills(&open_paths()?, &home_dir()?, &name_query).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn find_skill_duplicates() -> Result<Vec<DuplicateGroup>, String> {
+    core_find_skill_duplicates(&open_paths()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_dedupe_cleanup(skill_names: Vec<String>) -> Result<DedupeCleanupPreview, String> {
+    core_preview_dedupe_cleanup(&open_paths()?, &skill_names).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cleanup_duplicates(
+    state: State<'_, AppSyncState>,
+    skill_names: Vec<String>,
+) -> Result<(), String> {
+    core_cleanup_duplicates(&open_paths()?, &skill_names).map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
+fn check_skill_updates() -> Result<SkillUpdateCheck, String> {
+    let mut cli = SystemSkillsCli;
+    core_check_skill_updates(&mut cli).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upgrade_skills(skill_names: Vec<String>) -> Result<SkillUpgradeResult, String> {
+    let mut cli = SystemSkillsCli;
+    core_upgrade_skills(&open_paths()?, &mut cli, &skill_names).map_err(|e| e.to_string())
+}
+
+/// Re-scan and mark checked names as `upgradable` (separate from `modified` / overwrite).
+#[tauri::command]
+fn scan_skills_with_upgradable(
+    name_query: String,
+    upgradable_names: Vec<String>,
+) -> Result<SkillPage, String> {
+    let mut page =
+        core_scan_skills(&open_paths()?, &home_dir()?, &name_query).map_err(|e| e.to_string())?;
+    core_apply_upgradable(&mut page, &upgradable_names);
+    Ok(page)
 }
 
 #[tauri::command]
@@ -205,7 +233,10 @@ fn install_skill(slot_path: String, skill_name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_skill_diff_files(slot_path: String, skill_name: String) -> Result<Vec<String>, String> {
+fn list_skill_diff_files(
+    slot_path: String,
+    skill_name: String,
+) -> Result<Vec<String>, String> {
     core_list_skill_diff_files(&open_paths()?, &slot_path, &skill_name).map_err(|e| e.to_string())
 }
 
@@ -220,7 +251,10 @@ fn read_skill_diff_file(
 }
 
 #[tauri::command]
-fn overwrite_from_library(slot_path: String, skill_name: String) -> Result<(), String> {
+fn overwrite_from_library(
+    slot_path: String,
+    skill_name: String,
+) -> Result<(), String> {
     core_overwrite_from_library(&open_paths()?, &slot_path, &skill_name).map_err(|e| e.to_string())
 }
 
@@ -317,41 +351,152 @@ fn delete_slot_skills(
 }
 
 #[tauri::command]
-fn list_rules() -> Result<Vec<RuleSummary>, String> {
-    core_list_rules(&open_paths()?).map_err(|e| e.to_string())
+fn register_mcp_client(registration: McpClientRegistration) -> Result<(), String> {
+    core_register_mcp_client(&open_paths()?, registration).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn search_rules(query: String) -> Result<Vec<RuleSummary>, String> {
-    core_search_rules(&open_paths()?, &query).map_err(|e| e.to_string())
+fn scan_mcp(name_query: String) -> Result<McpPage, String> {
+    core_scan_mcp(&open_paths()?, &home_dir()?, &appdata_dir()?, &name_query)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn save_rule(state: State<'_, AppSyncState>, draft: RuleDraft) -> Result<RuleSummary, String> {
-    let saved = core_save_rule(&open_paths()?, draft).map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(saved)
-}
-
-#[tauri::command]
-fn read_rule(file_name: String) -> Result<RuleDocument, String> {
-    core_read_rule(&open_paths()?, file_name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn copy_rule(file_name: String) -> Result<String, String> {
-    let mut clipboard = SystemClipboard;
-    core_copy_rule(&open_paths()?, &file_name, &mut clipboard).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn move_prompt_to_rule(
+fn import_mcp(
     state: State<'_, AppSyncState>,
-    file_name: String,
-) -> Result<RuleSummary, String> {
-    let saved = core_move_prompt_to_rule(&open_paths()?, file_name).map_err(|e| e.to_string())?;
+    client_id: String,
+    server_name: String,
+    agent_ids: Vec<String>,
+) -> Result<(), String> {
+    let mut creds = SystemCredentials::new();
+    core_import_mcp(
+        &open_paths()?,
+        &mut creds,
+        &client_id,
+        &server_name,
+        &agent_ids,
+    )
+    .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
-    Ok(saved)
+    Ok(())
+}
+
+#[tauri::command]
+fn set_mcp_expected_install(
+    state: State<'_, AppSyncState>,
+    server_name: String,
+    agent_ids: Vec<String>,
+    machines: Vec<String>,
+) -> Result<(), String> {
+    core_set_mcp_expected_install(&open_paths()?, &server_name, &agent_ids, &machines)
+        .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
+fn install_mcp(client_id: String, server_name: String) -> Result<(), String> {
+    let creds = SystemCredentials::new();
+    core_install_mcp(&open_paths()?, &creds, &client_id, &server_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn overwrite_mcp_from_library(client_id: String, server_name: String) -> Result<(), String> {
+    let creds = SystemCredentials::new();
+    core_overwrite_mcp_from_library(&open_paths()?, &creds, &client_id, &server_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn adopt_mcp_from_client(
+    state: State<'_, AppSyncState>,
+    client_id: String,
+    server_name: String,
+) -> Result<(), String> {
+    let mut creds = SystemCredentials::new();
+    core_adopt_mcp_from_client(&open_paths()?, &mut creds, &client_id, &server_name)
+        .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_mcp(
+    source_client_id: String,
+    server_names: Vec<String>,
+    target_client_id: String,
+) -> Result<CopyMcpResult, String> {
+    let mut creds = SystemCredentials::new();
+    core_copy_mcp(
+        &open_paths()?,
+        &mut creds,
+        &source_client_id,
+        &server_names,
+        &target_client_id,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn copy_mcp_overwrite(
+    source_client_id: String,
+    server_names: Vec<String>,
+    target_client_id: String,
+) -> Result<(), String> {
+    let mut creds = SystemCredentials::new();
+    core_copy_mcp_overwrite(
+        &open_paths()?,
+        &mut creds,
+        &source_client_id,
+        &server_names,
+        &target_client_id,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn migrate_mcp(
+    source_client_id: String,
+    server_names: Vec<String>,
+    target_client_id: String,
+) -> Result<CopyMcpResult, String> {
+    let mut creds = SystemCredentials::new();
+    core_migrate_mcp(
+        &open_paths()?,
+        &mut creds,
+        &source_client_id,
+        &server_names,
+        &target_client_id,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_mcp_diff(client_id: String, server_name: String) -> Result<McpDiffSides, String> {
+    core_read_mcp_diff(&open_paths()?, &client_id, &server_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_delete_mcp(
+    client_id: String,
+    server_names: Vec<String>,
+) -> Result<DeleteMcpPreview, String> {
+    core_preview_delete_mcp(&open_paths()?, &client_id, &server_names).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_mcp_from_client(
+    state: State<'_, AppSyncState>,
+    client_id: String,
+    server_names: Vec<String>,
+    also_delete_library: bool,
+) -> Result<(), String> {
+    core_delete_mcp_from_client(&open_paths()?, &client_id, &server_names, also_delete_library)
+        .map_err(|e| e.to_string())?;
+    if also_delete_library {
+        mark_library_saved(&state);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -477,9 +622,9 @@ fn set_hotkey(app: AppHandle, hotkey: String) -> Result<String, String> {
     Ok(saved)
 }
 
-/// Apply the use-case decision: show the existing window and ask the UI for the prompts page.
-fn focus_existing_prompts(app: &AppHandle) {
-    let decision = activation_focus_prompts();
+/// Apply the use-case decision: show the existing window and ask the UI for the skills page.
+fn focus_existing_skills(app: &AppHandle) {
+    let decision = activation_focus_skills();
     if decision.focus_existing_window {
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.show();
@@ -487,7 +632,7 @@ fn focus_existing_prompts(app: &AppHandle) {
             let _ = window.set_focus();
         }
     }
-    let _ = app.emit("focus-prompts", &decision);
+    let _ = app.emit("focus-skills", &decision);
 }
 
 fn reregister_global_hotkey(app: &AppHandle, hotkey: &str) -> Result<(), String> {
@@ -511,7 +656,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .tooltip("AgentTools")
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => focus_existing_prompts(app),
+            "show" => focus_existing_skills(app),
             "quit" => {
                 app.exit(0);
             }
@@ -524,7 +669,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                focus_existing_prompts(tray.app_handle());
+                focus_existing_skills(tray.app_handle());
             }
         });
 
@@ -540,13 +685,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            focus_existing_prompts(app);
+            focus_existing_skills(app);
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        focus_existing_prompts(app);
+                        focus_existing_skills(app);
                     }
                 })
                 .build(),
@@ -573,10 +718,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_app,
-            save_prompt,
-            read_prompt,
-            list_prompts,
-            copy_prompt,
             list_preset_offers,
             register_agent,
             scan_skills,
@@ -594,12 +735,25 @@ pub fn run() {
             read_skill_copy_diff_file,
             preview_delete_slot_skills,
             delete_slot_skills,
-            list_rules,
-            search_rules,
-            save_rule,
-            read_rule,
-            copy_rule,
-            move_prompt_to_rule,
+            find_skill_duplicates,
+            preview_dedupe_cleanup,
+            cleanup_duplicates,
+            check_skill_updates,
+            upgrade_skills,
+            scan_skills_with_upgradable,
+            register_mcp_client,
+            scan_mcp,
+            import_mcp,
+            set_mcp_expected_install,
+            install_mcp,
+            overwrite_mcp_from_library,
+            adopt_mcp_from_client,
+            copy_mcp,
+            copy_mcp_overwrite,
+            migrate_mcp,
+            read_mcp_diff,
+            preview_delete_mcp,
+            delete_mcp_from_client,
             read_sync_settings,
             set_sync_mode,
             save_webdav_settings,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-copy-mcp-overwrite"
+description = "Enables the copy_mcp_overwrite command without any pre-configured scope."
+commands.allow = ["copy_mcp_overwrite"]
+
+[[permission]]
+identifier = "deny-copy-mcp-overwrite"
+description = "Denies the copy_mcp_overwrite command without any pre-configured scope."
+commands.deny = ["copy_mcp_overwrite"]

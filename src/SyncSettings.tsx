@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import McpClientRegister from "./mcp/McpClientRegister";
+import type { McpPage } from "./mcp/types";
+import AgentRegister from "./skills/AgentRegister";
+import type { SkillPage } from "./skills/types";
 
 export type SyncMode = "off" | "git" | "webdav";
 export type WebDavTier = "free" | "paid";
@@ -14,6 +18,8 @@ type SyncSettingsView = {
 };
 
 type Props = {
+  libraryPath: string;
+  machineName: string;
   onClose: () => void;
   onStatusChange: (statusLabel: string, mode: SyncMode, webdavUrl: string) => void;
   onError: (message: string | null) => void;
@@ -94,7 +100,13 @@ const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
   },
 ];
 
-export default function SyncSettings({ onClose, onStatusChange, onError }: Props) {
+export default function SyncSettings({
+  libraryPath,
+  machineName,
+  onClose,
+  onStatusChange,
+  onError,
+}: Props) {
   const [mode, setMode] = useState<SyncMode>("off");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -106,15 +118,19 @@ export default function SyncSettings({ onClose, onStatusChange, onError }: Props
   const [hotkey, setHotkey] = useState("");
   const [recording, setRecording] = useState(false);
   const [hotkeySaving, setHotkeySaving] = useState(false);
+  const [skillPage, setSkillPage] = useState<SkillPage | null>(null);
+  const [mcpPage, setMcpPage] = useState<McpPage | null>(null);
   const recordRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [view, savedHotkey] = await Promise.all([
+        const [view, savedHotkey, scanned, mcpScanned] = await Promise.all([
           invoke<SyncSettingsView>("read_sync_settings"),
           invoke<string>("read_hotkey"),
+          invoke<SkillPage>("scan_skills", { nameQuery: "" }),
+          invoke<McpPage>("scan_mcp", { nameQuery: "" }),
         ]);
         if (!cancelled) {
           setMode(view.mode);
@@ -124,6 +140,8 @@ export default function SyncSettings({ onClose, onStatusChange, onError }: Props
           // Password is never echoed from the backend.
           setWebdavPassword("");
           setHotkey(savedHotkey);
+          setSkillPage(scanned);
+          setMcpPage(mcpScanned);
           onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "");
           onError(null);
           setLoading(false);
@@ -232,6 +250,37 @@ export default function SyncSettings({ onClose, onStatusChange, onError }: Props
         <p className="empty">读取中…</p>
       ) : (
         <>
+          <h3 className="settings-section-title">本机与库</h3>
+          <p className="sync-settings-lead">路径与机器名保存在本机档案，不进库同步。</p>
+          <dl className="settings-readonly">
+            <div>
+              <dt>机器名</dt>
+              <dd>{machineName || "—"}</dd>
+            </div>
+            <div>
+              <dt>库路径</dt>
+              <dd className="settings-path">{libraryPath || "—"}</dd>
+            </div>
+          </dl>
+
+          <h3 className="settings-section-title">已登记 Agent</h3>
+          <p className="sync-settings-lead">预置建议与自定义槽位在这里登记，日常工作台只看库与 Agent 树。</p>
+          <AgentRegister
+            page={skillPage}
+            onRegistered={setSkillPage}
+            onError={onError}
+          />
+
+          <h3 className="settings-section-title">已登记 MCP 客户端</h3>
+          <p className="sync-settings-lead">
+            Cursor / Claude / Qoder 预置路径可覆盖；密钥留在本机凭据，不进库同步。
+          </p>
+          <McpClientRegister
+            page={mcpPage}
+            onRegistered={setMcpPage}
+            onError={onError}
+          />
+
           <h3 className="settings-section-title">同步方式</h3>
           <p className="sync-settings-lead">同一时刻只能选一种。顶栏只显示这台机器的状态。</p>
           <fieldset className="sync-mode-list" disabled={saving || webdavSaving}>

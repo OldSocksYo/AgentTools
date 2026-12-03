@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-delete-mcp"
+description = "Enables the preview_delete_mcp command without any pre-configured scope."
+commands.allow = ["preview_delete_mcp"]
+
+[[permission]]
+identifier = "deny-preview-delete-mcp"
+description = "Denies the preview_delete_mcp command without any pre-configured scope."
+commands.deny = ["preview_delete_mcp"]

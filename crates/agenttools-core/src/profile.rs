@@ -45,6 +45,9 @@ pub struct MachineProfile {
     /// Agents registered on this machine. Slot paths stay here, never in the library.
     #[serde(default)]
     pub agents: Vec<RegisteredAgent>,
+    /// MCP clients registered on this machine. Config paths stay here, never in the library.
+    #[serde(default)]
+    pub mcp_clients: Vec<RegisteredMcpClient>,
     /// Sync mode for this machine. Missing key means 不同步.
     #[serde(default)]
     pub sync_mode: SyncMode,
@@ -75,4 +78,22 @@ pub struct RegisteredSlot {
     pub path: String,
     /// true = 可管理, false = 只读.
     pub writable: bool,
+}
+
+/// One MCP client config file on this machine. Path stays in the machine profile.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RegisteredMcpClient {
+    pub id: String,
+    pub display_name: String,
+    /// Absolute path to the client MCP config file (e.g. mcp.json).
+    pub config_path: String,
+    /// `json` (Cursor/Claude/Qoder `mcpServers`) or `toml` (Codex `[mcp_servers.*]`).
+    #[serde(default = "default_mcp_format")]
+    pub format: String,
+    /// true = 可管理, false = 只读.
+    pub writable: bool,
+}
+
+fn default_mcp_format() -> String {
+    "json".to_string()
 }

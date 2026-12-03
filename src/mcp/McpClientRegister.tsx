@@ -1,0 +1,197 @@
+import { FormEvent, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { formatInvokeError } from "../formatError";
+import {
+  emptyMcpCustom,
+  guessMcpFormat,
+  type McpCustomForm,
+  type McpPage,
+  type McpPresetOffer,
+} from "./types";
+
+type Props = {
+  page: McpPage | null;
+  onRegistered: (result: McpPage) => void;
+  onError: (message: string | null) => void;
+};
+
+function formatLabel(format: string): string {
+  return format === "toml" ? "TOML" : "JSON";
+}
+
+export default function McpClientRegister({ page, onRegistered, onError }: Props) {
+  const [custom, setCustom] = useState<McpCustomForm>(emptyMcpCustom);
+  const [busy, setBusy] = useState(false);
+
+  const registeredIds = new Set(page?.clients.map((client) => client.id) ?? []);
+  const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
+
+  async function register(registration: {
+    id: string;
+    displayName: string;
+    configPath: string;
+    format: string;
+    writable: boolean;
+  }) {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await invoke("register_mcp_client", { registration });
+      const result = await invoke<McpPage>("scan_mcp", { nameQuery: "" });
+      onRegistered(result);
+      onError(null);
+    } catch (e) {
+      onError(formatInvokeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function registerOffer(offer: McpPresetOffer) {
+    await register({
+      id: offer.id,
+      displayName: offer.displayName,
+      configPath: offer.configPath,
+      format: offer.format,
+      writable: offer.writable,
+    });
+  }
+
+  async function registerCustom(event: FormEvent) {
+    event.preventDefault();
+    const displayName = custom.displayName.trim();
+    const configPath = custom.configPath.trim();
+    if (!displayName || !configPath) {
+      onError("请填写显示名和配置路径");
+      return;
+    }
+    const id = `custom-${Date.now()}`;
+    await register({
+      id,
+      displayName,
+      configPath,
+      format: custom.format,
+      writable: custom.writable,
+    });
+    setCustom(emptyMcpCustom());
+  }
+
+  return (
+    <div className="agent-register">
+      {(page?.clients.length ?? 0) > 0 ? (
+        <ul className="registered-agent-list">
+          {page!.clients.map((client) => (
+            <li key={client.id}>
+              <span className="registered-agent-name">{client.displayName}</span>
+              <span className="registered-agent-path" title={client.configPath}>
+                {formatLabel(client.format)} · {client.configPath}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="empty">
+          还没有登记 MCP 客户端。可点预置建议，或填写自定义路径与格式。
+        </p>
+      )}
+
+      {offers.length > 0 ? (
+        <section className="preset-offers">
+          <h4 className="settings-subheading">预置建议</h4>
+          <ul className="offer-list">
+            {offers.map((offer) => (
+              <li key={offer.id}>
+                <button
+                  type="button"
+                  className="offer-row"
+                  disabled={busy}
+                  onClick={() => void registerOffer(offer)}
+                >
+                  登记 {offer.displayName}
+                  <span className="offer-meta">
+                    {" "}
+                    · {formatLabel(offer.format)}
+                    {offer.configExists ? "" : " · 将创建配置"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <form className="custom-register" onSubmit={(event) => void registerCustom(event)}>
+        <h4 className="settings-subheading">登记自定义 MCP 客户端</h4>
+        <label>
+          显示名
+          <input
+            value={custom.displayName}
+            onChange={(event) => setCustom({ ...custom, displayName: event.target.value })}
+          />
+        </label>
+        <label>
+          配置路径
+          <input
+            value={custom.configPath}
+            placeholder="mcp.json 或 config.toml 绝对路径"
+            onChange={(event) => {
+              const configPath = event.target.value;
+              setCustom({
+                ...custom,
+                configPath,
+                format: guessMcpFormat(configPath),
+              });
+            }}
+          />
+        </label>
+        <fieldset className="manage-mode">
+          <legend>配置格式</legend>
+          <label>
+            <input
+              type="radio"
+              name="mcp-format"
+              checked={custom.format === "json"}
+              onChange={() => setCustom({ ...custom, format: "json" })}
+            />
+            JSON（mcpServers）
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="mcp-format"
+              checked={custom.format === "toml"}
+              onChange={() => setCustom({ ...custom, format: "toml" })}
+            />
+            TOML（mcp_servers，如 Codex）
+          </label>
+        </fieldset>
+        <fieldset className="manage-mode">
+          <legend>管理方式</legend>
+          <label>
+            <input
+              type="radio"
+              name="mcp-manage"
+              checked={custom.writable}
+              onChange={() => setCustom({ ...custom, writable: true })}
+            />
+            可管理
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="mcp-manage"
+              checked={!custom.writable}
+              onChange={() => setCustom({ ...custom, writable: false })}
+            />
+            只读
+          </label>
+        </fieldset>
+        <button type="submit" className="btn primary" disabled={busy}>
+          登记
+        </button>
+      </form>
+    </div>
+  );
+}

@@ -2,26 +2,27 @@
 //! invokes these functions; it does not scan, hash, or sync on its own.
 //!
 //! Library layout (subdirs may be absent until a use case writes them):
-//! - `{library}/prompts/` — prompt Markdown
-//! - `{library}/rules/` — rules
 //! - `{library}/skills/` — skill bodies
-//! - `{library}/prompt-counts.toml` — copy counts at library root
+//! - `{library}/mcp/` — MCP server bodies (one JSON file per server)
 
 mod agent;
-mod counts;
+mod dedupe;
 mod hotkey;
+mod mcp;
 mod open;
 mod profile;
-mod prompt;
-mod rule;
-mod search_index;
 mod skill;
+mod skills_cli;
 mod sync;
 mod webdav;
 
 pub use agent::{
-    preset_offers, register_agent, scan_skills, AgentRegistration, AgentScan, PresetOffer,
-    SkillEntry, SkillGroup, SkillPage, SlotScan,
+    apply_upgradable, preset_offers, register_agent, scan_skills, AgentRegistration, AgentScan,
+    PresetOffer, SkillEntry, SkillGroup, SkillPage, SlotScan,
+};
+pub use dedupe::{
+    cleanup_duplicates, duplicate_skill_names, find_skill_duplicates, preview_dedupe_cleanup,
+    DedupeCleanupPreview, DedupeRemoval, DuplicateGroup, DuplicateLocation,
 };
 pub use skill::{
     adopt_from_slot, copy_skills, copy_skills_overwrite, delete_slot_skills, import_skill,
@@ -30,24 +31,30 @@ pub use skill::{
     read_skill_diff_file, set_expected_install, CopySkillsResult, DeleteSkillsPreview,
     ExpectedSkill, SkillDiffSides,
 };
+pub use skills_cli::{
+    check_skill_updates, upgrade_skills, SkillUpdateCheck, SkillUpgradeResult, SkillsCli,
+    SkillsCliOutput, SystemSkillsCli,
+};
 pub use hotkey::{
-    activation_focus_prompts, hotkey_is_recorded, read_hotkey, set_hotkey, FocusExistingPrompts,
+    activation_focus_skills, hotkey_is_recorded, read_hotkey, set_hotkey, FocusExistingSkills,
 };
-pub use open::{open_app, OpenError, OpenPaths, OpenedApp, PromptSummary};
-pub use profile::{MachineProfile, RegisteredAgent, RegisteredSlot, SyncMode, WebDavTier};
-pub use prompt::{
-    copy_prompt, list_prompts, read_prompt, save_prompt, PromptDocument, PromptDraft, PromptList,
-    TextClipboard,
+pub use mcp::{
+    adopt_mcp_from_client, copy_mcp, copy_mcp_overwrite, delete_mcp_from_client,
+    import_mcp, install_mcp, list_mcp_diff, mcp_preset_offers, mcp_secret_account_key,
+    migrate_mcp, overwrite_mcp_from_library, preview_delete_mcp, read_mcp_diff,
+    register_mcp_client, scan_mcp, set_mcp_expected_install, CopyMcpResult, DeleteMcpPreview,
+    McpClientRegistration, McpClientScan, McpDiffSides, McpEntry, McpGroup, McpPage,
+    McpPresetOffer, McpServerBody,
 };
-pub use rule::{
-    copy_rule, list_rules, move_prompt_to_rule, read_rule, save_rule, search_rules, RuleDocument,
-    RuleDraft, RuleSummary,
+pub use open::{open_app, OpenError, OpenPaths, OpenedApp};
+pub use profile::{
+    MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot, SyncMode, WebDavTier,
 };
 pub use sync::{
     note_library_saved, read_sync_settings, read_sync_settings_with_credentials,
     reconcile_git_on_open, reconcile_webdav_on_open, run_due_sync, run_git_idle_sync,
-    set_sync_mode, sync_status, CountsTriple, GitBackend, GitSyncOutcome, PullOutcome,
-    SyncIdleState, SyncSettingsView, SyncStatus, SYNC_IDLE_DELAY,
+    set_sync_mode, sync_status, GitBackend, GitSyncOutcome, PullOutcome, SyncIdleState,
+    SyncSettingsView, SyncStatus, SYNC_IDLE_DELAY,
 };
 pub use webdav::{
     conflict_copy_path, is_conflict_copy_name, library_has_conflict_copies,

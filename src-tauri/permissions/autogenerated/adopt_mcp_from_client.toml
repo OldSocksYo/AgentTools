@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-adopt-mcp-from-client"
+description = "Enables the adopt_mcp_from_client command without any pre-configured scope."
+commands.allow = ["adopt_mcp_from_client"]
+
+[[permission]]
+identifier = "deny-adopt-mcp-from-client"
+description = "Denies the adopt_mcp_from_client command without any pre-configured scope."
+commands.deny = ["adopt_mcp_from_client"]
