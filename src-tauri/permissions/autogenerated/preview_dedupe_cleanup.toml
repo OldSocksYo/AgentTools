@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-dedupe-cleanup"
+description = "Enables the preview_dedupe_cleanup command without any pre-configured scope."
+commands.allow = ["preview_dedupe_cleanup"]
+
+[[permission]]
+identifier = "deny-preview-dedupe-cleanup"
+description = "Denies the preview_dedupe_cleanup command without any pre-configured scope."
+commands.deny = ["preview_dedupe_cleanup"]

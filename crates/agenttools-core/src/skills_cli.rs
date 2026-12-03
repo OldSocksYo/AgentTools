@@ -1,0 +1,445 @@
+//! Call `npx skills` for external skill check/update. Inject a fake CLI in tests.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use crate::open::{load_profile, OpenError, OpenPaths};
+use crate::skill::list_library_skill_names;
+
+/// Result of spawning `npx skills …`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillsCliOutput {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Process boundary so tests never call a real `npx`.
+pub trait SkillsCli {
+    fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String>;
+}
+
+/// Real adapter: `npx skills <args…>`.
+#[derive(Debug, Default)]
+pub struct SystemSkillsCli;
+
+impl SkillsCli for SystemSkillsCli {
+    fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
+        let mut cmd = Command::new("npx");
+        cmd.arg("skills");
+        for a in args {
+            cmd.arg(a);
+        }
+        // Non-interactive; keep env except force UTF-8-ish output when possible.
+        cmd.env("NO_COLOR", "1");
+        match cmd.output() {
+            Ok(out) => Ok(SkillsCliOutput {
+                exit_code: out.status.code().unwrap_or(1),
+                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(
+                "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级外部 skill。".into(),
+            ),
+            Err(e) => Err(format!("无法启动 npx: {e}")),
+        }
+    }
+}
+
+/// Outcome of `npx skills check` (global scope).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpdateCheck {
+    pub upgradable: Vec<String>,
+    /// CLI / audit warnings to show in the UI.
+    pub warnings: Vec<String>,
+    /// Combined stdout+stderr for the detail panel.
+    pub message: String,
+}
+
+/// Outcome of `npx skills update <names> -g -y`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpgradeResult {
+    pub upgraded: Vec<String>,
+    pub warnings: Vec<String>,
+    pub message: String,
+    /// Library already has a body with the same name — UI may ask to 采纳.
+    pub library_same_names: Vec<String>,
+}
+
+/// Run `npx skills check -g` and parse upgradable skill names + warnings.
+/// Exit code 1 with updates is normal for the CLI; only spawn failures are errors.
+pub fn check_skill_updates(cli: &mut dyn SkillsCli) -> Result<SkillUpdateCheck, OpenError> {
+    let args = vec!["check".into(), "-g".into()];
+    let out = cli.run(&args).map_err(OpenError::Skill)?;
+    let message = combine_output(&out);
+    let (upgradable, mut warnings) = parse_check_output(&out.stdout, &out.stderr);
+    if looks_like_missing_npx_package(&message) {
+        return Err(OpenError::Skill(
+            "无法运行 npx skills。请确认已安装 Node.js，并可执行 `npx skills --help`。".into(),
+        ));
+    }
+    // Exit codes other than 0/1 with no parseable updates → surface as soft warning.
+    if out.exit_code > 1 && upgradable.is_empty() {
+        warnings.push(format!("npx skills check 退出码 {}", out.exit_code));
+    }
+    Ok(SkillUpdateCheck {
+        upgradable,
+        warnings,
+        message,
+    })
+}
+
+/// Run `npx skills update <names…> -g -y` (never `--bypass-audit`).
+pub fn upgrade_skills(
+    paths: &OpenPaths,
+    cli: &mut dyn SkillsCli,
+    skill_names: &[String],
+) -> Result<SkillUpgradeResult, OpenError> {
+    let mut names = Vec::new();
+    for raw in skill_names {
+        let n = raw.trim();
+        if n.is_empty() {
+            continue;
+        }
+        if n.contains(['/', '\\']) || n == "." || n == ".." {
+            return Err(OpenError::Skill(format!("invalid skill name `{n}`")));
+        }
+        if !names.iter().any(|x: &String| x == n) {
+            names.push(n.to_string());
+        }
+    }
+    if names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+
+    let mut args = vec!["update".into()];
+    args.extend(names.iter().cloned());
+    args.push("-g".into());
+    args.push("-y".into());
+
+    let out = cli.run(&args).map_err(OpenError::Skill)?;
+    let message = combine_output(&out);
+    let warnings = extract_warnings(&out.stdout, &out.stderr);
+    if out.exit_code != 0 && looks_like_hard_failure(&message) {
+        return Err(OpenError::Skill(format!(
+            "升级失败（退出码 {}）：{}",
+            out.exit_code,
+            first_useful_line(&message).unwrap_or("npx skills update 失败")
+        )));
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    let library_names: HashSet<String> = if library.as_os_str().is_empty() {
+        HashSet::new()
+    } else {
+        list_library_skill_names(&library)?.into_iter().collect()
+    };
+    let mut library_same_names = Vec::new();
+    for n in &names {
+        if library_names.contains(n) {
+            library_same_names.push(n.clone());
+        }
+    }
+
+    Ok(SkillUpgradeResult {
+        upgraded: names,
+        warnings,
+        message,
+        library_same_names,
+    })
+}
+
+fn combine_output(out: &SkillsCliOutput) -> String {
+    let mut parts = Vec::new();
+    if !out.stdout.trim().is_empty() {
+        parts.push(out.stdout.trim().to_string());
+    }
+    if !out.stderr.trim().is_empty() {
+        parts.push(out.stderr.trim().to_string());
+    }
+    parts.join("\n")
+}
+
+fn looks_like_missing_npx_package(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("could not determine executable")
+        || lower.contains("not found: skills")
+        || lower.contains("command not found")
+}
+
+fn looks_like_hard_failure(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("enoent")
+        || lower.contains("not found")
+        || lower.contains("error:")
+        || lower.contains("failed")
+}
+
+fn first_useful_line(message: &str) -> Option<&str> {
+    message.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
+/// Parse check stdout/stderr into upgradable names and warning lines.
+pub fn parse_check_output(stdout: &str, stderr: &str) -> (Vec<String>, Vec<String>) {
+    let cleaned_out = strip_ansi(stdout);
+    let cleaned_err = strip_ansi(stderr);
+    let mut upgradable = Vec::new();
+    let warnings = extract_warnings(&cleaned_out, &cleaned_err);
+
+    if let Some(from_json) = try_parse_check_json(&cleaned_out) {
+        for name in from_json {
+            push_unique(&mut upgradable, name);
+        }
+        return (upgradable, warnings);
+    }
+
+    for line in cleaned_out.lines().chain(cleaned_err.lines()) {
+        let trimmed = line.trim();
+        if let Some(name) = parse_upgrade_marker_line(trimmed) {
+            push_unique(&mut upgradable, name);
+        }
+    }
+    (upgradable, warnings)
+}
+
+fn try_parse_check_json(stdout: &str) -> Option<Vec<String>> {
+    let trimmed = stdout.trim();
+    if !trimmed.starts_with('[') {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        name: String,
+    }
+    let rows: Vec<Row> = serde_json::from_str(trimmed).ok()?;
+    Some(rows.into_iter().map(|r| r.name).filter(|n| !n.is_empty()).collect())
+}
+
+fn parse_upgrade_marker_line(line: &str) -> Option<String> {
+    // "↑ skill-name" or "↑  skill-name"
+    let rest = line.strip_prefix('↑').or_else(|| line.strip_prefix("↑"))?;
+    let name = rest.trim();
+    if name.is_empty() || name.contains(' ') {
+        // Take first token if "↑ name (extra)"
+        let token = name.split_whitespace().next().unwrap_or("");
+        if token.is_empty() || token == "source:" {
+            return None;
+        }
+        return Some(token.to_string());
+    }
+    Some(name.to_string())
+}
+
+fn extract_warnings(stdout: &str, stderr: &str) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for line in strip_ansi(stdout)
+        .lines()
+        .chain(strip_ansi(stderr).lines())
+    {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("warning")
+            || lower.contains("warn")
+            || lower.contains("audit")
+            || trimmed.starts_with('✗')
+            || lower.contains("could not check")
+            || lower.contains("bypass-audit")
+            || lower.contains("skills.sh")
+        {
+            push_unique(&mut warnings, trimmed.to_string());
+        }
+    }
+    warnings
+}
+
+fn push_unique(list: &mut Vec<String>, value: String) {
+    if !list.iter().any(|x| x == &value) {
+        list.push(value);
+    }
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                while let Some(x) = chars.next() {
+                    if x.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Load skill names from a project `skills-lock.json` or global `.skill-lock.json`.
+pub fn load_lock_skill_names(lock_path: &Path) -> HashSet<String> {
+    let Ok(text) = std::fs::read_to_string(lock_path) else {
+        return HashSet::new();
+    };
+    parse_lock_skill_names(&text)
+}
+
+pub fn parse_lock_skill_names(text: &str) -> HashSet<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return HashSet::new();
+    };
+    let Some(skills) = value.get("skills") else {
+        return HashSet::new();
+    };
+    match skills {
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        serde_json::Value::Object(map) => map.keys().cloned().collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// Path to the global agents lock file under `home`.
+pub fn global_skill_lock_path(home: &Path) -> PathBuf {
+    home.join(".agents").join(".skill-lock.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open::OpenPaths;
+    use crate::profile::MachineProfile;
+    use std::collections::VecDeque;
+    use std::fs;
+
+    #[derive(Default)]
+    struct FakeCli {
+        calls: Vec<Vec<String>>,
+        responses: VecDeque<Result<SkillsCliOutput, String>>,
+    }
+
+    impl FakeCli {
+        fn push_ok(mut self, exit: i32, stdout: &str, stderr: &str) -> Self {
+            self.responses.push_back(Ok(SkillsCliOutput {
+                exit_code: exit,
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            }));
+            self
+        }
+
+        fn push_err(mut self, msg: &str) -> Self {
+            self.responses.push_back(Err(msg.into()));
+            self
+        }
+    }
+
+    impl SkillsCli for FakeCli {
+        fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
+            self.calls.push(args.to_vec());
+            self.responses
+                .pop_front()
+                .unwrap_or_else(|| Ok(SkillsCliOutput {
+                    exit_code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }))
+        }
+    }
+
+    #[test]
+    fn parse_arrow_and_json_check_output() {
+        let (names, _) = parse_check_output(
+            "2 update(s) available:\n\n  ↑ apollo-mcp-server\n    source: x\n  ↑ rust-best\n",
+            "",
+        );
+        assert_eq!(names, vec!["apollo-mcp-server", "rust-best"]);
+
+        let (names, _) = parse_check_output(
+            r#"[{"name":"a"},{"name":"b"}]"#,
+            "warning: audit flagged something",
+        );
+        assert_eq!(names, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn check_uses_global_flag_and_records_warnings() {
+        let mut cli = FakeCli::default().push_ok(
+            1,
+            "↑ demo-skill\n",
+            "Warning: skills.sh audit medium risk\n",
+        );
+        let result = check_skill_updates(&mut cli).unwrap();
+        assert_eq!(
+            cli.calls,
+            vec![vec!["check".to_string(), "-g".to_string()]]
+        );
+        assert_eq!(result.upgradable, vec!["demo-skill"]);
+        assert!(result.warnings.iter().any(|w| w.to_ascii_lowercase().contains("audit")));
+    }
+
+    #[test]
+    fn missing_npx_is_friendly_error() {
+        let mut cli = FakeCli::default().push_err(
+            "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级外部 skill。",
+        );
+        let err = check_skill_updates(&mut cli).unwrap_err().to_string();
+        assert!(err.contains("npx"));
+    }
+
+    #[test]
+    fn upgrade_passes_g_y_without_bypass_audit() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+
+        let paths = OpenPaths {
+            config_dir: config.path().to_path_buf(),
+            program_dir: program.path().to_path_buf(),
+        };
+        let mut cli = FakeCli::default().push_ok(0, "Updated demo\n", "Warning: kept audit\n");
+        let result = upgrade_skills(&paths, &mut cli, &["demo".into()]).unwrap();
+        assert_eq!(
+            cli.calls[0],
+            vec![
+                "update".to_string(),
+                "demo".to_string(),
+                "-g".to_string(),
+                "-y".to_string()
+            ]
+        );
+        assert!(!cli.calls[0].iter().any(|a| a.contains("bypass")));
+        assert_eq!(result.library_same_names, vec!["demo"]);
+        assert!(!result.warnings.is_empty());
+    }
+
+    #[test]
+    fn lock_parser_accepts_array_and_object() {
+        let a = parse_lock_skill_names(r#"{"skills":["x","y"]}"#);
+        assert!(a.contains("x") && a.contains("y"));
+        let b = parse_lock_skill_names(r#"{"version":3,"skills":{"z":{"skillFolderHash":"abc"}}}"#);
+        assert!(b.contains("z"));
+    }
+}

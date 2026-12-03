@@ -47,6 +47,12 @@ const PRESETS: &[PresetDef] = &[
         slot_rel: ".codex/skills",
         also_reads: None,
     },
+    PresetDef {
+        id: "qoder",
+        display_name: "Qoder",
+        slot_rel: ".qoder/skills",
+        also_reads: Some("general"),
+    },
 ];
 
 fn preset_by_id(id: &str) -> Option<&'static PresetDef> {
@@ -104,7 +110,7 @@ pub struct SlotScan {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillGroup {
-    /// `localOnly`, `external`, `notInstalled`, `consistent`, or `modified`.
+    /// `localOnly`, `external`, `upgradable`, `notInstalled`, `consistent`, or `modified`.
     pub source: String,
     pub folded_by_default: bool,
     pub skills: Vec<SkillEntry>,
@@ -120,11 +126,6 @@ pub struct SkillEntry {
     pub expected_machines: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct SkillsLockFile {
-    #[serde(default)]
-    skills: Vec<String>,
-}
 
 /// Preset directories that exist under `home` and already contain at least one entry.
 /// Empty or missing directories are omitted. Does not write the machine profile.
@@ -263,6 +264,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
         for slot in &agent.slots {
             let scanned = scan_slot(
                 Path::new(&slot.path),
+                home,
                 &query,
                 &collision_names,
                 &agent.id,
@@ -325,19 +327,34 @@ fn list_skill_names(slot: &Path) -> Result<BTreeSet<String>, OpenError> {
     Ok(names)
 }
 
-fn load_lock_names(slot: &Path) -> HashSet<String> {
-    let lock_path = slot.join("skills-lock.json");
-    let Ok(text) = fs::read_to_string(&lock_path) else {
-        return HashSet::new();
-    };
-    let Ok(parsed) = serde_json::from_str::<SkillsLockFile>(&text) else {
-        return HashSet::new();
-    };
-    parsed.skills.into_iter().collect()
+/// Slot `skills-lock.json` plus, for the global agents skills dir, `~/.agents/.skill-lock.json`.
+fn load_lock_names(slot: &Path, home: &Path) -> HashSet<String> {
+    let mut names = crate::skills_cli::load_lock_skill_names(&slot.join("skills-lock.json"));
+    let global_skills = home.join(".agents").join("skills");
+    if paths_equal_path(slot, &global_skills) {
+        names.extend(crate::skills_cli::load_lock_skill_names(
+            &crate::skills_cli::global_skill_lock_path(home),
+        ));
+    }
+    names
+}
+
+fn paths_equal_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (canonicalize_or_absolute(a), canonicalize_or_absolute(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => paths_equal(
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+        ),
+    }
 }
 
 fn scan_slot(
     slot: &Path,
+    home: &Path,
     query: &str,
     collision_names: &HashSet<String>,
     agent_id: &str,
@@ -346,7 +363,7 @@ fn scan_slot(
     library_names: &HashSet<String>,
     library_hashes: &HashMap<String, String>,
 ) -> Result<Vec<SkillGroup>, OpenError> {
-    let lock_names = load_lock_names(slot);
+    let lock_names = load_lock_names(slot, home);
     let mut local_only = Vec::new();
     let mut external = Vec::new();
     let mut consistent = Vec::new();
@@ -456,7 +473,52 @@ fn scan_slot(
             folded_by_default: true,
             skills: external,
         },
+        SkillGroup {
+            source: "upgradable".to_string(),
+            folded_by_default: false,
+            skills: Vec::new(),
+        },
     ])
+}
+
+/// Move matching `external` skills into the `upgradable` group (does not conflate with `modified`).
+pub fn apply_upgradable(page: &mut SkillPage, upgradable_names: &[String]) {
+    let want: HashSet<&str> = upgradable_names.iter().map(String::as_str).collect();
+    if want.is_empty() {
+        return;
+    }
+    for agent in &mut page.agents {
+        for slot in &mut agent.slots {
+            let mut moving = Vec::new();
+            for group in &mut slot.groups {
+                if group.source != "external" {
+                    continue;
+                }
+                group.skills.retain(|s| {
+                    if want.contains(s.name.as_str()) {
+                        moving.push(s.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            if moving.is_empty() {
+                continue;
+            }
+            if let Some(up) = slot.groups.iter_mut().find(|g| g.source == "upgradable") {
+                up.skills.extend(moving);
+                up.skills.sort_by(|a, b| a.name.cmp(&b.name));
+            } else {
+                moving.sort_by(|a, b| a.name.cmp(&b.name));
+                slot.groups.push(SkillGroup {
+                    source: "upgradable".into(),
+                    folded_by_default: false,
+                    skills: moving,
+                });
+            }
+        }
+    }
 }
 
 /// Collect every regular file under `root` with its bytes (for read-only scan tests).
@@ -609,6 +671,88 @@ mod tests {
         assert_eq!(local.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["local"]);
         assert!(external.folded_by_default);
         assert!(local.folded_by_default);
+    }
+
+    #[test]
+    fn global_skill_lock_marks_agents_skills_external() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        write_skill(&slot, "from-global", "# g\n");
+        write_skill(&slot, "local", "# l\n");
+        fs::create_dir_all(home.path().join(".agents")).unwrap();
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"from-global":{"skillFolderHash":"abc"}}}"#,
+        )
+        .unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: slot.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let groups = &page.agents[0].slots[0].groups;
+        let external = groups.iter().find(|g| g.source == "external").unwrap();
+        let local = groups.iter().find(|g| g.source == "localOnly").unwrap();
+        assert!(external.skills.iter().any(|s| s.name == "from-global"));
+        assert!(local.skills.iter().any(|s| s.name == "local"));
+    }
+
+    #[test]
+    fn apply_upgradable_moves_external_not_modified() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "locked", "# locked\n");
+        fs::write(
+            slot.path().join("skills-lock.json"),
+            r#"{"skills":["locked"]}"#,
+        )
+        .unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/libby")).unwrap();
+        fs::write(library.join("skills/libby/SKILL.md"), "# lib\n").unwrap();
+        write_skill(slot.path(), "libby", "# slot different\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "x".into(),
+                display_name: "X".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let mut page = scan_skills(&paths, home.path(), "").unwrap();
+        apply_upgradable(&mut page, &["locked".into()]);
+        let groups = &page.agents[0].slots[0].groups;
+        let upgradable = groups.iter().find(|g| g.source == "upgradable").unwrap();
+        let external = groups.iter().find(|g| g.source == "external").unwrap();
+        let modified = groups.iter().find(|g| g.source == "modified").unwrap();
+        assert!(upgradable.skills.iter().any(|s| s.name == "locked"));
+        assert!(!external.skills.iter().any(|s| s.name == "locked"));
+        assert!(modified.skills.iter().any(|s| s.name == "libby"));
     }
 
     #[test]

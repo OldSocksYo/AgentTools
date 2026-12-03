@@ -1,0 +1,169 @@
+export type SkillEntry = {
+  name: string;
+  alsoReadCollision: boolean;
+  inLibrary: boolean;
+  expectedAgents: string[];
+  expectedMachines: string[];
+};
+
+export type SkillGroup = {
+  source: string;
+  foldedByDefault: boolean;
+  skills: SkillEntry[];
+};
+
+export type SlotScan = {
+  path: string;
+  writable: boolean;
+  groups: SkillGroup[];
+};
+
+export type AgentScan = {
+  id: string;
+  displayName: string;
+  slots: SlotScan[];
+  alsoReadsNote: string | null;
+};
+
+export type PresetOffer = {
+  id: string;
+  displayName: string;
+  slotPath: string;
+  writable: boolean;
+  alsoReadsAgentId: string | null;
+};
+
+export type SkillPage = {
+  agents: AgentScan[];
+  presetOffers: PresetOffer[];
+};
+
+export type SelectedSkill = {
+  skill: SkillEntry;
+  source: string;
+  /** When opened from library view, which agent/slot backs slot actions. */
+  agentId?: string;
+  slotPath?: string;
+};
+
+export type SkillDiffSides = {
+  relativePath: string;
+  libraryText: string;
+  slotText: string;
+};
+
+export type CopySkillsResult = {
+  copied: string[];
+  needsConfirm: string[];
+};
+
+export type PendingTransfer = {
+  mode: "copy" | "migrate";
+  targetSlot: string;
+  targetLabel: string;
+  skillNames: string[];
+  needsConfirm: string[];
+};
+
+export type DeleteSkillsPreview = {
+  lastCopyWithoutLibrary: string[];
+  external: string[];
+  warnings: string[];
+};
+
+export type PendingDelete = {
+  skillNames: string[];
+  preview: DeleteSkillsPreview;
+  alsoDeleteLibrary: boolean;
+};
+
+export type OtherAgentTarget = {
+  agent: AgentScan;
+  slotPath: string;
+};
+
+export type SidebarView = "library" | { agentId: string; slotPath: string | null };
+
+export type StatusFilter =
+  | "all"
+  | "consistent"
+  | "notInstalled"
+  | "modified"
+  | "localOnly"
+  | "external"
+  | "upgradable"
+  | "duplicate";
+
+export type DuplicateLocation = {
+  agentId: string;
+  agentDisplayName: string;
+  slotPath: string;
+  skillName: string;
+  writable: boolean;
+  inLibrary: boolean;
+};
+
+export type DuplicateGroup = {
+  kind: string;
+  key: string;
+  locations: DuplicateLocation[];
+};
+
+export type DedupeRemoval = {
+  slotPath: string;
+  skillName: string;
+};
+
+export type DedupeCleanupPreview = {
+  skillNames: string[];
+  keepSlots: string[];
+  remove: DedupeRemoval[];
+  warnings: string[];
+  deletePreviews: DeleteSkillsPreview[];
+};
+
+export type SkillUpdateCheck = {
+  upgradable: string[];
+  warnings: string[];
+  message: string;
+};
+
+export type SkillUpgradeResult = {
+  upgraded: string[];
+  warnings: string[];
+  message: string;
+  librarySameNames: string[];
+};
+
+export type PendingDedupe = {
+  skillNames: string[];
+  preview: DedupeCleanupPreview;
+};
+
+export type PendingUpgradeAdopt = {
+  skillNames: string[];
+  slotPath: string;
+};
+
+export type LibrarySkillRow = {
+  name: string;
+  expectedAgents: string[];
+  expectedMachines: string[];
+  alsoReadCollision: boolean;
+  /** agentId → source label key (consistent / notInstalled / …) */
+  agentStatuses: Record<string, string>;
+  /** Highest-priority status across agents for filtering/summary. */
+  summarySource: string;
+};
+
+export type CustomForm = {
+  displayName: string;
+  slotPath: string;
+  writable: boolean;
+};
+
+export const emptyCustom = (): CustomForm => ({
+  displayName: "",
+  slotPath: "",
+  writable: true,
+});

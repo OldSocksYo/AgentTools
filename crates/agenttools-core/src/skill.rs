@@ -564,18 +564,7 @@ fn prepare_delete(
 }
 
 fn load_slot_lock_names(slot: &Path) -> std::collections::HashSet<String> {
-    #[derive(Deserialize)]
-    struct LockFile {
-        #[serde(default)]
-        skills: Vec<String>,
-    }
-    let Ok(text) = fs::read_to_string(slot.join("skills-lock.json")) else {
-        return std::collections::HashSet::new();
-    };
-    let Ok(parsed) = serde_json::from_str::<LockFile>(&text) else {
-        return std::collections::HashSet::new();
-    };
-    parsed.skills.into_iter().collect()
+    crate::skills_cli::load_lock_skill_names(&slot.join("skills-lock.json"))
 }
 
 fn skill_on_other_registered_slots(

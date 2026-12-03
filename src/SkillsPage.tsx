@@ -1,132 +1,72 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-
-type SkillEntry = {
-  name: string;
-  alsoReadCollision: boolean;
-  inLibrary: boolean;
-  expectedAgents: string[];
-  expectedMachines: string[];
-};
-
-type SkillGroup = {
-  source: string;
-  foldedByDefault: boolean;
-  skills: SkillEntry[];
-};
-
-type SlotScan = {
-  path: string;
-  writable: boolean;
-  groups: SkillGroup[];
-};
-
-type AgentScan = {
-  id: string;
-  displayName: string;
-  slots: SlotScan[];
-  alsoReadsNote: string | null;
-};
-
-type PresetOffer = {
-  id: string;
-  displayName: string;
-  slotPath: string;
-  writable: boolean;
-  alsoReadsAgentId: string | null;
-};
-
-type SkillPage = {
-  agents: AgentScan[];
-  presetOffers: PresetOffer[];
-};
-
-type CustomForm = {
-  displayName: string;
-  slotPath: string;
-  writable: boolean;
-};
-
-type SelectedSkill = {
-  skill: SkillEntry;
-  source: string;
-};
-
-type SkillDiffSides = {
-  relativePath: string;
-  libraryText: string;
-  slotText: string;
-};
-
-type CopySkillsResult = {
-  copied: string[];
-  needsConfirm: string[];
-};
-
-type PendingTransfer = {
-  mode: "copy" | "migrate";
-  targetSlot: string;
-  targetLabel: string;
-  skillNames: string[];
-  needsConfirm: string[];
-};
-
-type DeleteSkillsPreview = {
-  lastCopyWithoutLibrary: string[];
-  external: string[];
-  warnings: string[];
-};
-
-type PendingDelete = {
-  skillNames: string[];
-  preview: DeleteSkillsPreview;
-  alsoDeleteLibrary: boolean;
-};
-
-type OtherAgentTarget = {
-  agent: AgentScan;
-  slotPath: string;
-};
-
-const emptyCustom = (): CustomForm => ({
-  displayName: "",
-  slotPath: "",
-  writable: true,
-});
+import { buildLibraryRows, libraryEntryAsSkill } from "./skills/library";
+import SkillDetailPane from "./skills/SkillDetailPane";
+import SkillListPane from "./skills/SkillListPane";
+import SkillSidebar from "./skills/SkillSidebar";
+import type {
+  AgentScan,
+  CopySkillsResult,
+  DedupeCleanupPreview,
+  DeleteSkillsPreview,
+  DuplicateGroup,
+  LibrarySkillRow,
+  OtherAgentTarget,
+  PendingDedupe,
+  PendingDelete,
+  PendingTransfer,
+  PendingUpgradeAdopt,
+  SelectedSkill,
+  SidebarView,
+  SkillDiffSides,
+  SkillEntry,
+  SkillPage,
+  SkillUpdateCheck,
+  SkillUpgradeResult,
+  StatusFilter,
+} from "./skills/types";
 
 function firstWritableSlot(agent: AgentScan): string | null {
   const writable = agent.slots.find((slot) => slot.writable);
   return writable?.path ?? null;
 }
 
-function sourceLabel(source: string): string {
-  if (source === "external") {
-    return "外部";
+function findSkill(
+  page: SkillPage,
+  agentId: string,
+  slotPath: string,
+  skillName: string,
+): SelectedSkill | null {
+  const agent = page.agents.find((a) => a.id === agentId);
+  const slot = agent?.slots.find((s) => s.path === slotPath) ?? agent?.slots[0];
+  if (!slot) {
+    return null;
   }
-  if (source === "localOnly") {
-    return "只在本机";
+  for (const group of slot.groups) {
+    const skill = group.skills.find((s) => s.name === skillName);
+    if (skill) {
+      return { skill, source: group.source, agentId, slotPath: slot.path };
+    }
   }
-  if (source === "notInstalled") {
-    return "未安装";
-  }
-  if (source === "consistent") {
-    return "一致";
-  }
-  if (source === "modified") {
-    return "有改动";
-  }
-  return source;
+  return null;
 }
 
-export default function SkillsPage({ onError }: { onError: (message: string | null) => void }) {
+export default function SkillsPage({
+  onError,
+  focusSearchNonce = 0,
+}: {
+  onError: (message: string | null) => void;
+  focusSearchNonce?: number;
+}) {
   const [page, setPage] = useState<SkillPage | null>(null);
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  const [selectedSlotPath, setSelectedSlotPath] = useState<string | null>(null);
+  const [view, setView] = useState<SidebarView>("library");
   const [nameQuery, setNameQuery] = useState("");
+  const nameFilterRef = useRef<HTMLInputElement | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [folded, setFolded] = useState<Record<string, boolean>>({});
-  const [custom, setCustom] = useState<CustomForm>(emptyCustom);
   const [busy, setBusy] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<SelectedSkill | null>(null);
+  const [libraryRow, setLibraryRow] = useState<LibrarySkillRow | null>(null);
   const [importAgents, setImportAgents] = useState<Record<string, boolean>>({});
   const [expectedAgents, setExpectedAgents] = useState<Record<string, boolean>>({});
   const [expectedMachinesText, setExpectedMachinesText] = useState("");
@@ -137,20 +77,52 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
   const [targetAgentId, setTargetAgentId] = useState<string | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [pendingDedupe, setPendingDedupe] = useState<PendingDedupe | null>(null);
+  const [pendingUpgradeAdopt, setPendingUpgradeAdopt] =
+    useState<PendingUpgradeAdopt | null>(null);
+  const [upgradableNames, setUpgradableNames] = useState<string[]>([]);
+  const [duplicateNames, setDuplicateNames] = useState<Set<string>>(new Set());
+  const [cliWarnings, setCliWarnings] = useState<string[]>([]);
+  const [cliMessage, setCliMessage] = useState<string | null>(null);
   const [copyDiffSkill, setCopyDiffSkill] = useState<string | null>(null);
   const [copyDiffFiles, setCopyDiffFiles] = useState<string[]>([]);
   const [copyDiffPath, setCopyDiffPath] = useState<string | null>(null);
   const [copyDiffSides, setCopyDiffSides] = useState<SkillDiffSides | null>(null);
+  const pendingOpenRef = useRef<{
+    agentId: string;
+    slotPath: string;
+    name: string;
+  } | null>(null);
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
   const refresh = useCallback(
-    async (query: string) => {
-      const result = await invoke<SkillPage>("scan_skills", { nameQuery: query });
+    async (query: string, upgradable: string[] = upgradableNames) => {
+      const result =
+        upgradable.length > 0
+          ? await invoke<SkillPage>("scan_skills_with_upgradable", {
+              nameQuery: query,
+              upgradableNames: upgradable,
+            })
+          : await invoke<SkillPage>("scan_skills", { nameQuery: query });
       setPage(result);
       onError(null);
       return result;
     },
-    [onError],
+    [onError, upgradableNames],
   );
+
+  const refreshDuplicates = useCallback(async () => {
+    try {
+      const groups = await invoke<DuplicateGroup[]>("find_skill_duplicates");
+      const names = new Set(
+        groups.filter((g) => g.kind === "name").map((g) => g.key),
+      );
+      setDuplicateNames(names);
+    } catch {
+      setDuplicateNames(new Set());
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,6 +132,7 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
         if (!cancelled) {
           setPage(result);
           onError(null);
+          await refreshDuplicates();
         }
       } catch (e) {
         if (!cancelled) {
@@ -170,7 +143,15 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
     return () => {
       cancelled = true;
     };
-  }, [onError]);
+  }, [onError, refreshDuplicates]);
+
+  useEffect(() => {
+    if (focusSearchNonce <= 0) {
+      return;
+    }
+    nameFilterRef.current?.focus();
+    nameFilterRef.current?.select();
+  }, [focusSearchNonce]);
 
   useEffect(() => {
     if (!page) {
@@ -193,47 +174,66 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
   }, [page]);
 
   const selectedAgent =
-    page?.agents.find((agent) => agent.id === selectedAgentId) ??
-    page?.agents[0] ??
-    null;
+    view === "library"
+      ? null
+      : (page?.agents.find((agent) => agent.id === view.agentId) ?? null);
 
+  const selectedSlot =
+    view === "library"
+      ? null
+      : (selectedAgent?.slots.find((slot) => slot.path === view.slotPath) ??
+        selectedAgent?.slots[0] ??
+        null);
+
+  // Keep agent view slot path valid when scan refreshes.
   useEffect(() => {
-    if (!selectedAgent) {
-      setSelectedAgentId(null);
-      setSelectedSlotPath(null);
+    if (view === "library" || !selectedAgent) {
       return;
     }
-    if (selectedAgentId !== selectedAgent.id) {
-      setSelectedAgentId(selectedAgent.id);
-    }
     if (selectedAgent.slots.length === 1) {
-      setSelectedSlotPath(selectedAgent.slots[0].path);
+      const only = selectedAgent.slots[0].path;
+      if (view.slotPath !== only) {
+        setView({ agentId: selectedAgent.id, slotPath: only });
+      }
       return;
     }
     if (
-      !selectedSlotPath ||
-      !selectedAgent.slots.some((slot) => slot.path === selectedSlotPath)
+      !view.slotPath ||
+      !selectedAgent.slots.some((slot) => slot.path === view.slotPath)
     ) {
-      setSelectedSlotPath(selectedAgent.slots[0]?.path ?? null);
+      setView({
+        agentId: selectedAgent.id,
+        slotPath: selectedAgent.slots[0]?.path ?? null,
+      });
     }
-  }, [selectedAgent, selectedAgentId, selectedSlotPath]);
-
-  const selectedSlot =
-    selectedAgent?.slots.find((slot) => slot.path === selectedSlotPath) ??
-    selectedAgent?.slots[0] ??
-    null;
+  }, [selectedAgent, view]);
 
   useEffect(() => {
-    setSelectedSkill(null);
+    const pending = pendingOpenRef.current;
+    pendingOpenRef.current = null;
     setCheckedSkills({});
     setTargetAgentId(null);
     setPendingTransfer(null);
     setPendingDelete(null);
+    setPendingDedupe(null);
+    setPendingUpgradeAdopt(null);
     setCopyDiffSkill(null);
     setCopyDiffFiles([]);
     setCopyDiffPath(null);
     setCopyDiffSides(null);
-  }, [selectedAgentId, selectedSlotPath]);
+    setStatusFilter("all");
+    setLibraryRow(null);
+    if (pending) {
+      const current = pageRef.current;
+      setSelectedSkill(
+        current
+          ? findSkill(current, pending.agentId, pending.slotPath, pending.name)
+          : null,
+      );
+      return;
+    }
+    setSelectedSkill(null);
+  }, [view]);
 
   const otherTargets: OtherAgentTarget[] = useMemo(
     () =>
@@ -309,7 +309,12 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
   }, [selectedSkill, page]);
 
   useEffect(() => {
-    if (!selectedSkill || selectedSkill.source !== "modified" || !selectedSlot) {
+    if (
+      !selectedSkill ||
+      selectedSkill.source !== "modified" ||
+      view === "library" ||
+      !selectedSlot
+    ) {
       setDiffFiles([]);
       setSelectedDiffPath(null);
       setDiffSides(null);
@@ -341,10 +346,21 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
     return () => {
       cancelled = true;
     };
-  }, [selectedSkill, selectedSlot, onError]);
+  }, [selectedSkill, selectedSlot, view, onError]);
+
+  const libraryRows = useMemo(
+    () => (page ? buildLibraryRows(page) : []),
+    [page],
+  );
 
   function openSkill(skill: SkillEntry, source: string) {
-    setSelectedSkill({ skill, source });
+    setSelectedSkill({
+      skill,
+      source,
+      agentId: selectedAgent?.id,
+      slotPath: selectedSlot?.path,
+    });
+    setLibraryRow(null);
     setSelectedDiffPath(null);
     setDiffSides(null);
     if (source === "localOnly" && selectedAgent) {
@@ -354,6 +370,16 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
       }
       setImportAgents(checks);
     }
+  }
+
+  function openLibrarySkill(row: LibrarySkillRow) {
+    setLibraryRow(row);
+    setSelectedSkill({
+      skill: libraryEntryAsSkill(row),
+      source: row.summarySource,
+    });
+    setSelectedDiffPath(null);
+    setDiffSides(null);
   }
 
   async function openDiffFile(relativePath: string) {
@@ -374,13 +400,11 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
     }
   }
 
-  async function selectAgent(agent: AgentScan) {
-    setSelectedAgentId(agent.id);
-    if (agent.slots.length === 1) {
-      setSelectedSlotPath(agent.slots[0].path);
-    } else if (agent.slots[0]) {
-      setSelectedSlotPath(agent.slots[0].path);
-    }
+  function selectAgent(agent: AgentScan, slotPath?: string) {
+    setView({
+      agentId: agent.id,
+      slotPath: slotPath ?? agent.slots[0]?.path ?? null,
+    });
   }
 
   async function applyFilter(query: string) {
@@ -390,58 +414,6 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
-  }
-
-  async function register(registration: {
-    id: string;
-    displayName: string;
-    slotPath: string;
-    writable: boolean;
-  }) {
-    if (busy) {
-      return;
-    }
-    setBusy(true);
-    try {
-      await invoke("register_agent", { registration });
-      const result = await refresh(nameQuery);
-      const registered = result.agents.find((agent) => agent.id === registration.id);
-      if (registered) {
-        await selectAgent(registered);
-      }
-      onError(null);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function registerOffer(offer: PresetOffer) {
-    await register({
-      id: offer.id,
-      displayName: offer.displayName,
-      slotPath: offer.slotPath,
-      writable: offer.writable,
-    });
-  }
-
-  async function registerCustom(event: FormEvent) {
-    event.preventDefault();
-    const displayName = custom.displayName.trim();
-    const slotPath = custom.slotPath.trim();
-    if (!displayName || !slotPath) {
-      onError("请填写显示名和目录");
-      return;
-    }
-    const id = `custom-${Date.now()}`;
-    await register({
-      id,
-      displayName,
-      slotPath,
-      writable: custom.writable,
-    });
-    setCustom(emptyCustom());
   }
 
   async function importSelected() {
@@ -463,7 +435,12 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
         agentIds,
       });
       const result = await refresh(nameQuery);
-      const refreshed = findSkill(result, selectedAgent?.id ?? "", selectedSlot.path, selectedSkill.skill.name);
+      const refreshed = findSkill(
+        result,
+        selectedAgent?.id ?? "",
+        selectedSlot.path,
+        selectedSkill.skill.name,
+      );
       if (refreshed) {
         setSelectedSkill(refreshed);
       }
@@ -494,16 +471,27 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
         machines,
       });
       const result = await refresh(nameQuery);
-      const refreshed = findSkill(
-        result,
-        selectedAgent?.id ?? "",
-        selectedSlot?.path ?? "",
-        selectedSkill.skill.name,
-      );
-      if (refreshed) {
-        setSelectedSkill(refreshed);
+      if (view === "library") {
+        const rows = buildLibraryRows(result);
+        const row = rows.find((r) => r.name === selectedSkill.skill.name) ?? null;
+        if (row) {
+          openLibrarySkill(row);
+        } else {
+          setSelectedSkill(null);
+          setLibraryRow(null);
+        }
       } else {
-        setSelectedSkill(null);
+        const refreshed = findSkill(
+          result,
+          selectedAgent?.id ?? "",
+          selectedSlot?.path ?? "",
+          selectedSkill.skill.name,
+        );
+        if (refreshed) {
+          setSelectedSkill(refreshed);
+        } else {
+          setSelectedSkill(null);
+        }
       }
       onError(null);
     } catch (e) {
@@ -513,25 +501,30 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
     }
   }
 
-  async function installSelected() {
-    if (!selectedSkill || !selectedSlot || busy) {
+  async function installSelected(slotPath?: string, agentId?: string) {
+    const path = slotPath ?? selectedSlot?.path;
+    const aid = agentId ?? selectedAgent?.id;
+    if (!selectedSkill || !path || busy) {
       return;
     }
     setBusy(true);
     try {
       await invoke("install_skill", {
-        slotPath: selectedSlot.path,
+        slotPath: path,
         skillName: selectedSkill.skill.name,
       });
       const result = await refresh(nameQuery);
-      const refreshed = findSkill(
-        result,
-        selectedAgent?.id ?? "",
-        selectedSlot.path,
-        selectedSkill.skill.name,
-      );
-      if (refreshed) {
-        setSelectedSkill(refreshed);
+      if (view === "library") {
+        const rows = buildLibraryRows(result);
+        const row = rows.find((r) => r.name === selectedSkill.skill.name) ?? null;
+        if (row) {
+          openLibrarySkill(row);
+        }
+      } else if (aid) {
+        const refreshed = findSkill(result, aid, path, selectedSkill.skill.name);
+        if (refreshed) {
+          setSelectedSkill(refreshed);
+        }
       }
       onError(null);
     } catch (e) {
@@ -659,6 +652,7 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
       setCheckedSkills({});
       setSelectedSkill(null);
       await refresh(nameQuery);
+      await refreshDuplicates();
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -719,6 +713,7 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
       setPendingTransfer(null);
       setCheckedSkills({});
       await refresh(nameQuery);
+      await refreshDuplicates();
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -758,6 +753,7 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
       setCopyDiffSkill(null);
       setCheckedSkills({});
       await refresh(nameQuery);
+      await refreshDuplicates();
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -766,554 +762,295 @@ export default function SkillsPage({ onError }: { onError: (message: string | nu
     }
   }
 
-  const registeredIds = new Set(page?.agents.map((agent) => agent.id) ?? []);
-  const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
-  const copyButtonLabel =
-    otherTargets.length === 1
-      ? `复制到 ${otherTargets[0].agent.displayName}`
-      : "复制";
-  const migrateButtonLabel =
-    otherTargets.length === 1
-      ? `迁移到 ${otherTargets[0].agent.displayName}`
-      : "迁移";
+  function libraryInstall(agentId: string) {
+    const agent = page?.agents.find((a) => a.id === agentId);
+    const slotPath = agent ? firstWritableSlot(agent) : null;
+    if (!slotPath) {
+      onError("该 Agent 没有可写槽位");
+      return;
+    }
+    void installSelected(slotPath, agentId);
+  }
+
+  function libraryInspect(agentId: string) {
+    const agent = page?.agents.find((a) => a.id === agentId);
+    if (!agent || !selectedSkill) {
+      return;
+    }
+    const slotPath = agent.slots[0]?.path ?? "";
+    pendingOpenRef.current = {
+      agentId,
+      slotPath,
+      name: selectedSkill.skill.name,
+    };
+    setView({ agentId, slotPath });
+  }
+
+  function sourceOfChecked(name: string): string | null {
+    if (!selectedSlot) {
+      return null;
+    }
+    for (const group of selectedSlot.groups) {
+      if (group.skills.some((s) => s.name === name)) {
+        return group.source;
+      }
+    }
+    return null;
+  }
+
+  const checkedExternalOrUpgradable = checkedNames.filter((name) => {
+    const source = sourceOfChecked(name);
+    return source === "external" || source === "upgradable";
+  });
+  const checkedUpgradable = checkedNames.filter(
+    (name) => sourceOfChecked(name) === "upgradable",
+  );
+  const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
+
+  async function beginDedupe() {
+    if (busy || checkedDuplicates.length === 0) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const preview = await invoke<DedupeCleanupPreview>("preview_dedupe_cleanup", {
+        skillNames: checkedDuplicates,
+      });
+      setPendingDedupe({ skillNames: checkedDuplicates, preview });
+      setPendingDelete(null);
+      setPendingTransfer(null);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDedupe() {
+    if (!pendingDedupe || busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await invoke("cleanup_duplicates", { skillNames: pendingDedupe.skillNames });
+      setPendingDedupe(null);
+      setCheckedSkills({});
+      setSelectedSkill(null);
+      await refresh(nameQuery);
+      await refreshDuplicates();
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runCheckUpdates(names?: string[]) {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await invoke<SkillUpdateCheck>("check_skill_updates");
+      const next = result.upgradable;
+      setUpgradableNames(next);
+      setCliWarnings(result.warnings);
+      setCliMessage(result.message);
+      const pageResult = await refresh(nameQuery, next);
+      if (names && names.length === 1 && selectedAgent && selectedSlot) {
+        const refreshed = findSkill(
+          pageResult,
+          selectedAgent.id,
+          selectedSlot.path,
+          names[0],
+        );
+        if (refreshed) {
+          setSelectedSkill(refreshed);
+        }
+      }
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runUpgrade(names: string[]) {
+    if (busy || names.length === 0 || !selectedSlot) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await invoke<SkillUpgradeResult>("upgrade_skills", {
+        skillNames: names,
+      });
+      setCliWarnings(result.warnings);
+      setCliMessage(result.message);
+      const remaining = upgradableNames.filter((n) => !names.includes(n));
+      setUpgradableNames(remaining);
+      await refresh(nameQuery, remaining);
+      await refreshDuplicates();
+      if (result.librarySameNames.length > 0) {
+        setPendingUpgradeAdopt({
+          skillNames: result.librarySameNames,
+          slotPath: selectedSlot.path,
+        });
+      }
+      setCheckedSkills({});
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmUpgradeAdopt() {
+    if (!pendingUpgradeAdopt || busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      for (const name of pendingUpgradeAdopt.skillNames) {
+        await invoke("adopt_from_slot", {
+          slotPath: pendingUpgradeAdopt.slotPath,
+          skillName: name,
+        });
+      }
+      setPendingUpgradeAdopt(null);
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="skills-page">
-      <aside className="skills-sidebar">
-        <h2 className="skills-heading">已登记 Agent</h2>
-        {(page?.agents.length ?? 0) === 0 ? (
-          <p className="empty">还没有登记 Agent</p>
-        ) : (
-          <ul className="agent-list">
-            {page!.agents.map((agent) => {
-              const active = selectedAgent?.id === agent.id;
-              return (
-                <li key={agent.id} className="agent-item">
-                  <button
-                    type="button"
-                    className={active ? "agent-row selected" : "agent-row"}
-                    onClick={() => void selectAgent(agent)}
-                  >
-                    <span className="agent-name">{agent.displayName}</span>
-                    {agent.alsoReadsNote ? (
-                      <span className="agent-note">{agent.alsoReadsNote}</span>
-                    ) : null}
-                  </button>
-                  {agent.slots.length > 1 ? (
-                    <ul className="slot-list">
-                      {agent.slots.map((slot) => (
-                        <li key={slot.path}>
-                          <button
-                            type="button"
-                            className={
-                              active && selectedSlot?.path === slot.path
-                                ? "slot-row selected"
-                                : "slot-row"
-                            }
-                            onClick={() => {
-                              setSelectedAgentId(agent.id);
-                              setSelectedSlotPath(slot.path);
-                            }}
-                          >
-                            {slot.path}
-                            {slot.writable ? "" : " · 只读"}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+      <SkillSidebar
+        page={page}
+        view={view}
+        onSelectLibrary={() => setView("library")}
+        onSelectAgent={selectAgent}
+      />
 
-        {offers.length > 0 ? (
-          <section className="preset-offers">
-            <h2 className="skills-heading">预置建议</h2>
-            <ul className="offer-list">
-              {offers.map((offer) => (
-                <li key={offer.id}>
-                  <button
-                    type="button"
-                    className="offer-row"
-                    disabled={busy}
-                    onClick={() => void registerOffer(offer)}
-                  >
-                    登记 {offer.displayName}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
+      {view === "library" ? (
+        <SkillListPane
+          mode="library"
+          rows={libraryRows}
+          agents={page?.agents ?? []}
+          selectedName={selectedSkill?.skill.name ?? null}
+          onOpen={openLibrarySkill}
+          nameQuery={nameQuery}
+          onNameQuery={(q) => void applyFilter(q)}
+          nameFilterRef={nameFilterRef}
+          statusFilter={statusFilter}
+          onStatusFilter={setStatusFilter}
+          duplicateNames={duplicateNames}
+        />
+      ) : (
+        <SkillListPane
+          mode="agent"
+          agent={selectedAgent}
+          slot={selectedSlot}
+          groups={selectedSlot?.groups ?? []}
+          folded={folded}
+          onToggleFold={(key) =>
+            setFolded((prev) => ({ ...prev, [key]: !prev[key] }))
+          }
+          selectedSkill={selectedSkill}
+          checkedSkills={checkedSkills}
+          onToggleChecked={toggleChecked}
+          onOpenSkill={openSkill}
+          otherTargets={otherTargets}
+          targetAgentId={targetAgentId}
+          onTargetChange={setTargetAgentId}
+          busy={busy}
+          onCopy={() => void runTransfer("copy")}
+          onMigrate={() => void runTransfer("migrate")}
+          onDelete={() => void beginDelete()}
+          nameQuery={nameQuery}
+          onNameQuery={(q) => void applyFilter(q)}
+          nameFilterRef={nameFilterRef}
+          statusFilter={statusFilter}
+          onStatusFilter={setStatusFilter}
+          duplicateNames={duplicateNames}
+          canDedupe={checkedDuplicates.length > 0}
+          onDedupe={() => void beginDedupe()}
+          canCheckUpdates={checkedExternalOrUpgradable.length > 0}
+          onCheckUpdates={() => void runCheckUpdates(checkedExternalOrUpgradable)}
+          canUpgrade={checkedUpgradable.length > 0}
+          onUpgrade={() => void runUpgrade(checkedUpgradable)}
+        />
+      )}
 
-        <form className="custom-register" onSubmit={(event) => void registerCustom(event)}>
-          <h2 className="skills-heading">登记自定义 Agent</h2>
-          <label>
-            显示名
-            <input
-              value={custom.displayName}
-              onChange={(event) => setCustom({ ...custom, displayName: event.target.value })}
-            />
-          </label>
-          <label>
-            目录
-            <input
-              value={custom.slotPath}
-              placeholder="槽位绝对路径"
-              onChange={(event) => setCustom({ ...custom, slotPath: event.target.value })}
-            />
-          </label>
-          <fieldset className="manage-mode">
-            <legend>管理方式</legend>
-            <label>
-              <input
-                type="radio"
-                name="manage"
-                checked={custom.writable}
-                onChange={() => setCustom({ ...custom, writable: true })}
-              />
-              可管理
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="manage"
-                checked={!custom.writable}
-                onChange={() => setCustom({ ...custom, writable: false })}
-              />
-              只读
-            </label>
-          </fieldset>
-          <button type="submit" disabled={busy}>
-            登记
-          </button>
-        </form>
-      </aside>
-
-      <section className="skills-main">
-        {selectedSlot ? (
-          <>
-            <div className="skills-toolbar">
-              <div className="slot-path" title={selectedSlot.path}>
-                {selectedSlot.path}
-                {selectedSlot.writable ? "" : " · 只读"}
-              </div>
-              <label className="name-filter">
-                按名称过滤
-                <input
-                  value={nameQuery}
-                  onChange={(event) => void applyFilter(event.target.value)}
-                  placeholder="技能目录名"
-                />
-              </label>
-            </div>
-            {selectedSlot.writable || otherTargets.length > 0 ? (
-              <div className="transfer-toolbar">
-                {otherTargets.length > 1 ? (
-                  <label className="transfer-target">
-                    目标 Agent
-                    <select
-                      value={targetAgentId ?? ""}
-                      onChange={(event) => setTargetAgentId(event.target.value || null)}
-                    >
-                      <option value="">请选择</option>
-                      {otherTargets.map((target) => (
-                        <option key={target.agent.id} value={target.agent.id}>
-                          {target.agent.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                {otherTargets.length > 0 ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busy || checkedNames.length === 0}
-                      onClick={() => void runTransfer("copy")}
-                    >
-                      {copyButtonLabel}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || checkedNames.length === 0 || !selectedSlot.writable}
-                      onClick={() => void runTransfer("migrate")}
-                    >
-                      {migrateButtonLabel}
-                    </button>
-                  </>
-                ) : null}
-                {selectedSlot.writable ? (
-                  <button
-                    type="button"
-                    disabled={busy || checkedNames.length === 0}
-                    onClick={() => void beginDelete()}
-                  >
-                    删除
-                  </button>
-                ) : null}
-                {checkedNames.length > 0 ? (
-                  <span className="transfer-count">已选 {checkedNames.length}</span>
-                ) : null}
-              </div>
-            ) : null}
-            {selectedAgent?.alsoReadsNote ? (
-              <p className="also-reads">{selectedAgent.alsoReadsNote}</p>
-            ) : null}
-            {selectedSlot.groups.map((group) => {
-              const key = `${selectedAgent?.id ?? ""}|${selectedSlot.path}|${group.source}`;
-              const isFolded = folded[key] ?? group.foldedByDefault;
-              return (
-                <div key={group.source} className="skill-group">
-                  <button
-                    type="button"
-                    className="group-toggle"
-                    onClick={() => setFolded({ ...folded, [key]: !isFolded })}
-                  >
-                    {isFolded ? "▸" : "▾"} {sourceLabel(group.source)}（{group.skills.length}）
-                  </button>
-                  {!isFolded ? (
-                    group.skills.length === 0 ? (
-                      <p className="empty">没有匹配的 skill</p>
-                    ) : (
-                      <ul className="skill-list">
-                        {group.skills.map((skill) => {
-                          const active = selectedSkill?.skill.name === skill.name;
-                          const canSelect = group.source !== "notInstalled";
-                          const showCheck =
-                            canSelect &&
-                            (otherTargets.length > 0 || selectedSlot.writable);
-                          return (
-                            <li key={skill.name} className="skill-row">
-                              {showCheck ? (
-                                <label className="skill-check">
-                                  <input
-                                    type="checkbox"
-                                    checked={checkedSkills[skill.name] ?? false}
-                                    onChange={(event) =>
-                                      toggleChecked(skill.name, event.target.checked)
-                                    }
-                                  />
-                                </label>
-                              ) : null}
-                              <button
-                                type="button"
-                                className={active ? "skill-select selected" : "skill-select"}
-                                onClick={() => openSkill(skill, group.source)}
-                              >
-                                <span className="skill-name">{skill.name}</span>
-                                {skill.alsoReadCollision ? (
-                                  <span className="collision-mark">同名也会被读取</span>
-                                ) : null}
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )
-                  ) : null}
-                </div>
-              );
-            })}
-
-            {pendingDelete ? (
-              <section className="skill-detail">
-                <h2 className="skills-heading">确认删除</h2>
-                <p className="skill-detail-source">
-                  将从当前槽位删除：{pendingDelete.skillNames.join("、")}
-                </p>
-                {pendingDelete.preview.warnings.length > 0 ? (
-                  <ul className="delete-warnings">
-                    {pendingDelete.preview.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="hint">库里的正文默认保留，除非下方勾选同时从库删除。</p>
-                )}
-                {pendingDelete.skillNames.length === 1 &&
-                (selectedSlot.groups
-                  .flatMap((group) => group.skills)
-                  .find((skill) => skill.name === pendingDelete.skillNames[0])?.inLibrary ??
-                  false) ? (
-                  <label className="also-delete-library">
-                    <input
-                      type="checkbox"
-                      checked={pendingDelete.alsoDeleteLibrary}
-                      onChange={(event) =>
-                        setPendingDelete({
-                          ...pendingDelete,
-                          alsoDeleteLibrary: event.target.checked,
-                        })
-                      }
-                    />
-                    同时从库删除
-                  </label>
-                ) : null}
-                <div className="diff-actions">
-                  <button type="button" disabled={busy} onClick={() => void confirmDelete()}>
-                    确认删除
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setPendingDelete(null)}
-                  >
-                    取消
-                  </button>
-                </div>
-              </section>
-            ) : null}
-
-            {pendingTransfer ? (
-              <section className="skill-detail">
-                <h2 className="skills-heading">目标已有不同内容</h2>
-                <p className="skill-detail-source">
-                  {pendingTransfer.mode === "migrate" ? "迁移" : "复制"}到{" "}
-                  {pendingTransfer.targetLabel} 前需确认覆盖；确认前不会覆盖目标。
-                </p>
-                <div className="skill-detail-block skill-diff-block">
-                  <h3 className="skills-subheading">待确认</h3>
-                  <ul className="diff-file-list">
-                    {pendingTransfer.needsConfirm.map((name) => (
-                      <li key={name}>
-                        <button
-                          type="button"
-                          className={
-                            copyDiffSkill === name ? "diff-file-row selected" : "diff-file-row"
-                          }
-                          onClick={() => {
-                            setCopyDiffSkill(name);
-                            setCopyDiffPath(null);
-                            setCopyDiffSides(null);
-                          }}
-                        >
-                          {name}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  {copyDiffSkill ? (
-                    <>
-                      <h3 className="skills-subheading">有差异的文件 · {copyDiffSkill}</h3>
-                      {copyDiffFiles.length === 0 ? (
-                        <p className="hint">没有哈希不同的文件</p>
-                      ) : (
-                        <ul className="diff-file-list">
-                          {copyDiffFiles.map((path) => (
-                            <li key={path}>
-                              <button
-                                type="button"
-                                className={
-                                  copyDiffPath === path
-                                    ? "diff-file-row selected"
-                                    : "diff-file-row"
-                                }
-                                onClick={() => void openCopyDiffFile(path)}
-                              >
-                                {path}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {copyDiffSides ? (
-                        <div className="diff-panels">
-                          <div className="diff-panel">
-                            <h4 className="diff-panel-title">来源</h4>
-                            <pre className="diff-panel-body">{copyDiffSides.libraryText}</pre>
-                          </div>
-                          <div className="diff-panel">
-                            <h4 className="diff-panel-title">目标</h4>
-                            <pre className="diff-panel-body">{copyDiffSides.slotText}</pre>
-                          </div>
-                        </div>
-                      ) : null}
-                    </>
-                  ) : null}
-                  <div className="diff-actions">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void confirmCopyOverwrite()}
-                    >
-                      确认覆盖
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setPendingTransfer(null);
-                        setCopyDiffSkill(null);
-                      }}
-                    >
-                      取消
-                    </button>
-                  </div>
-                </div>
-              </section>
-            ) : null}
-
-            {selectedSkill ? (
-              <section className="skill-detail">
-                <h2 className="skills-heading">{selectedSkill.skill.name}</h2>
-                <p className="skill-detail-source">
-                  当前状态：{sourceLabel(selectedSkill.source)}
-                </p>
-
-                {selectedSkill.source === "localOnly" ? (
-                  <div className="skill-detail-block">
-                    <h3 className="skills-subheading">收入库</h3>
-                    <p className="hint">勾选期望安装到哪些已登记 Agent（当前 Agent 默认勾上）</p>
-                    <ul className="agent-check-list">
-                      {(page?.agents ?? []).map((agent) => (
-                        <li key={agent.id}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={importAgents[agent.id] ?? false}
-                              onChange={(event) =>
-                                setImportAgents({
-                                  ...importAgents,
-                                  [agent.id]: event.target.checked,
-                                })
-                              }
-                            />
-                            {agent.displayName}
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                    <button type="button" disabled={busy} onClick={() => void importSelected()}>
-                      收入库
-                    </button>
-                  </div>
-                ) : null}
-
-                {selectedSkill.skill.inLibrary ? (
-                  <div className="skill-detail-block">
-                    <h3 className="skills-subheading">期望安装</h3>
-                    <p className="hint">只写 Agent 与可选机器名，不含绝对路径。机器名留空表示每台登记了该 Agent 的电脑都算。</p>
-                    <ul className="agent-check-list">
-                      {(page?.agents ?? []).map((agent) => (
-                        <li key={agent.id}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={expectedAgents[agent.id] ?? false}
-                              onChange={(event) =>
-                                setExpectedAgents({
-                                  ...expectedAgents,
-                                  [agent.id]: event.target.checked,
-                                })
-                              }
-                            />
-                            {agent.displayName}
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                    <label className="machines-field">
-                      机器名（可选，逗号分隔）
-                      <input
-                        value={expectedMachinesText}
-                        onChange={(event) => setExpectedMachinesText(event.target.value)}
-                        placeholder="留空 = 所有机器"
-                      />
-                    </label>
-                    <button type="button" disabled={busy} onClick={() => void saveExpected()}>
-                      保存期望安装
-                    </button>
-                  </div>
-                ) : null}
-
-                {selectedSkill.source === "notInstalled" && selectedSlot.writable ? (
-                  <div className="skill-detail-block">
-                    <button type="button" disabled={busy} onClick={() => void installSelected()}>
-                      安装到当前槽位
-                    </button>
-                  </div>
-                ) : null}
-
-                {selectedSkill.source === "modified" ? (
-                  <div className="skill-detail-block skill-diff-block">
-                    <h3 className="skills-subheading">有改动的文件</h3>
-                    {diffFiles.length === 0 ? (
-                      <p className="hint">没有哈希不同的文件</p>
-                    ) : (
-                      <ul className="diff-file-list">
-                        {diffFiles.map((path) => (
-                          <li key={path}>
-                            <button
-                              type="button"
-                              className={
-                                selectedDiffPath === path
-                                  ? "diff-file-row selected"
-                                  : "diff-file-row"
-                              }
-                              onClick={() => void openDiffFile(path)}
-                            >
-                              {path}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {diffSides ? (
-                      <div className="diff-panels">
-                        <div className="diff-panel">
-                          <h4 className="diff-panel-title">库</h4>
-                          <pre className="diff-panel-body">{diffSides.libraryText}</pre>
-                        </div>
-                        <div className="diff-panel">
-                          <h4 className="diff-panel-title">槽位</h4>
-                          <pre className="diff-panel-body">{diffSides.slotText}</pre>
-                        </div>
-                      </div>
-                    ) : null}
-                    <div className="diff-actions">
-                      <button
-                        type="button"
-                        disabled={busy || !selectedSlot.writable}
-                        onClick={() => void overwriteSelected()}
-                      >
-                        用库覆盖
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => void adoptSelected()}>
-                        采纳
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-              </section>
-            ) : null}
-          </>
-        ) : (
-          <p className="empty">登记 Agent 后可扫描其槽位</p>
-        )}
-      </section>
+      <SkillDetailPane
+        viewMode={view === "library" ? "library" : "agent"}
+        agents={page?.agents ?? []}
+        selectedSkill={selectedSkill}
+        libraryRow={libraryRow}
+        selectedSlot={selectedSlot}
+        busy={busy}
+        importAgents={importAgents}
+        onImportAgents={setImportAgents}
+        expectedAgents={expectedAgents}
+        onExpectedAgents={setExpectedAgents}
+        expectedMachinesText={expectedMachinesText}
+        onExpectedMachinesText={setExpectedMachinesText}
+        diffFiles={diffFiles}
+        selectedDiffPath={selectedDiffPath}
+        diffSides={diffSides}
+        onOpenDiffFile={(path) => void openDiffFile(path)}
+        onImport={() => void importSelected()}
+        onSaveExpected={() => void saveExpected()}
+        onInstall={() => void installSelected()}
+        onOverwrite={() => void overwriteSelected()}
+        onAdopt={() => void adoptSelected()}
+        onUpgrade={() => {
+          if (selectedSkill) {
+            void runUpgrade([selectedSkill.skill.name]);
+          }
+        }}
+        onLibraryInstall={libraryInstall}
+        onLibraryInspect={libraryInspect}
+        cliWarnings={cliWarnings}
+        cliMessage={cliMessage}
+        pendingDelete={pendingDelete}
+        onConfirmDelete={() => void confirmDelete()}
+        onCancelDelete={() => setPendingDelete(null)}
+        onToggleAlsoDeleteLibrary={(checked) =>
+          setPendingDelete((prev) =>
+            prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
+          )
+        }
+        pendingTransfer={pendingTransfer}
+        copyDiffSkill={copyDiffSkill}
+        onSelectCopyDiffSkill={(name) => {
+          setCopyDiffSkill(name);
+          setCopyDiffPath(null);
+          setCopyDiffSides(null);
+        }}
+        copyDiffFiles={copyDiffFiles}
+        copyDiffPath={copyDiffPath}
+        copyDiffSides={copyDiffSides}
+        onOpenCopyDiffFile={(path) => void openCopyDiffFile(path)}
+        onConfirmCopyOverwrite={() => void confirmCopyOverwrite()}
+        onCancelTransfer={() => {
+          setPendingTransfer(null);
+          setCopyDiffSkill(null);
+        }}
+        pendingDedupe={pendingDedupe}
+        onConfirmDedupe={() => void confirmDedupe()}
+        onCancelDedupe={() => setPendingDedupe(null)}
+        pendingUpgradeAdopt={pendingUpgradeAdopt}
+        onConfirmUpgradeAdopt={() => void confirmUpgradeAdopt()}
+        onSkipUpgradeAdopt={() => setPendingUpgradeAdopt(null)}
+      />
     </div>
   );
-}
-
-function findSkill(
-  page: SkillPage,
-  agentId: string,
-  slotPath: string,
-  skillName: string,
-): SelectedSkill | null {
-  const agent = page.agents.find((a) => a.id === agentId);
-  const slot = agent?.slots.find((s) => s.path === slotPath) ?? agent?.slots[0];
-  if (!slot) {
-    return null;
-  }
-  for (const group of slot.groups) {
-    const skill = group.skills.find((s) => s.name === skillName);
-    if (skill) {
-      return { skill, source: group.source };
-    }
-  }
-  return null;
 }

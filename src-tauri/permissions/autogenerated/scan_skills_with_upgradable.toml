@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-skills-with-upgradable"
+description = "Enables the scan_skills_with_upgradable command without any pre-configured scope."
+commands.allow = ["scan_skills_with_upgradable"]
+
+[[permission]]
+identifier = "deny-scan-skills-with-upgradable"
+description = "Denies the scan_skills_with_upgradable command without any pre-configured scope."
+commands.deny = ["scan_skills_with_upgradable"]

@@ -1,0 +1,73 @@
+import type { StatusFilter } from "./types";
+
+export function sourceLabel(source: string): string {
+  if (source === "external") {
+    return "外部";
+  }
+  if (source === "upgradable") {
+    return "可升级";
+  }
+  if (source === "localOnly") {
+    return "只在本机";
+  }
+  if (source === "notInstalled") {
+    return "未安装";
+  }
+  if (source === "consistent") {
+    return "一致";
+  }
+  if (source === "modified") {
+    return "有改动";
+  }
+  return source;
+}
+
+/** CSS modifier for status chips / dots. */
+export function sourceTone(source: string): string {
+  switch (source) {
+    case "consistent":
+      return "ok";
+    case "notInstalled":
+      return "miss";
+    case "modified":
+      return "warn";
+    case "localOnly":
+      return "local";
+    case "external":
+      return "ext";
+    case "upgradable":
+      return "upgrade";
+    default:
+      return "neutral";
+  }
+}
+
+export const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "consistent", label: "一致" },
+  { id: "notInstalled", label: "未安装" },
+  { id: "modified", label: "有改动" },
+  { id: "localOnly", label: "只在本机" },
+  { id: "external", label: "外部" },
+  { id: "upgradable", label: "可升级" },
+  { id: "duplicate", label: "重复" },
+];
+
+/** Priority when summarizing a library skill across agents. */
+const SUMMARY_PRIORITY = [
+  "upgradable",
+  "modified",
+  "notInstalled",
+  "localOnly",
+  "external",
+  "consistent",
+];
+
+export function pickSummarySource(sources: string[]): string {
+  for (const key of SUMMARY_PRIORITY) {
+    if (sources.includes(key)) {
+      return key;
+    }
+  }
+  return sources[0] ?? "consistent";
+}
