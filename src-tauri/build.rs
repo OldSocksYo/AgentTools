@@ -11,6 +11,7 @@ fn main() {
                 "install_skill",
                 "list_skill_diff_files",
                 "read_skill_diff_file",
+                "read_skill_preview",
                 "overwrite_from_library",
                 "adopt_from_slot",
                 "copy_skills",

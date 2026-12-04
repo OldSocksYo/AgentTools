@@ -28,6 +28,7 @@ use agenttools_core::{
     read_hotkey as core_read_hotkey, read_mcp_diff as core_read_mcp_diff,
     read_skill_copy_diff_file as core_read_skill_copy_diff_file,
     read_skill_diff_file as core_read_skill_diff_file,
+    read_skill_preview as core_read_skill_preview,
     read_sync_settings_with_credentials as core_read_sync_settings,
     reconcile_git_on_open as core_reconcile_git_on_open,
     reconcile_webdav_on_open as core_reconcile_webdav_on_open,
@@ -40,7 +41,8 @@ use agenttools_core::{
     webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
     DedupeCleanupPreview, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup, MachineProfile,
     McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, PresetOffer,
-    SkillDiffSides, SkillPage, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState, SyncMode,
+    SkillDiffSides, SkillPage, SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
+    SyncMode,
     SyncSettingsView, SystemSkillsCli, WebDavTier,
 };
 use credentials::SystemCredentials;
@@ -240,6 +242,19 @@ fn read_skill_diff_file(
 ) -> Result<SkillDiffSides, String> {
     core_read_skill_diff_file(&open_paths()?, &slot_path, &skill_name, &relative_path)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_skill_preview(
+    skill_name: String,
+    slot_path: Option<String>,
+) -> Result<SkillPreview, String> {
+    core_read_skill_preview(
+        &open_paths()?,
+        &skill_name,
+        slot_path.as_deref(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -719,6 +734,7 @@ pub fn run() {
             install_skill,
             list_skill_diff_files,
             read_skill_diff_file,
+            read_skill_preview,
             overwrite_from_library,
             adopt_from_slot,
             copy_skills,

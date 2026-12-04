@@ -15,6 +15,7 @@
     "allow-install-skill",
     "allow-list-skill-diff-files",
     "allow-read-skill-diff-file",
+    "allow-read-skill-preview",
     "allow-overwrite-from-library",
     "allow-adopt-from-slot",
     "allow-copy-skills",

@@ -1305,6 +1305,33 @@ mod tests {
     }
 
     #[test]
+    fn read_skill_preview_prefers_slot_then_library() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# library body\n").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# slot body\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+
+        let from_slot = read_skill_preview(
+            &paths,
+            "demo",
+            Some(&slot.path().to_string_lossy()),
+        )
+        .unwrap();
+        assert_eq!(from_slot.origin, "slot");
+        assert!(from_slot.markdown.contains("slot body"));
+
+        let from_lib = read_skill_preview(&paths, "demo", None).unwrap();
+        assert_eq!(from_lib.origin, "library");
+        assert!(from_lib.markdown.contains("library body"));
+    }
+
+    #[test]
     fn scan_without_install_shows_not_installed_and_slot_empty() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
