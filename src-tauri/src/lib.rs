@@ -65,17 +65,11 @@ fn local_time_label() -> String {
 }
 
 fn open_paths() -> Result<OpenPaths, String> {
-    // Portable layout: run the exe from any folder; profile + library stay beside it.
-    //   <package>/agenttools.exe
-    //   <package>/data/     ← library (skills / mcp), created on first open
-    //   <package>/config/   ← machine profile (not synced)
+    // Package is portable; library defaults to sibling `data/` (good for Jianguoyun).
+    // Machine profile stays in %APPDATA% so each PC keeps its own Agent/MCP paths.
     let program_dir = portable::program_dir()?;
-    let config_dir = portable::resolve_config_dir(&program_dir)?;
-
-    Ok(OpenPaths {
-        config_dir,
-        program_dir,
-    })
+    let config_dir = portable::machine_config_dir()?;
+    Ok(OpenPaths::portable_package(config_dir, program_dir))
 }
 
 fn home_dir() -> Result<PathBuf, String> {

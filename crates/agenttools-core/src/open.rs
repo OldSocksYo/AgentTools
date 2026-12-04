@@ -9,10 +9,45 @@ use crate::sync::SyncStatus;
 
 /// Paths injected by tests or filled by the Tauri adapter for production.
 pub struct OpenPaths {
-    /// Test: temp dir. Production (portable): `<exe_dir>/config`.
+    /// Machine profile (not synced). Production: `%APPDATA%/AgentTools`.
     pub config_dir: PathBuf,
-    /// Test: temp dir. Production: parent of `current_exe` (the package folder).
+    /// Directory that contains `agenttools.exe` (the program package folder).
     pub program_dir: PathBuf,
+    /// Default library when profile has no path yet.
+    /// Production: sibling `data` next to the package folder (`<package>/../data`).
+    pub default_library_dir: PathBuf,
+}
+
+impl OpenPaths {
+    /// Tests: library defaults to `<program_dir>/data`.
+    pub fn new(config_dir: PathBuf, program_dir: PathBuf) -> Self {
+        let default_library_dir = program_dir.join("data");
+        Self {
+            config_dir,
+            program_dir,
+            default_library_dir,
+        }
+    }
+
+    /// Production portable package: library defaults to sibling of the package folder.
+    ///
+    /// ```text
+    /// Jianguoyun/MyBox/
+    ///   AgentTools/          ← program_dir (exe lives here)
+    ///     agenttools.exe
+    ///   data/                ← default library (synced by the cloud drive)
+    /// ```
+    pub fn portable_package(config_dir: PathBuf, program_dir: PathBuf) -> Self {
+        let default_library_dir = program_dir
+            .parent()
+            .map(|parent| parent.join("data"))
+            .unwrap_or_else(|| program_dir.join("data"));
+        Self {
+            config_dir,
+            program_dir,
+            default_library_dir,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -65,9 +100,9 @@ pub(crate) fn prepare(paths: &OpenPaths) -> Result<Prepared, OpenError> {
     let mut dirty = false;
 
     if profile.library_path.trim().is_empty() {
-        let library = paths.program_dir.join("data");
-        fs::create_dir_all(&library)?;
-        let absolute = canonicalize_or_absolute(&library)?;
+        let library = &paths.default_library_dir;
+        fs::create_dir_all(library)?;
+        let absolute = canonicalize_or_absolute(library)?;
         profile.library_path = absolute.to_string_lossy().into_owned();
         dirty = true;
     } else {
