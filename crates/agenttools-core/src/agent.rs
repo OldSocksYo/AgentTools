@@ -556,10 +556,7 @@ mod tests {
     }
 
     fn open_paths_in(config: &Path, program: &Path) -> OpenPaths {
-        OpenPaths {
-            config_dir: config.to_path_buf(),
-            program_dir: program.to_path_buf(),
-        }
+        OpenPaths::new(config.to_path_buf(), program.to_path_buf())
     }
 
     #[test]

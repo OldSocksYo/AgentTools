@@ -1072,10 +1072,7 @@ mod tests {
     fn temp_paths() -> (tempfile::TempDir, tempfile::TempDir, OpenPaths) {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         (config, program, paths)
     }
 
@@ -1607,10 +1604,7 @@ mod tests {
         )
         .unwrap();
         let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let mut creds = MemoryCredentials::new();
         save_webdav_settings(
             &paths,

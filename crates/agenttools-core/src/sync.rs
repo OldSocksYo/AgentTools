@@ -625,10 +625,7 @@ mod tests {
     fn temp_paths() -> (tempfile::TempDir, tempfile::TempDir, OpenPaths) {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         (config, program, paths)
     }
 
@@ -718,10 +715,7 @@ mod tests {
             "machine_name = \"box\"\nlibrary_path = \"C:/lib\"\n",
         )
         .unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let profile = load_profile(&paths.config_dir).unwrap();
         assert_eq!(profile.sync_mode, SyncMode::Off);
         assert_eq!(status_for_profile(&profile).label(), "不同步");

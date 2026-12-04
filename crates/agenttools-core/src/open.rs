@@ -237,10 +237,7 @@ mod tests {
     fn first_open_creates_default_library_and_profile() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
 
         let opened = open_app(&paths).unwrap();
 
@@ -266,10 +263,7 @@ mod tests {
     fn second_open_keeps_same_library_and_machine() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
 
         let first = open_app(&paths).unwrap();
         let second = open_app(&paths).unwrap();
@@ -303,10 +297,7 @@ mod tests {
         fs::create_dir_all(config.path()).unwrap();
         write_profile(&config.path().join("profile.toml"), &profile).unwrap();
 
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let opened = open_app(&paths).unwrap();
 
         assert_eq!(opened.machine_name, "custom-box");
@@ -319,10 +310,7 @@ mod tests {
     fn open_scrubs_retired_prompt_and_rule_artifacts() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let opened = open_app(&paths).unwrap();
         let library = PathBuf::from(&opened.library_path);
         fs::create_dir_all(library.join("prompts")).unwrap();

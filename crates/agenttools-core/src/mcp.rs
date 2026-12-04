@@ -1332,10 +1332,7 @@ mod tests {
         let program = tempdir().unwrap();
         let home = tempdir().unwrap();
         let appdata = tempdir().unwrap();
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let opened = crate::open::open_app(&paths).unwrap();
         let _ = opened;
         (config, program, paths, home.path().to_path_buf(), appdata.path().to_path_buf())

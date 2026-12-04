@@ -415,10 +415,7 @@ mod tests {
         fs::create_dir_all(config.path()).unwrap();
         crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
 
-        let paths = OpenPaths {
-            config_dir: config.path().to_path_buf(),
-            program_dir: program.path().to_path_buf(),
-        };
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let mut cli = FakeCli::default().push_ok(0, "Updated demo\n", "Warning: kept audit\n");
         let result = upgrade_skills(&paths, &mut cli, &["demo".into()]).unwrap();
         assert_eq!(
