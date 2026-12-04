@@ -1,5 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import Markdown from "react-markdown";
+import { formatInvokeError } from "../formatError";
 import type { SkillPreviewData } from "./types";
 
 type Props = {
@@ -51,10 +53,40 @@ function parseSkillMarkdown(raw: string): ParsedSkillMd {
 }
 
 export default function SkillPreview({ preview, loading, error }: Props) {
+  const proseRef = useRef<HTMLDivElement | null>(null);
+  const lastScrollTop = useRef(0);
+  const [metaCollapsed, setMetaCollapsed] = useState(false);
+  const [revealBusy, setRevealBusy] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
+
   const parsed = useMemo(
     () => (preview ? parseSkillMarkdown(preview.markdown) : null),
     [preview],
   );
+
+  useEffect(() => {
+    setMetaCollapsed(false);
+    setRevealError(null);
+    lastScrollTop.current = 0;
+    if (proseRef.current) {
+      proseRef.current.scrollTop = 0;
+    }
+  }, [preview?.skillName, preview?.origin, preview?.markdown]);
+
+  async function openDirectory() {
+    if (!preview || revealBusy) {
+      return;
+    }
+    setRevealBusy(true);
+    setRevealError(null);
+    try {
+      await invoke("reveal_path", { path: preview.dirPath });
+    } catch (e) {
+      setRevealError(formatInvokeError(e));
+    } finally {
+      setRevealBusy(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -81,36 +113,95 @@ export default function SkillPreview({ preview, loading, error }: Props) {
   }
 
   const originLabel = preview.origin === "slot" ? "本机槽位" : "技能库";
+  const hasMeta = Boolean(parsed.title || parsed.description || parsed.meta.length > 0);
+
+  function onProseScroll() {
+    const el = proseRef.current;
+    if (!el || !hasMeta) {
+      return;
+    }
+    const top = el.scrollTop;
+    const delta = top - lastScrollTop.current;
+    lastScrollTop.current = top;
+
+    if (top <= 8) {
+      setMetaCollapsed(false);
+      return;
+    }
+    // Finger / wheel scrolling content upward (reading further) collapses meta.
+    if (delta > 4 && top > 24) {
+      setMetaCollapsed(true);
+    } else if (delta < -8) {
+      setMetaCollapsed(false);
+    }
+  }
 
   return (
     <section className="skill-preview" aria-label="Skill 原文预览">
       <div className="skill-preview-toolbar">
         <h3 className="skills-subheading">原文预览</h3>
-        <span className="skill-preview-origin" title={preview.dirPath}>
-          {originLabel} · SKILL.md
-          {preview.truncated ? " · 已截断" : ""}
-        </span>
+        <div className="skill-preview-toolbar-right">
+          <span className="skill-preview-origin" title={preview.dirPath}>
+            {originLabel} · SKILL.md
+            {preview.truncated ? " · 已截断" : ""}
+          </span>
+          <button
+            type="button"
+            className="btn ghost compact"
+            disabled={revealBusy}
+            title={preview.dirPath}
+            onClick={() => void openDirectory()}
+          >
+            {revealBusy ? "打开中…" : "打开目录"}
+          </button>
+        </div>
       </div>
+      {revealError ? <p className="error skill-preview-reveal-error">{revealError}</p> : null}
       <div className="skill-preview-shell">
-        {(parsed.title || parsed.description || parsed.meta.length > 0) && (
-          <header className="skill-preview-meta">
-            {parsed.title ? <p className="skill-preview-title">{parsed.title}</p> : null}
-            {parsed.description ? (
-              <p className="skill-preview-desc">{parsed.description}</p>
-            ) : null}
-            {parsed.meta.length > 0 ? (
-              <dl className="skill-preview-kv">
-                {parsed.meta.map((item) => (
-                  <div key={item.key}>
-                    <dt>{item.key}</dt>
-                    <dd>{item.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : null}
+        {hasMeta ? (
+          <header
+            className={
+              metaCollapsed ? "skill-preview-meta is-collapsed" : "skill-preview-meta"
+            }
+            aria-hidden={metaCollapsed}
+          >
+            <div className="skill-preview-meta-inner">
+              {parsed.title ? <p className="skill-preview-title">{parsed.title}</p> : null}
+              {parsed.description ? (
+                <p className="skill-preview-desc">{parsed.description}</p>
+              ) : null}
+              {parsed.meta.length > 0 ? (
+                <dl className="skill-preview-kv">
+                  {parsed.meta.map((item) => (
+                    <div key={item.key}>
+                      <dt>{item.key}</dt>
+                      <dd>{item.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+            </div>
           </header>
-        )}
-        <div className="skill-preview-prose">
+        ) : null}
+        {metaCollapsed && hasMeta ? (
+          <button
+            type="button"
+            className="skill-preview-meta-chip"
+            onClick={() => {
+              setMetaCollapsed(false);
+              if (proseRef.current) {
+                proseRef.current.scrollTop = 0;
+              }
+            }}
+          >
+            {parsed.title ?? preview.skillName} · 展开信息
+          </button>
+        ) : null}
+        <div
+          ref={proseRef}
+          className="skill-preview-prose"
+          onScroll={onProseScroll}
+        >
           {parsed.body ? (
             <Markdown>{parsed.body}</Markdown>
           ) : (

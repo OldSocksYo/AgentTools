@@ -260,15 +260,19 @@ export default function McpPage({
     setPendingTargetPick({ mode, serverNames });
   }
 
-  function openImportBatch() {
-    if (checkedLocalOnly.length === 0) {
+  function openImportNames(serverNames: string[]) {
+    if (serverNames.length === 0) {
       onError("请勾选「只在本机」的 MCP 再收入库");
       return;
     }
     setPendingDelete(null);
     setPendingTransfer(null);
     setPendingTargetPick(null);
-    setPendingImportNames(checkedLocalOnly);
+    setPendingImportNames(serverNames);
+  }
+
+  function openImportBatch() {
+    openImportNames(checkedLocalOnly);
   }
 
   async function runTransferToTargets(
@@ -427,6 +431,7 @@ export default function McpPage({
           canTransfer={otherTargets.length > 0}
           canImport={checkedLocalOnly.length > 0}
           onImport={openImportBatch}
+          onImportNames={openImportNames}
           onCopyNames={(names) => openTransferPick("copy", names)}
           onMigrateNames={(names) => openTransferPick("migrate", names)}
           onDeleteNames={(names) => void beginDelete(names)}

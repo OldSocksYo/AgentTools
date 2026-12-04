@@ -47,7 +47,8 @@ use agenttools_core::{
 };
 use credentials::SystemCredentials;
 use git_backend::SystemGit;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::SystemTime;
 use tauri::menu::{Menu, MenuItem};
@@ -255,6 +256,50 @@ fn read_skill_preview(
         slot_path.as_deref(),
     )
     .map_err(|e| e.to_string())
+}
+
+/// Open a folder (or the parent of a file) in the OS file manager.
+#[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    let raw = PathBuf::from(path.trim());
+    if raw.as_os_str().is_empty() {
+        return Err("路径为空".into());
+    }
+    let target = if raw.is_file() {
+        raw.parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "无法解析文件所在目录".to_string())?
+    } else {
+        raw
+    };
+    if !target.is_dir() {
+        return Err(format!("目录不存在：{}", target.display()));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(target.as_os_str())
+            .spawn()
+            .map_err(|e| format!("无法打开资源管理器：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(target.as_os_str())
+            .spawn()
+            .map_err(|e| format!("无法打开 Finder：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(target.as_os_str())
+            .spawn()
+            .map_err(|e| format!("无法打开文件管理器：{e}"))?;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -735,6 +780,7 @@ pub fn run() {
             list_skill_diff_files,
             read_skill_diff_file,
             read_skill_preview,
+            reveal_path,
             overwrite_from_library,
             adopt_from_slot,
             copy_skills,

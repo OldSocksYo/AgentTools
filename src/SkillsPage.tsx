@@ -868,15 +868,19 @@ export default function SkillsPage({
     (name) => sourceOfChecked(name) === "localOnly",
   );
 
-  function openImportBatch() {
-    if (checkedLocalOnly.length === 0) {
+  function openImportNames(skillNames: string[]) {
+    if (skillNames.length === 0) {
       onError("请勾选「只在本机」的 skill 再收入库");
       return;
     }
     setPendingDelete(null);
     setPendingTransfer(null);
     setPendingTargetPick(null);
-    setPendingImportNames(checkedLocalOnly);
+    setPendingImportNames(skillNames);
+  }
+
+  function openImportBatch() {
+    openImportNames(checkedLocalOnly);
   }
 
   async function confirmImportBatch(agentIds: string[]) {
@@ -1078,6 +1082,7 @@ export default function SkillsPage({
           canTransfer={otherTargets.length > 0}
           canImport={checkedLocalOnly.length > 0}
           onImport={openImportBatch}
+          onImportNames={openImportNames}
           onCopyNames={(names) => openTransferPick("copy", names)}
           onMigrateNames={(names) => openTransferPick("migrate", names)}
           onDeleteNames={(names) => void beginDelete(names)}

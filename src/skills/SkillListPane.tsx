@@ -35,6 +35,7 @@ type AgentProps = {
   canTransfer: boolean;
   canImport: boolean;
   onImport: () => void;
+  onImportNames: (names: string[]) => void;
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
@@ -183,6 +184,7 @@ export default function SkillListPane(props: Props) {
             onOpenSkill={props.onOpenSkill}
             busy={props.busy}
             canTransfer={props.canTransfer}
+            onImportNames={props.onImportNames}
             onCopyNames={props.onCopyNames}
             onMigrateNames={props.onMigrateNames}
             onDeleteNames={props.onDeleteNames}
@@ -312,6 +314,7 @@ function AgentSkillList({
   onOpenSkill,
   busy,
   canTransfer,
+  onImportNames,
   onCopyNames,
   onMigrateNames,
   onDeleteNames,
@@ -327,6 +330,7 @@ function AgentSkillList({
   onOpenSkill: (skill: SkillEntry, source: string) => void;
   busy: boolean;
   canTransfer: boolean;
+  onImportNames: (names: string[]) => void;
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
@@ -391,6 +395,16 @@ function AgentSkillList({
                 </button>
                 {showActions ? (
                   <div className="row-actions">
+                    {source === "localOnly" ? (
+                      <button
+                        type="button"
+                        className="btn ghost compact"
+                        disabled={busy}
+                        onClick={() => onImportNames([skill.name])}
+                      >
+                        收入库
+                      </button>
+                    ) : null}
                     {canTransfer ? (
                       <>
                         <button

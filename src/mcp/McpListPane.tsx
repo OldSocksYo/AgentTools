@@ -30,6 +30,7 @@ type ClientProps = {
   canTransfer: boolean;
   canImport: boolean;
   onImport: () => void;
+  onImportNames: (names: string[]) => void;
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
@@ -249,6 +250,16 @@ export default function McpListPane(props: Props) {
                       </button>
                       {showActions ? (
                         <div className="row-actions">
+                          {source === "localOnly" ? (
+                            <button
+                              type="button"
+                              className="btn ghost compact"
+                              disabled={props.busy}
+                              onClick={() => props.onImportNames([entry.name])}
+                            >
+                              收入库
+                            </button>
+                          ) : null}
                           {props.canTransfer ? (
                             <>
                               <button

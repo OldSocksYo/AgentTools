@@ -212,35 +212,6 @@ function SkillDetailBody(props: Props & { selectedSkill: SelectedSkill }) {
         </div>
       ) : null}
 
-      {selectedSkill.source === "localOnly" && props.viewMode === "agent" ? (
-        <div className="skill-detail-block">
-          <h3 className="skills-subheading">收入库</h3>
-          <p className="hint">勾选期望安装到哪些已登记 Agent（当前 Agent 默认勾上）</p>
-          <ul className="agent-check-list">
-            {props.agents.map((agent) => (
-              <li key={agent.id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={props.importAgents[agent.id] ?? false}
-                    onChange={(event) =>
-                      props.onImportAgents({
-                        ...props.importAgents,
-                        [agent.id]: event.target.checked,
-                      })
-                    }
-                  />
-                  {agent.displayName}
-                </label>
-              </li>
-            ))}
-          </ul>
-          <button type="button" className="btn primary" disabled={props.busy} onClick={props.onImport}>
-            收入库
-          </button>
-        </div>
-      ) : null}
-
       {selectedSkill.skill.inLibrary ? (
         <div className="skill-detail-block">
           <h3 className="skills-subheading">期望安装</h3>

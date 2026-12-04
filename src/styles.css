@@ -733,13 +733,26 @@ body,
   margin: 0;
 }
 
+.skill-preview-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  max-width: 70%;
+}
+
 .skill-preview-origin {
   color: var(--muted);
   font-size: 0.75rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 55%;
+  min-width: 0;
+}
+
+.skill-preview-reveal-error {
+  margin: 0 0 0.4rem;
+  font-size: 0.8rem;
 }
 
 .skill-preview-shell {
@@ -752,9 +765,45 @@ body,
 }
 
 .skill-preview-meta {
-  padding: 0.85rem 0.95rem 0.75rem;
   border-bottom: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+  max-height: 14rem;
+  opacity: 1;
+  transition:
+    max-height 180ms ease,
+    opacity 140ms ease,
+    border-color 140ms ease;
+}
+
+.skill-preview-meta.is-collapsed {
+  max-height: 0;
+  opacity: 0;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+
+.skill-preview-meta-inner {
+  padding: 0.85rem 0.95rem 0.75rem;
+}
+
+.skill-preview-meta-chip {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  padding: 0.4rem 0.95rem;
+  cursor: pointer;
+}
+
+.skill-preview-meta-chip:hover {
+  color: var(--ink);
+  background: #f3f6f9;
 }
 
 .skill-preview-title {
@@ -801,10 +850,10 @@ body,
 }
 
 .skill-preview-prose {
-  padding: 0.9rem 1rem 1.05rem;
-  max-height: min(42vh, 360px);
+  padding: 0.95rem 1.1rem 1.15rem;
+  max-height: min(62vh, 560px);
   overflow: auto;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   line-height: 1.65;
   color: #243041;
 }
@@ -1501,8 +1550,8 @@ body,
 }
 
 .skills-drawer {
-  width: min(420px, 92%);
-  max-height: min(78vh, 640px);
+  width: min(720px, 94vw);
+  max-height: min(90vh, 860px);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -1628,8 +1677,8 @@ body,
   }
 
   .skills-drawer {
-    width: min(96vw, 420px);
-    max-height: min(82vh, 640px);
+    width: min(96vw, 720px);
+    max-height: min(92vh, 860px);
   }
 
   .row-actions .btn {

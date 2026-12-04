@@ -126,40 +126,6 @@ function DetailBody(props: Props & { selected: SelectedMcp }) {
         </section>
       ) : null}
 
-      {source === "localOnly" ? (
-        <section className="detail-section">
-          <h4 className="detail-section-title">收入库</h4>
-          <p className="detail-hint">写入库正文；密钥会留在本机凭据，不进库同步。</p>
-          <ul className="expected-agent-list">
-            {clients.map((client) => (
-              <li key={client.id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(props.importAgents[client.id])}
-                    onChange={(event) =>
-                      props.onImportAgents({
-                        ...props.importAgents,
-                        [client.id]: event.target.checked,
-                      })
-                    }
-                  />
-                  {client.displayName}
-                </label>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={props.busy}
-            onClick={props.onImport}
-          >
-            收入库
-          </button>
-        </section>
-      ) : null}
-
       {(source === "consistent" ||
         source === "modified" ||
         source === "notInstalled" ||
