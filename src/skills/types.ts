@@ -53,6 +53,14 @@ export type SkillDiffSides = {
   slotText: string;
 };
 
+export type SkillPreviewData = {
+  origin: string;
+  skillName: string;
+  dirPath: string;
+  markdown: string;
+  truncated: boolean;
+};
+
 export type CopySkillsResult = {
   copied: string[];
   needsConfirm: string[];

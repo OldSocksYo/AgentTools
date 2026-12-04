@@ -1,4 +1,5 @@
 import { sourceLabel, sourceTone } from "./labels";
+import SkillPreview from "./SkillPreview";
 import type {
   AgentScan,
   LibrarySkillRow,
@@ -8,6 +9,7 @@ import type {
   PendingUpgradeAdopt,
   SelectedSkill,
   SkillDiffSides,
+  SkillPreviewData,
   SlotScan,
 } from "./types";
 
@@ -17,6 +19,9 @@ type Props = {
   selectedSkill: SelectedSkill | null;
   libraryRow: LibrarySkillRow | null;
   selectedSlot: SlotScan | null;
+  preview: SkillPreviewData | null;
+  previewLoading: boolean;
+  previewError: string | null;
   busy: boolean;
   importAgents: Record<string, boolean>;
   onImportAgents: (next: Record<string, boolean>) => void;
@@ -140,6 +145,12 @@ function SkillDetailBody(props: Props & { selectedSkill: SelectedSkill }) {
           {sourceLabel(selectedSkill.source)}
         </span>
       </header>
+
+      <SkillPreview
+        preview={props.preview}
+        loading={props.previewLoading}
+        error={props.previewError}
+      />
 
       {props.viewMode === "library" && props.libraryRow ? (
         <div className="skill-detail-block">

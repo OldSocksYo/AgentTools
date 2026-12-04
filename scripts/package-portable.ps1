@@ -1,8 +1,9 @@
 ﻿# Build a zip-ready portable folder: dist/AgentTools-portable/
-# Layout after first run:
-#   AgentTools-portable/agenttools.exe
-#   AgentTools-portable/data/      (library)
-#   AgentTools-portable/config/   (machine profile)
+# Suggested layout after you place it next to a synced data folder:
+#
+#   <Jianguoyun>/MyBox/
+#     AgentTools-portable/    ← this folder (exe)
+#     data/                   ← created on first run (sibling of the package)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -10,7 +11,7 @@ Set-Location $root
 
 Write-Host "Building frontend + release binary..."
 npm run build
-npm run tauri -- build -- --no-default-features
+npm run tauri -- build
 
 $exe = Join-Path $root "src-tauri\target\release\agenttools.exe"
 if (-not (Test-Path $exe)) {
@@ -31,14 +32,20 @@ $readme = @"
 AgentTools 便携版
 ================
 
-1. 解压本文件夹到任意位置（U 盘、网盘同步盘、本机目录均可）。
-2. 双击 agenttools.exe 运行，无需安装。
-3. 首次运行会在本文件夹内生成：
-   - data\    技能库与 MCP 正文（可 Git/WebDAV 同步）
-   - config\  本机档案（Agent/MCP 登记、快捷键等，不同步）
+推荐（坚果云等网盘，程序内同步选「不同步」）：
 
-要求：Windows 10/11，已具备 Microsoft Edge WebView2 运行时。
+  坚果云/某文件夹/
+    AgentTools-portable/     ← 本文件夹（可同步）
+      agenttools.exe
+    data/                    ← 首次运行自动创建在程序包同级（请同步这个）
+
+本机档案在 %APPDATA%\AgentTools\（各电脑自己的 Agent/MCP 路径），不要放进网盘。
+
+1. 把本文件夹放到坚果云目录（或任意位置）。
+2. 双击 agenttools.exe，无需安装。
+3. 要求：Windows 10/11 + WebView2 运行时（Win11 一般自带）。
 "@
 Set-Content -Path (Join-Path $out "使用说明.txt") -Value $readme -Encoding UTF8
 
 Write-Host "Portable package ready: $out"
+Write-Host "Place this folder beside a synced 'data' parent, e.g. Jianguoyun/MyBox/AgentTools-portable/"

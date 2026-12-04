@@ -260,6 +260,22 @@ mod tests {
     }
 
     #[test]
+    fn portable_package_defaults_library_beside_package_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let package = root.path().join("AgentTools");
+        fs::create_dir_all(&package).unwrap();
+        let paths = OpenPaths::portable_package(config.path().to_path_buf(), package.clone());
+
+        let opened = open_app(&paths).unwrap();
+        let expected = root.path().join("data");
+        assert!(expected.is_dir());
+        let expected_abs = canonicalize_or_absolute(&expected).unwrap();
+        assert_eq!(opened.library_path, expected_abs.to_string_lossy());
+        assert!(!package.join("data").exists());
+    }
+
+    #[test]
     fn second_open_keeps_same_library_and_machine() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
