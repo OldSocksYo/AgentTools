@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatInvokeError } from "../formatError";
+import { pickMcpConfigFile } from "../pickPath";
 import {
   emptyMcpCustom,
   guessMcpFormat,
@@ -133,18 +134,38 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
         </label>
         <label>
           配置路径
-          <input
-            value={custom.configPath}
-            placeholder="mcp.json 或 config.toml 绝对路径"
-            onChange={(event) => {
-              const configPath = event.target.value;
-              setCustom({
-                ...custom,
-                configPath,
-                format: guessMcpFormat(configPath),
-              });
-            }}
-          />
+          <div className="path-field">
+            <input
+              value={custom.configPath}
+              placeholder="mcp.json 或 config.toml 绝对路径"
+              onChange={(event) => {
+                const configPath = event.target.value;
+                setCustom({
+                  ...custom,
+                  configPath,
+                  format: guessMcpFormat(configPath),
+                });
+              }}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                void pickMcpConfigFile("选择 MCP 配置文件").then((path) => {
+                  if (path) {
+                    setCustom((prev) => ({
+                      ...prev,
+                      configPath: path,
+                      format: guessMcpFormat(path),
+                    }));
+                  }
+                })
+              }
+            >
+              浏览…
+            </button>
+          </div>
         </label>
         <fieldset className="manage-mode">
           <legend>配置格式</legend>

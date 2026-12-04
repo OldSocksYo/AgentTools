@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { pickDirectory } from "../pickPath";
 import { emptyCustom, type CustomForm, type PresetOffer, type SkillPage } from "./types";
 
 type Props = {
@@ -95,6 +96,10 @@ export default function AgentRegister({ page, onRegistered, onError, compact = f
                   onClick={() => void registerOffer(offer)}
                 >
                   登记 {offer.displayName}
+                  <span className="offer-meta">
+                    {offer.slotExists ? "" : " · 将创建目录"}
+                    {offer.alsoReadsAgentId ? " · 还会读取通用 Agent" : ""}
+                  </span>
                 </button>
               </li>
             ))}
@@ -113,11 +118,27 @@ export default function AgentRegister({ page, onRegistered, onError, compact = f
         </label>
         <label>
           目录
-          <input
-            value={custom.slotPath}
-            placeholder="槽位绝对路径"
-            onChange={(event) => setCustom({ ...custom, slotPath: event.target.value })}
-          />
+          <div className="path-field">
+            <input
+              value={custom.slotPath}
+              placeholder="槽位绝对路径"
+              onChange={(event) => setCustom({ ...custom, slotPath: event.target.value })}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                void pickDirectory("选择技能目录").then((path) => {
+                  if (path) {
+                    setCustom((prev) => ({ ...prev, slotPath: path }));
+                  }
+                })
+              }
+            >
+              浏览…
+            </button>
+          </div>
         </label>
         <fieldset className="manage-mode">
           <legend>管理方式</legend>

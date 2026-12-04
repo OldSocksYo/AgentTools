@@ -31,6 +31,7 @@ export type PresetOffer = {
   slotPath: string;
   writable: boolean;
   alsoReadsAgentId: string | null;
+  slotExists: boolean;
 };
 
 export type SkillPage = {

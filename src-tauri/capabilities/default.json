@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "dialog:default",
     "allow-open-app",
     "allow-list-preset-offers",
     "allow-register-agent",

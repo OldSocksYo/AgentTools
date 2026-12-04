@@ -1307,34 +1307,30 @@ body,
   position: absolute;
   inset: 0;
   z-index: 20;
-  background: rgba(28, 36, 46, 0.28);
+  background: rgba(28, 36, 46, 0.34);
   display: flex;
-  justify-content: flex-end;
-}
-
-.modal-backdrop {
   align-items: center;
   justify-content: center;
-  padding: 1rem;
+  padding: 1.25rem;
 }
 
 .skills-drawer {
   width: min(420px, 92%);
-  height: 100%;
-  border-radius: 12px 0 0 12px;
+  max-height: min(78vh, 640px);
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: drawer-in 160ms ease-out;
+  animation: drawer-in 140ms ease-out;
 }
 
 @keyframes drawer-in {
   from {
-    transform: translateX(12px);
-    opacity: 0.6;
+    transform: translateY(8px);
+    opacity: 0.55;
   }
   to {
-    transform: translateX(0);
+    transform: translateY(0);
     opacity: 1;
   }
 }
@@ -1363,6 +1359,23 @@ body,
   border-radius: 0;
   box-shadow: none;
   padding: 0.85rem;
+}
+
+.path-field {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.path-field input {
+  flex: 1;
+  min-width: 0;
+}
+
+.offer-meta {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.78rem;
 }
 
 .modal-card {
@@ -1429,8 +1442,8 @@ body,
   }
 
   .skills-drawer {
-    width: min(100%, 100%);
-    border-radius: 12px 0 0 12px;
+    width: min(96vw, 420px);
+    max-height: min(82vh, 640px);
   }
 
   .row-actions .btn {

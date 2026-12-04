@@ -59,7 +59,7 @@ fn preset_by_id(id: &str) -> Option<&'static PresetDef> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
-/// A preset whose slot directory exists and is non-empty — offered for registration.
+/// Built-in Agent preset offered for registration (path may not exist yet).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetOffer {
@@ -69,6 +69,8 @@ pub struct PresetOffer {
     pub writable: bool,
     /// When set, UI can show that this agent also loads another agent's slots.
     pub also_reads_agent_id: Option<String>,
+    /// Whether the default slot directory already exists on disk.
+    pub slot_exists: bool,
 }
 
 /// Input for registering a preset or a custom Agent.
@@ -127,15 +129,14 @@ pub struct SkillEntry {
 }
 
 
-/// Preset directories that exist under `home` and already contain at least one entry.
-/// Empty or missing directories are omitted. Does not write the machine profile.
+/// All built-in Agent presets under `home`. Missing dirs are still offered so the
+/// user can register Cursor / Claude / Codex / Qoder before the folder exists.
+/// Does not write the machine profile.
 pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
     let mut offers = Vec::new();
     for preset in PRESETS {
         let slot = home.join(preset.slot_rel);
-        if !dir_has_entries(&slot) {
-            continue;
-        }
+        let slot_exists = slot.is_dir();
         let slot_path = match canonicalize_or_absolute(&slot) {
             Ok(p) => p.to_string_lossy().into_owned(),
             Err(_) => slot.to_string_lossy().into_owned(),
@@ -146,6 +147,7 @@ pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
             slot_path,
             writable: true,
             also_reads_agent_id: preset.also_reads.map(|s| s.to_string()),
+            slot_exists,
         });
     }
     offers
@@ -568,22 +570,22 @@ mod tests {
     }
 
     #[test]
-    fn preset_offers_only_nonempty_existing_dirs() {
+    fn preset_offers_all_built_ins_even_if_missing() {
         let home = tempfile::tempdir().unwrap();
-        // Cursor: has content → offered
         write_skill(&home.path().join(".cursor/skills"), "a", "# a\n");
-        // General: has content → offered
         write_skill(&home.path().join(".agents/skills"), "b", "# b\n");
-        // Claude: empty dir → not offered
         fs::create_dir_all(home.path().join(".claude/skills")).unwrap();
-        // Codex: missing → not offered
-        // Bundled editor skills must never be a preset
+        // Codex / Qoder missing → still offered
         write_skill(&home.path().join(".cursor/skills-cursor"), "bundled", "# x\n");
 
         let offers = preset_offers(home.path());
         let ids: Vec<_> = offers.iter().map(|o| o.id.as_str()).collect();
-        assert_eq!(ids, vec!["cursor", "general"]);
-        assert!(offers.iter().any(|o| o.also_reads_agent_id.as_deref() == Some("general")));
+        assert_eq!(ids, vec!["cursor", "general", "claude", "codex", "qoder"]);
+        let cursor = offers.iter().find(|o| o.id == "cursor").unwrap();
+        assert!(cursor.slot_exists);
+        assert_eq!(cursor.also_reads_agent_id.as_deref(), Some("general"));
+        let codex = offers.iter().find(|o| o.id == "codex").unwrap();
+        assert!(!codex.slot_exists);
     }
 
     #[test]
