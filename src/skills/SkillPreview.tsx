@@ -1,13 +1,6 @@
 import { useMemo } from "react";
 import Markdown from "react-markdown";
-
-export type SkillPreviewData = {
-  origin: string;
-  skillName: string;
-  dirPath: string;
-  markdown: string;
-  truncated: boolean;
-};
+import type { SkillPreviewData } from "./types";
 
 type Props = {
   preview: SkillPreviewData | null;
