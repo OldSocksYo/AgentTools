@@ -12,6 +12,90 @@ use crate::open::{canonicalize_or_absolute, load_profile, OpenError, OpenPaths};
 use crate::profile::MachineProfile;
 
 const EXPECTED_INSTALL_FILE: &str = "expected-install.toml";
+const SKILL_MD: &str = "SKILL.md";
+/// Soft cap so the UI preview stays responsive.
+const PREVIEW_MAX_CHARS: usize = 80_000;
+
+/// Readable SKILL.md preview for the detail pane. Does not write.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillPreview {
+    /// `library` or `slot`.
+    pub origin: String,
+    pub skill_name: String,
+    /// Absolute directory that was read (for tooltip).
+    pub dir_path: String,
+    pub markdown: String,
+    pub truncated: bool,
+}
+
+/// Read `SKILL.md` for preview. Prefer slot when `slot_path` is set and the skill
+/// exists there; otherwise fall back to the library body.
+pub fn read_skill_preview(
+    paths: &OpenPaths,
+    skill_name: &str,
+    slot_path: Option<&str>,
+) -> Result<SkillPreview, OpenError> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        return Err(OpenError::Skill("skill name is required".into()));
+    }
+    if skill_name.contains(['/', '\\']) || skill_name == "." || skill_name == ".." {
+        return Err(OpenError::Skill("invalid skill name".into()));
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+
+    let library_dir = library.join("skills").join(skill_name);
+    let slot_dir = slot_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| Path::new(s).join(skill_name));
+
+    let (origin, dir) = match &slot_dir {
+        Some(dir) if dir.join(SKILL_MD).is_file() => ("slot", dir.clone()),
+        _ if library_dir.join(SKILL_MD).is_file() => ("library", library_dir),
+        Some(dir) => {
+            return Err(OpenError::Skill(format!(
+                "找不到 skill「{skill_name}」的 SKILL.md（槽位：{}）",
+                dir.display()
+            )));
+        }
+        None => {
+            return Err(OpenError::Skill(format!(
+                "库里没有 skill「{skill_name}」的 SKILL.md"
+            )));
+        }
+    };
+
+    let raw = fs::read_to_string(dir.join(SKILL_MD))?;
+    let (markdown, truncated) = if raw.chars().count() > PREVIEW_MAX_CHARS {
+        let clipped: String = raw.chars().take(PREVIEW_MAX_CHARS).collect();
+        (
+            format!("{clipped}\n\n…（预览已截断）\n"),
+            true,
+        )
+    } else {
+        (raw, false)
+    };
+
+    let dir_path = match canonicalize_or_absolute(&dir) {
+        Ok(p) => p.to_string_lossy().into_owned(),
+        Err(_) => dir.to_string_lossy().into_owned(),
+    };
+
+    Ok(SkillPreview {
+        origin: origin.to_string(),
+        skill_name: skill_name.to_string(),
+        dir_path,
+        markdown,
+        truncated,
+    })
+}
 
 /// One skill's expected-install row. No absolute paths.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

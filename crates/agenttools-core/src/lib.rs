@@ -28,8 +28,8 @@ pub use skill::{
     adopt_from_slot, copy_skills, copy_skills_overwrite, delete_slot_skills, import_skill,
     install_skill, list_skill_copy_diff_files, list_skill_diff_files, migrate_skills,
     overwrite_from_library, preview_delete_slot_skills, read_skill_copy_diff_file,
-    read_skill_diff_file, set_expected_install, CopySkillsResult, DeleteSkillsPreview,
-    ExpectedSkill, SkillDiffSides,
+    read_skill_diff_file, read_skill_preview, set_expected_install, CopySkillsResult,
+    DeleteSkillsPreview, ExpectedSkill, SkillDiffSides, SkillPreview,
 };
 pub use skills_cli::{
     check_skill_updates, upgrade_skills, SkillUpdateCheck, SkillUpgradeResult, SkillsCli,
