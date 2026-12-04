@@ -23,6 +23,7 @@ import type {
   SkillDiffSides,
   SkillEntry,
   SkillPage,
+  SkillPreviewData,
   SkillUpdateCheck,
   SkillUpgradeResult,
   StatusFilter,
@@ -73,6 +74,9 @@ export default function SkillsPage({
   const [busy, setBusy] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<SelectedSkill | null>(null);
   const [libraryRow, setLibraryRow] = useState<LibrarySkillRow | null>(null);
+  const [preview, setPreview] = useState<SkillPreviewData | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [importAgents, setImportAgents] = useState<Record<string, boolean>>({});
   const [expectedAgents, setExpectedAgents] = useState<Record<string, boolean>>({});
   const [expectedMachinesText, setExpectedMachinesText] = useState("");
@@ -283,6 +287,43 @@ export default function SkillsPage({
     setExpectedAgents(checks);
     setExpectedMachinesText(selectedSkill.skill.expectedMachines.join(", "));
   }, [selectedSkill, page]);
+
+  useEffect(() => {
+    if (!selectedSkill) {
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    const slotPath =
+      view === "library"
+        ? null
+        : (selectedSkill.slotPath ?? selectedSlot?.path ?? null);
+    void (async () => {
+      try {
+        const result = await invoke<SkillPreviewData>("read_skill_preview", {
+          skillName: selectedSkill.skill.name,
+          slotPath,
+        });
+        if (!cancelled) {
+          setPreview(result);
+          setPreviewLoading(false);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setPreview(null);
+          setPreviewError(e instanceof Error ? e.message : String(e));
+          setPreviewLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSkill, selectedSlot?.path, view]);
 
   useEffect(() => {
     if (
@@ -1104,6 +1145,9 @@ export default function SkillsPage({
               selectedSkill={selectedSkill}
               libraryRow={libraryRow}
               selectedSlot={selectedSlot}
+              preview={preview}
+              previewLoading={previewLoading}
+              previewError={previewError}
               busy={busy}
               importAgents={importAgents}
               onImportAgents={setImportAgents}
