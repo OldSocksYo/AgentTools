@@ -7,7 +7,6 @@ import type {
   McpGroup,
   McpLibraryRow,
   McpStatusFilter,
-  OtherMcpTarget,
   SelectedMcp,
 } from "./types";
 
@@ -27,13 +26,13 @@ type ClientProps = {
   checked: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onOpenEntry: (entry: McpEntry, source: string) => void;
-  otherTargets: OtherMcpTarget[];
-  targetClientId: string | null;
-  onTargetChange: (clientId: string | null) => void;
   busy: boolean;
-  onCopy: () => void;
-  onMigrate: () => void;
-  onDelete: () => void;
+  canTransfer: boolean;
+  canImport: boolean;
+  onImport: () => void;
+  onCopyNames: (names: string[]) => void;
+  onMigrateNames: (names: string[]) => void;
+  onDeleteNames: (names: string[]) => void;
 };
 
 type SharedProps = {
@@ -67,6 +66,12 @@ function flattenGroups(groups: McpGroup[]): { entry: McpEntry; source: string }[
 export default function McpListPane(props: Props) {
   const checkedCount =
     props.mode === "client" ? Object.values(props.checked).filter(Boolean).length : 0;
+  const checkedNames =
+    props.mode === "client"
+      ? Object.entries(props.checked)
+          .filter(([, on]) => on)
+          .map(([name]) => name)
+      : [];
 
   const notInstalledCount =
     props.mode === "library"
@@ -129,18 +134,6 @@ export default function McpListPane(props: Props) {
             ) : null}
           </div>
         </div>
-        {props.mode === "client" ? (
-          <McpBatchBar
-            checkedCount={checkedCount}
-            otherTargets={props.otherTargets}
-            targetClientId={props.targetClientId}
-            onTargetChange={props.onTargetChange}
-            busy={props.busy}
-            onCopy={props.onCopy}
-            onMigrate={props.onMigrate}
-            onDelete={props.onDelete}
-          />
-        ) : null}
       </div>
 
       <div className="skills-list-scroll">
@@ -173,6 +166,27 @@ export default function McpListPane(props: Props) {
                             {sourceLabel(row.summarySource)}
                           </span>
                         </span>
+                        <span className="status-matrix" aria-label="各客户端状态">
+                          {props.clients.map((client) => {
+                            const source = row.clientStatuses[client.id];
+                            if (!source) {
+                              return (
+                                <span
+                                  key={client.id}
+                                  className="matrix-dot tone-neutral"
+                                  title={`${client.displayName}：未出现`}
+                                />
+                              );
+                            }
+                            return (
+                              <span
+                                key={client.id}
+                                className={`matrix-dot tone-${sourceTone(source)}`}
+                                title={`${client.displayName}：${sourceLabel(source)}`}
+                              />
+                            );
+                          })}
+                        </span>
                       </button>
                     </li>
                   );
@@ -201,17 +215,25 @@ export default function McpListPane(props: Props) {
                   const selected =
                     props.selected?.entry.name === entry.name &&
                     props.selected.source === source;
+                  const canSelect = source !== "notInstalled";
+                  const showCheck =
+                    canSelect && (props.canTransfer || props.client!.writable);
+                  const showActions = canSelect;
                   return (
                     <li key={`${source}-${entry.name}`} className="skill-flat-row">
-                      <label className="skill-check">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(props.checked[entry.name])}
-                          onChange={(event) =>
-                            props.onToggleChecked(entry.name, event.target.checked)
-                          }
-                        />
-                      </label>
+                      {showCheck ? (
+                        <label className="skill-check">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(props.checked[entry.name])}
+                            onChange={(event) =>
+                              props.onToggleChecked(entry.name, event.target.checked)
+                            }
+                          />
+                        </label>
+                      ) : (
+                        <span className="skill-check-spacer" />
+                      )}
                       <button
                         type="button"
                         className={selected ? "skill-row-btn selected" : "skill-row-btn"}
@@ -225,6 +247,40 @@ export default function McpListPane(props: Props) {
                           </span>
                         </span>
                       </button>
+                      {showActions ? (
+                        <div className="row-actions">
+                          {props.canTransfer ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn ghost compact"
+                                disabled={props.busy}
+                                onClick={() => props.onMigrateNames([entry.name])}
+                              >
+                                迁移
+                              </button>
+                              <button
+                                type="button"
+                                className="btn ghost compact"
+                                disabled={props.busy}
+                                onClick={() => props.onCopyNames([entry.name])}
+                              >
+                                复制
+                              </button>
+                            </>
+                          ) : null}
+                          {props.client!.writable ? (
+                            <button
+                              type="button"
+                              className="btn ghost danger compact"
+                              disabled={props.busy}
+                              onClick={() => props.onDeleteNames([entry.name])}
+                            >
+                              删除
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </li>
                   );
                 })}
@@ -233,6 +289,20 @@ export default function McpListPane(props: Props) {
           })()
         )}
       </div>
+
+      {props.mode === "client" ? (
+        <McpBatchBar
+          checkedCount={checkedCount}
+          busy={props.busy}
+          writable={props.client?.writable ?? false}
+          canTransfer={props.canTransfer}
+          canImport={props.canImport}
+          onImport={props.onImport}
+          onCopy={() => props.onCopyNames(checkedNames)}
+          onMigrate={() => props.onMigrateNames(checkedNames)}
+          onDelete={() => props.onDeleteNames(checkedNames)}
+        />
+      ) : null}
     </section>
   );
 }

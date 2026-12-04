@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import McpDetailPane from "./mcp/McpDetailPane";
+import McpImportBatchDialog from "./mcp/McpImportBatchDialog";
 import McpListPane from "./mcp/McpListPane";
 import McpSidebar from "./mcp/McpSidebar";
+import McpTransferTargetDialog from "./mcp/McpTransferTargetDialog";
 import type {
   CopyMcpResult,
   DeleteMcpPreview,
@@ -18,6 +20,11 @@ import type {
   PendingMcpTransfer,
   SelectedMcp,
 } from "./mcp/types";
+
+type PendingMcpTargetPick = {
+  mode: "copy" | "migrate";
+  serverNames: string[];
+};
 
 function findEntry(
   page: McpPageData,
@@ -55,7 +62,10 @@ export default function McpPage({
   const [expectedMachinesText, setExpectedMachinesText] = useState("");
   const [diff, setDiff] = useState<McpDiffSides | null>(null);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [targetClientId, setTargetClientId] = useState<string | null>(null);
+  const [pendingTargetPick, setPendingTargetPick] = useState<PendingMcpTargetPick | null>(
+    null,
+  );
+  const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingMcpTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingMcpDelete | null>(null);
   const pendingOpenRef = useRef<{ clientId: string; name: string } | null>(null);
@@ -101,7 +111,8 @@ export default function McpPage({
     const pending = pendingOpenRef.current;
     pendingOpenRef.current = null;
     setChecked({});
-    setTargetClientId(null);
+    setPendingTargetPick(null);
+    setPendingImportNames(null);
     setPendingTransfer(null);
     setPendingDelete(null);
     setDiff(null);
@@ -219,6 +230,135 @@ export default function McpPage({
     .filter(([, on]) => on)
     .map(([name]) => name);
 
+  function sourceOfChecked(name: string): string | null {
+    if (!selectedClient) {
+      return null;
+    }
+    for (const group of selectedClient.groups) {
+      if (group.servers.some((s) => s.name === name)) {
+        return group.source;
+      }
+    }
+    return null;
+  }
+
+  const checkedLocalOnly = checkedNames.filter(
+    (name) => sourceOfChecked(name) === "localOnly",
+  );
+
+  function openTransferPick(mode: "copy" | "migrate", serverNames: string[]) {
+    if (serverNames.length === 0) {
+      return;
+    }
+    if (otherTargets.length === 0) {
+      onError("没有可写入的其他客户端");
+      return;
+    }
+    setPendingDelete(null);
+    setPendingTransfer(null);
+    setPendingImportNames(null);
+    setPendingTargetPick({ mode, serverNames });
+  }
+
+  function openImportBatch() {
+    if (checkedLocalOnly.length === 0) {
+      onError("请勾选「只在本机」的 MCP 再收入库");
+      return;
+    }
+    setPendingDelete(null);
+    setPendingTransfer(null);
+    setPendingTargetPick(null);
+    setPendingImportNames(checkedLocalOnly);
+  }
+
+  async function runTransferToTargets(
+    mode: "copy" | "migrate",
+    serverNames: string[],
+    targetClientIds: string[],
+  ) {
+    if (!selectedClient || busy || serverNames.length === 0 || targetClientIds.length === 0) {
+      return;
+    }
+    const targets = otherTargets.filter((t) => targetClientIds.includes(t.client.id));
+    if (targets.length === 0) {
+      onError("请先选择目标客户端");
+      return;
+    }
+    setPendingTargetPick(null);
+    await runBusy(async () => {
+      const command = mode === "copy" ? "copy_mcp" : "migrate_mcp";
+      for (const target of targets) {
+        const result = await invoke<CopyMcpResult>(command, {
+          sourceClientId: selectedClient.id,
+          serverNames,
+          targetClientId: target.client.id,
+        });
+        if (result.needsConfirm.length > 0) {
+          setPendingTransfer({
+            mode,
+            targetClientId: target.client.id,
+            targetLabel: target.client.displayName,
+            serverNames,
+            needsConfirm: result.needsConfirm,
+          });
+          return;
+        }
+      }
+      setChecked({});
+      await refresh(nameQuery);
+    });
+  }
+
+  async function confirmImportBatch(clientIds: string[]) {
+    if (!selectedClient || busy || !pendingImportNames || pendingImportNames.length === 0) {
+      return;
+    }
+    if (clientIds.length === 0) {
+      onError("请至少勾选一个客户端");
+      return;
+    }
+    setBusy(true);
+    try {
+      for (const serverName of pendingImportNames) {
+        await invoke("import_mcp", {
+          clientId: selectedClient.id,
+          serverName,
+          agentIds: clientIds,
+        });
+      }
+      setPendingImportNames(null);
+      setChecked({});
+      setSelected(null);
+      setLibraryRow(null);
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function beginDelete(serverNames: string[]) {
+    if (!selectedClient || busy || serverNames.length === 0) {
+      return;
+    }
+    await runBusy(async () => {
+      const preview = await invoke<DeleteMcpPreview>("preview_delete_mcp", {
+        clientId: selectedClient.id,
+        serverNames,
+      });
+      setPendingDelete({
+        serverNames,
+        preview,
+        alsoDeleteLibrary: false,
+      });
+      setPendingTransfer(null);
+      setPendingTargetPick(null);
+      setPendingImportNames(null);
+    });
+  }
+
   function selectClientTab() {
     if (view !== "library") {
       return;
@@ -283,75 +423,13 @@ export default function McpPage({
             setChecked((prev) => ({ ...prev, [name]: on }))
           }
           onOpenEntry={openEntry}
-          otherTargets={otherTargets}
-          targetClientId={targetClientId}
-          onTargetChange={setTargetClientId}
           busy={busy}
-          onCopy={() =>
-            void runBusy(async () => {
-              if (!selectedClient || !targetClientId || checkedNames.length === 0) {
-                return;
-              }
-              const result = await invoke<CopyMcpResult>("copy_mcp", {
-                sourceClientId: selectedClient.id,
-                serverNames: checkedNames,
-                targetClientId,
-              });
-              if (result.needsConfirm.length > 0) {
-                const target = page?.clients.find((c) => c.id === targetClientId);
-                setPendingTransfer({
-                  mode: "copy",
-                  targetClientId,
-                  targetLabel: target?.displayName ?? targetClientId,
-                  serverNames: checkedNames,
-                  needsConfirm: result.needsConfirm,
-                });
-                return;
-              }
-              await refresh(nameQuery);
-            })
-          }
-          onMigrate={() =>
-            void runBusy(async () => {
-              if (!selectedClient || !targetClientId || checkedNames.length === 0) {
-                return;
-              }
-              const result = await invoke<CopyMcpResult>("migrate_mcp", {
-                sourceClientId: selectedClient.id,
-                serverNames: checkedNames,
-                targetClientId,
-              });
-              if (result.needsConfirm.length > 0) {
-                const target = page?.clients.find((c) => c.id === targetClientId);
-                setPendingTransfer({
-                  mode: "migrate",
-                  targetClientId,
-                  targetLabel: target?.displayName ?? targetClientId,
-                  serverNames: checkedNames,
-                  needsConfirm: result.needsConfirm,
-                });
-                return;
-              }
-              await refresh(nameQuery);
-              setChecked({});
-            })
-          }
-          onDelete={() =>
-            void runBusy(async () => {
-              if (!selectedClient || checkedNames.length === 0) {
-                return;
-              }
-              const preview = await invoke<DeleteMcpPreview>("preview_delete_mcp", {
-                clientId: selectedClient.id,
-                serverNames: checkedNames,
-              });
-              setPendingDelete({
-                serverNames: checkedNames,
-                preview,
-                alsoDeleteLibrary: false,
-              });
-            })
-          }
+          canTransfer={otherTargets.length > 0}
+          canImport={checkedLocalOnly.length > 0}
+          onImport={openImportBatch}
+          onCopyNames={(names) => openTransferPick("copy", names)}
+          onMigrateNames={(names) => openTransferPick("migrate", names)}
+          onDeleteNames={(names) => void beginDelete(names)}
           nameQuery={nameQuery}
           onNameQuery={(q) => {
             setNameQuery(q);
@@ -364,6 +442,35 @@ export default function McpPage({
           onStatusFilter={setStatusFilter}
         />
       )}
+
+      {pendingImportNames ? (
+        <McpImportBatchDialog
+          serverNames={pendingImportNames}
+          clients={page?.clients ?? []}
+          defaultClientId={selectedClient?.id ?? null}
+          busy={busy}
+          onCancel={() => setPendingImportNames(null)}
+          onConfirm={(ids) => void confirmImportBatch(ids)}
+        />
+      ) : null}
+
+      {pendingTargetPick ? (
+        <McpTransferTargetDialog
+          mode={pendingTargetPick.mode}
+          serverNames={pendingTargetPick.serverNames}
+          targets={otherTargets}
+          busy={busy}
+          onCancel={() => setPendingTargetPick(null)}
+          onConfirm={(ids) =>
+            void runTransferToTargets(
+              pendingTargetPick.mode,
+              pendingTargetPick.serverNames,
+              ids,
+            )
+          }
+        />
+      ) : null}
+
       {drawerOpen ? (
         <div className="drawer-backdrop" role="presentation" onClick={closeDrawer}>
           <aside

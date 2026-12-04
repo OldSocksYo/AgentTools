@@ -1,11 +1,10 @@
-import type { OtherMcpTarget } from "./types";
-
 type Props = {
   checkedCount: number;
-  otherTargets: OtherMcpTarget[];
-  targetClientId: string | null;
-  onTargetChange: (clientId: string | null) => void;
   busy: boolean;
+  writable: boolean;
+  canTransfer: boolean;
+  canImport: boolean;
+  onImport: () => void;
   onCopy: () => void;
   onMigrate: () => void;
   onDelete: () => void;
@@ -13,10 +12,11 @@ type Props = {
 
 export default function McpBatchBar({
   checkedCount,
-  otherTargets,
-  targetClientId,
-  onTargetChange,
   busy,
+  writable,
+  canTransfer,
+  canImport,
+  onImport,
   onCopy,
   onMigrate,
   onDelete,
@@ -25,43 +25,38 @@ export default function McpBatchBar({
     return null;
   }
 
+  if (!writable && !canTransfer && !canImport) {
+    return null;
+  }
+
   return (
-    <div className="skills-batch-bar" role="toolbar" aria-label="批量操作">
-      <span className="batch-count">已选 {checkedCount}</span>
-      <label className="transfer-target">
-        <span className="field-label">目标</span>
-        <select
-          value={targetClientId ?? ""}
-          onChange={(event) => onTargetChange(event.target.value || null)}
-          disabled={busy || otherTargets.length === 0}
-        >
-          <option value="">选择客户端</option>
-          {otherTargets.map(({ client }) => (
-            <option key={client.id} value={client.id}>
-              {client.displayName}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        className="btn"
-        disabled={busy || !targetClientId}
-        onClick={onCopy}
-      >
-        复制
-      </button>
-      <button
-        type="button"
-        className="btn"
-        disabled={busy || !targetClientId}
-        onClick={onMigrate}
-      >
-        迁移
-      </button>
-      <button type="button" className="btn danger" disabled={busy} onClick={onDelete}>
-        删除
-      </button>
+    <div className="batch-float" role="toolbar" aria-label="批量操作">
+      <span className="transfer-count">已选 {checkedCount}</span>
+      {canImport ? (
+        <button type="button" className="btn primary" disabled={busy} onClick={onImport}>
+          收入库
+        </button>
+      ) : null}
+      {canTransfer ? (
+        <>
+          <button type="button" className="btn" disabled={busy} onClick={onCopy}>
+            复制
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !writable}
+            onClick={onMigrate}
+          >
+            迁移
+          </button>
+        </>
+      ) : null}
+      {writable ? (
+        <button type="button" className="btn danger" disabled={busy} onClick={onDelete}>
+          删除
+        </button>
+      ) : null}
     </div>
   );
 }

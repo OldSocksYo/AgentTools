@@ -248,7 +248,9 @@ export default function SyncSettings({
         <div className="settings-cards">
           <section className="settings-card">
             <h3 className="settings-section-title">本机</h3>
-            <p className="sync-settings-lead">机器名与库路径只留在本机档案，不进库同步。</p>
+            <p className="sync-settings-lead">
+              机器名与库路径写在程序包内的 config\（本机档案），库默认在同级的 data\，不进库同步。
+            </p>
             <dl className="settings-readonly">
               <div>
                 <dt>机器名</dt>
