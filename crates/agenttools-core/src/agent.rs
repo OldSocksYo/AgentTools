@@ -296,13 +296,6 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     })
 }
 
-fn dir_has_entries(path: &Path) -> bool {
-    let Ok(mut entries) = fs::read_dir(path) else {
-        return false;
-    };
-    entries.next().is_some()
-}
-
 fn paths_equal(a: &str, b: &str) -> bool {
     Path::new(a) == Path::new(b)
         || a.replace('/', "\\").eq_ignore_ascii_case(&b.replace('/', "\\"))
