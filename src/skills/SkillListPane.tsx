@@ -33,6 +33,8 @@ type AgentProps = {
   onOpenSkill: (skill: SkillEntry, source: string) => void;
   busy: boolean;
   canTransfer: boolean;
+  canImport: boolean;
+  onImport: () => void;
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
@@ -197,6 +199,8 @@ export default function SkillListPane(props: Props) {
           busy={props.busy}
           writable={props.slot?.writable ?? false}
           canTransfer={props.canTransfer}
+          canImport={props.canImport}
+          onImport={props.onImport}
           onCopy={() => props.onCopyNames(checkedNames)}
           onMigrate={() => props.onMigrateNames(checkedNames)}
           onDelete={() => props.onDeleteNames(checkedNames)}

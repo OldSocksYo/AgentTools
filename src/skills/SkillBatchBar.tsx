@@ -3,6 +3,8 @@ type Props = {
   busy: boolean;
   writable: boolean;
   canTransfer: boolean;
+  canImport: boolean;
+  onImport: () => void;
   onCopy: () => void;
   onMigrate: () => void;
   onDelete: () => void;
@@ -19,6 +21,8 @@ export default function SkillBatchBar({
   busy,
   writable,
   canTransfer,
+  canImport,
+  onImport,
   onCopy,
   onMigrate,
   onDelete,
@@ -34,13 +38,18 @@ export default function SkillBatchBar({
   }
 
   const hasPhaseC = canDedupe || canCheckUpdates || canUpgrade;
-  if (!writable && !canTransfer && !hasPhaseC) {
+  if (!writable && !canTransfer && !canImport && !hasPhaseC) {
     return null;
   }
 
   return (
     <div className="batch-float" role="toolbar" aria-label="批量操作">
       <span className="transfer-count">已选 {checkedCount}</span>
+      {canImport ? (
+        <button type="button" className="btn primary" disabled={busy} onClick={onImport}>
+          收入库
+        </button>
+      ) : null}
       {canTransfer ? (
         <>
           <button type="button" className="btn" disabled={busy} onClick={onCopy}>

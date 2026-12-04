@@ -14,15 +14,23 @@ Windows 上的常驻小程序：在多台机器、多个 Agent 之间管理 **Sk
 
 - [Tauri](https://tauri.app/)：本机扫描、哈希、复制目录、快捷键、托盘、同步、调用 `npx` 在 Rust；界面是网页
 
-## 三处位置
+## 免安装（便携）
 
-| 位置 | 内容 | 是否同步 |
+解压后直接运行包内的 `agenttools.exe` 即可，无需安装。首次打开会在**程序包目录**（与 exe 同级）自动创建：
+
+| 目录 | 内容 | 是否同步 |
 | --- | --- | --- |
-| 程序安装目录 | 程序本身 | 不同步 |
-| 库文件夹 | `skills/`、`mcp/`、期望安装 | 由程序按设置同步 |
-| `%APPDATA%\AgentTools\` | 本机档案（路径、快捷键、同步基线、MCP/Agent 登记） | 不同步 |
+| `data\` | 库：`skills/`、`mcp/`、期望安装 | 由程序按设置同步 |
+| `config\` | 本机档案：路径、快捷键、同步基线、Agent/MCP 登记 | 不同步 |
 
-库默认在程序旁边的 `data\`，可改。不再使用 `prompts/`、`rules/`、`prompt-counts.toml` 或搜索索引 SQLite。
+本机档案不再写入 `%APPDATA%`。若本机仍有旧版 `%APPDATA%\AgentTools\profile.toml`，首次启动会复制到包内 `config\`（不覆盖已有便携配置）。
+
+Windows 需已安装 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)（Win11 一般自带）。
+
+```bash
+# 打便携包（输出 dist/AgentTools-portable/）
+npm run package:portable
+```
 
 ## 开发状态
 

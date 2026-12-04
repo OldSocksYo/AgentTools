@@ -1,5 +1,6 @@
 mod credentials;
 mod git_backend;
+mod portable;
 mod webdav_backend;
 
 use agenttools_core::{
@@ -64,15 +65,12 @@ fn local_time_label() -> String {
 }
 
 fn open_paths() -> Result<OpenPaths, String> {
-    let config_dir = dirs::config_dir()
-        .ok_or_else(|| "could not resolve config directory".to_string())?
-        .join("AgentTools");
-
-    let program_dir = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .parent()
-        .ok_or_else(|| "executable has no parent directory".to_string())?
-        .to_path_buf();
+    // Portable layout: run the exe from any folder; profile + library stay beside it.
+    //   <package>/agenttools.exe
+    //   <package>/data/     ← library (skills / mcp), created on first open
+    //   <package>/config/   ← machine profile (not synced)
+    let program_dir = portable::program_dir()?;
+    let config_dir = portable::resolve_config_dir(&program_dir)?;
 
     Ok(OpenPaths {
         config_dir,

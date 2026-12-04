@@ -9,9 +9,9 @@ use crate::sync::SyncStatus;
 
 /// Paths injected by tests or filled by the Tauri adapter for production.
 pub struct OpenPaths {
-    /// Test: temp dir. Production: `dirs::config_dir()/AgentTools`.
+    /// Test: temp dir. Production (portable): `<exe_dir>/config`.
     pub config_dir: PathBuf,
-    /// Test: temp dir. Production: parent of `current_exe`.
+    /// Test: temp dir. Production: parent of `current_exe` (the package folder).
     pub program_dir: PathBuf,
 }
 

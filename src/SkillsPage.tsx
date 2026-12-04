@@ -4,6 +4,7 @@ import { buildLibraryRows, libraryEntryAsSkill } from "./skills/library";
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
+import ImportBatchDialog from "./skills/ImportBatchDialog";
 import TransferTargetDialog from "./skills/TransferTargetDialog";
 import type {
   AgentScan,
@@ -82,6 +83,7 @@ export default function SkillsPage({
   const [pendingTargetPick, setPendingTargetPick] = useState<PendingTargetPick | null>(
     null,
   );
+  const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [pendingDedupe, setPendingDedupe] = useState<PendingDedupe | null>(null);
@@ -200,6 +202,7 @@ export default function SkillsPage({
     pendingOpenRef.current = null;
     setCheckedSkills({});
     setPendingTargetPick(null);
+    setPendingImportNames(null);
     setPendingTransfer(null);
     setPendingDelete(null);
     setPendingDedupe(null);
@@ -820,6 +823,51 @@ export default function SkillsPage({
     (name) => sourceOfChecked(name) === "upgradable",
   );
   const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
+  const checkedLocalOnly = checkedNames.filter(
+    (name) => sourceOfChecked(name) === "localOnly",
+  );
+
+  function openImportBatch() {
+    if (checkedLocalOnly.length === 0) {
+      onError("请勾选「只在本机」的 skill 再收入库");
+      return;
+    }
+    setPendingDelete(null);
+    setPendingTransfer(null);
+    setPendingTargetPick(null);
+    setPendingImportNames(checkedLocalOnly);
+  }
+
+  async function confirmImportBatch(agentIds: string[]) {
+    if (!selectedSlot || busy || !pendingImportNames || pendingImportNames.length === 0) {
+      return;
+    }
+    if (agentIds.length === 0) {
+      onError("请至少勾选一个 Agent");
+      return;
+    }
+    setBusy(true);
+    try {
+      for (const skillName of pendingImportNames) {
+        await invoke("import_skill", {
+          slotPath: selectedSlot.path,
+          skillName,
+          agentIds,
+        });
+      }
+      setPendingImportNames(null);
+      setCheckedSkills({});
+      setSelectedSkill(null);
+      setLibraryRow(null);
+      await refresh(nameQuery);
+      await refreshDuplicates();
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function beginDedupe() {
     if (busy || checkedDuplicates.length === 0) {
@@ -987,6 +1035,8 @@ export default function SkillsPage({
           onOpenSkill={openSkill}
           busy={busy}
           canTransfer={otherTargets.length > 0}
+          canImport={checkedLocalOnly.length > 0}
+          onImport={openImportBatch}
           onCopyNames={(names) => openTransferPick("copy", names)}
           onMigrateNames={(names) => openTransferPick("migrate", names)}
           onDeleteNames={(names) => void beginDelete(names)}
@@ -1004,6 +1054,17 @@ export default function SkillsPage({
           onUpgrade={() => void runUpgrade(checkedUpgradable)}
         />
       )}
+
+      {pendingImportNames ? (
+        <ImportBatchDialog
+          skillNames={pendingImportNames}
+          agents={page?.agents ?? []}
+          defaultAgentId={selectedAgent?.id ?? null}
+          busy={busy}
+          onCancel={() => setPendingImportNames(null)}
+          onConfirm={(ids) => void confirmImportBatch(ids)}
+        />
+      ) : null}
 
       {pendingTargetPick ? (
         <TransferTargetDialog
