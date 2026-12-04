@@ -42,15 +42,16 @@ export function sourceTone(source: string): string {
   }
 }
 
-export const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
-  { id: "all", label: "全部" },
+/** Dropdown filters (未安装走右上角入口). */
+export const STATUS_FILTER_OPTIONS: { id: StatusFilter; label: string }[] = [
+  { id: "all", label: "全部状态" },
   { id: "consistent", label: "一致" },
-  { id: "notInstalled", label: "未安装" },
   { id: "modified", label: "有改动" },
   { id: "localOnly", label: "只在本机" },
   { id: "external", label: "外部" },
   { id: "upgradable", label: "可升级" },
   { id: "duplicate", label: "重复" },
+  { id: "notInstalled", label: "未安装" },
 ];
 
 /** Priority when summarizing a library skill across agents. */

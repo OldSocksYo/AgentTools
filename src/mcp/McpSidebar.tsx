@@ -1,39 +1,53 @@
-import { useState } from "react";
 import type { McpClientScan, McpPage, McpSidebarView } from "./types";
 
 type Props = {
   page: McpPage | null;
   view: McpSidebarView;
   onSelectLibrary: () => void;
+  onSelectClientTab: () => void;
   onSelectClient: (client: McpClientScan) => void;
 };
 
-export default function McpSidebar({ page, view, onSelectLibrary, onSelectClient }: Props) {
-  const [registerOpen, setRegisterOpen] = useState(false);
+export default function McpSidebar({
+  page,
+  view,
+  onSelectLibrary,
+  onSelectClientTab,
+  onSelectClient,
+}: Props) {
   const librarySelected = view === "library";
 
   return (
     <aside className="skills-sidebar">
-      <nav className="skills-view-nav" aria-label="视图">
+      <div className="side-tabs" role="tablist" aria-label="MCP 视图">
         <button
           type="button"
-          className={librarySelected ? "view-row selected" : "view-row"}
+          role="tab"
+          aria-selected={librarySelected}
+          className={librarySelected ? "side-tab current" : "side-tab"}
           onClick={onSelectLibrary}
         >
-          <span className="view-name">库</span>
-          <span className="view-hint">MCP 正文与期望安装</span>
+          MCP 库
         </button>
-      </nav>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!librarySelected}
+          className={!librarySelected ? "side-tab current" : "side-tab"}
+          onClick={onSelectClientTab}
+        >
+          客户端
+        </button>
+      </div>
 
-      <h2 className="skills-heading">客户端</h2>
-      {(page?.clients.length ?? 0) === 0 ? (
-        <p className="empty">
-          还没有登记客户端。打开顶栏「设置」，登记 Cursor / Claude / Qoder / Codex 或自定义路径。
-        </p>
+      {view === "library" ? (
+        <p className="side-hint">可同步的 MCP 正文；期望安装到哪些客户端。</p>
+      ) : (page?.clients.length ?? 0) === 0 ? (
+        <p className="empty">还没有登记客户端。打开顶栏「设置」添加。</p>
       ) : (
         <ul className="agent-list">
           {page!.clients.map((client) => {
-            const active = view !== "library" && view.clientId === client.id;
+            const active = view.clientId === client.id;
             return (
               <li key={client.id} className="agent-item">
                 <button
@@ -51,22 +65,6 @@ export default function McpSidebar({ page, view, onSelectLibrary, onSelectClient
           })}
         </ul>
       )}
-
-      <div className="sidebar-footer">
-        <button
-          type="button"
-          className="sidebar-fold-toggle"
-          aria-expanded={registerOpen}
-          onClick={() => setRegisterOpen((open) => !open)}
-        >
-          {registerOpen ? "▾" : "▸"} 登记客户端
-        </button>
-        {registerOpen ? (
-          <p className="sidebar-fold-hint">
-            Cursor / Claude / Qoder / Codex 预置与自定义路径、格式在顶栏「设置」里完成。
-          </p>
-        ) : null}
-      </div>
     </aside>
   );
 }

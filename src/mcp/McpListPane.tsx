@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { MCP_STATUS_FILTERS, sourceLabel, sourceTone } from "./labels";
+import { MCP_STATUS_FILTER_OPTIONS, sourceLabel, sourceTone } from "./labels";
 import McpBatchBar from "./McpBatchBar";
 import type {
   McpClientScan,
@@ -23,8 +23,6 @@ type ClientProps = {
   mode: "client";
   client: McpClientScan | null;
   groups: McpGroup[];
-  folded: Record<string, boolean>;
-  onToggleFold: (key: string) => void;
   selected: SelectedMcp | null;
   checked: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
@@ -55,47 +53,81 @@ function passesFilter(source: string, filter: McpStatusFilter): boolean {
   return source === filter;
 }
 
+function flattenGroups(groups: McpGroup[]): { entry: McpEntry; source: string }[] {
+  const rows: { entry: McpEntry; source: string }[] = [];
+  for (const group of groups) {
+    for (const entry of group.servers) {
+      rows.push({ entry, source: group.source });
+    }
+  }
+  rows.sort((a, b) => a.entry.name.localeCompare(b.entry.name));
+  return rows;
+}
+
 export default function McpListPane(props: Props) {
   const checkedCount =
     props.mode === "client" ? Object.values(props.checked).filter(Boolean).length : 0;
 
+  const notInstalledCount =
+    props.mode === "library"
+      ? props.rows.filter((row) => row.summarySource === "notInstalled").length
+      : props.mode === "client"
+        ? flattenGroups(props.groups).filter((row) => row.source === "notInstalled").length
+        : 0;
+
   return (
     <section className="skills-list-pane">
       <div className="skills-command">
-        <div className="skills-toolbar">
+        <div className="list-toolbar-main">
           {props.mode === "client" && props.client ? (
             <div className="slot-path" title={props.client.configPath}>
               {props.client.format === "toml" ? "TOML" : "JSON"} · {props.client.configPath}
               {props.client.writable ? "" : " · 只读"}
             </div>
           ) : (
-            <div className="slot-path">库内全部 MCP</div>
+            <div className="slot-path">MCP 库</div>
           )}
-          <label className="name-filter">
-            <span className="field-label">搜索</span>
+          <div className="list-toolbar-controls">
             <input
               ref={props.nameFilterRef}
+              className="name-filter-inline"
               value={props.nameQuery}
               onChange={(event) => props.onNameQuery(event.target.value)}
-              placeholder="server 名"
+              placeholder="搜索 server 名"
+              aria-label="搜索 server 名"
             />
-          </label>
-        </div>
-        <div className="status-filter-row" role="group" aria-label="状态筛选">
-          {MCP_STATUS_FILTERS.map((filter) => (
-            <button
-              key={filter.id}
-              type="button"
-              className={
-                props.statusFilter === filter.id
-                  ? "status-chip selected"
-                  : "status-chip"
+            <select
+              className="status-select"
+              value={props.statusFilter}
+              onChange={(event) =>
+                props.onStatusFilter(event.target.value as McpStatusFilter)
               }
-              onClick={() => props.onStatusFilter(filter.id)}
+              aria-label="状态筛选"
             >
-              {filter.label}
-            </button>
-          ))}
+              {MCP_STATUS_FILTER_OPTIONS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            {notInstalledCount > 0 ? (
+              <button
+                type="button"
+                className={
+                  props.statusFilter === "notInstalled"
+                    ? "not-installed-badge current"
+                    : "not-installed-badge"
+                }
+                onClick={() =>
+                  props.onStatusFilter(
+                    props.statusFilter === "notInstalled" ? "all" : "notInstalled",
+                  )
+                }
+              >
+                未安装 {notInstalledCount}
+              </button>
+            ) : null}
+          </div>
         </div>
         {props.mode === "client" ? (
           <McpBatchBar
@@ -121,118 +153,84 @@ export default function McpListPane(props: Props) {
             <ul className="skill-flat-list">
               {props.rows
                 .filter((row) => passesFilter(row.summarySource, props.statusFilter))
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name))
                 .map((row) => {
                   const selected = props.selectedName === row.name;
                   return (
                     <li key={row.name}>
                       <button
                         type="button"
-                        className={selected ? "skill-row selected" : "skill-row"}
+                        className={selected ? "skill-row-btn selected" : "skill-row-btn"}
                         onClick={() => props.onOpen(row)}
                       >
                         <span className="skill-row-main">
-                          <span
-                            className={`status-dot tone-${sourceTone(row.summarySource)}`}
-                            aria-hidden
-                          />
                           <span className="skill-name">{row.name}</span>
-                        </span>
-                        <span className={`status-tag tone-${sourceTone(row.summarySource)}`}>
-                          {sourceLabel(row.summarySource)}
+                          <span
+                            className={`status-chip tone-${sourceTone(row.summarySource)}`}
+                          >
+                            <span className="status-dot" aria-hidden />
+                            {sourceLabel(row.summarySource)}
+                          </span>
                         </span>
                       </button>
-                      {Object.keys(row.clientStatuses).length > 0 ? (
-                        <div className="library-status-matrix">
-                          {props.clients.map((client) => {
-                            const status = row.clientStatuses[client.id];
-                            if (!status) {
-                              return null;
-                            }
-                            return (
-                              <span
-                                key={client.id}
-                                className={`status-tag compact tone-${sourceTone(status)}`}
-                                title={client.displayName}
-                              >
-                                {client.displayName}·{sourceLabel(status)}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      ) : null}
                     </li>
                   );
                 })}
             </ul>
           )
         ) : !props.client ? (
-          <p className="empty">在左侧选择一个已登记的 MCP 客户端</p>
-        ) : props.groups.length === 0 ? (
-          <p className="empty">
-            此客户端没有匹配的 MCP。清空搜索或换状态筛选后再试。
-          </p>
+          <p className="empty">在左侧选择客户端，或先到顶栏「设置」登记</p>
         ) : (
-          props.groups.map((group) => {
-            const key = `${props.client!.id}|${group.source}`;
-            const folded = props.folded[key] ?? group.foldedByDefault;
-            const visible = passesFilter(group.source, props.statusFilter)
-              ? group.servers
-              : [];
-            if (visible.length === 0) {
-              return null;
+          (() => {
+            const rows = flattenGroups(props.groups).filter((row) =>
+              passesFilter(row.source, props.statusFilter),
+            );
+            if (rows.length === 0) {
+              return (
+                <p className="empty">
+                  {props.groups.every((g) => g.servers.length === 0)
+                    ? "这个客户端还没有 MCP。"
+                    : "没有匹配的 MCP。试试清空搜索或换筛选。"}
+                </p>
+              );
             }
             return (
-              <section key={key} className="skill-group">
-                <button
-                  type="button"
-                  className="skill-group-toggle"
-                  aria-expanded={!folded}
-                  onClick={() => props.onToggleFold(key)}
-                >
-                  <span className={`status-dot tone-${sourceTone(group.source)}`} aria-hidden />
-                  {sourceLabel(group.source)}
-                  <span className="group-count">{visible.length}</span>
-                  <span className="fold-mark">{folded ? "▸" : "▾"}</span>
-                </button>
-                {!folded ? (
-                  <ul className="skill-flat-list">
-                    {visible.map((entry) => {
-                      const selected =
-                        props.selected?.entry.name === entry.name &&
-                        props.selected.source === group.source;
-                      return (
-                        <li key={entry.name}>
-                          <label className="skill-check-row">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(props.checked[entry.name])}
-                              onChange={(event) =>
-                                props.onToggleChecked(entry.name, event.target.checked)
-                              }
-                            />
-                            <button
-                              type="button"
-                              className={selected ? "skill-row selected" : "skill-row"}
-                              onClick={() => props.onOpenEntry(entry, group.source)}
-                            >
-                              <span className="skill-row-main">
-                                <span className="skill-name">{entry.name}</span>
-                              </span>
-                              <span
-                                className={`status-tag tone-${sourceTone(group.source)}`}
-                              >
-                                {sourceLabel(group.source)}
-                              </span>
-                            </button>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-              </section>
+              <ul className="skill-flat-list">
+                {rows.map(({ entry, source }) => {
+                  const selected =
+                    props.selected?.entry.name === entry.name &&
+                    props.selected.source === source;
+                  return (
+                    <li key={`${source}-${entry.name}`} className="skill-flat-row">
+                      <label className="skill-check">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(props.checked[entry.name])}
+                          onChange={(event) =>
+                            props.onToggleChecked(entry.name, event.target.checked)
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className={selected ? "skill-row-btn selected" : "skill-row-btn"}
+                        onClick={() => props.onOpenEntry(entry, source)}
+                      >
+                        <span className="skill-row-main">
+                          <span className="skill-name">{entry.name}</span>
+                          <span className={`status-chip tone-${sourceTone(source)}`}>
+                            <span className="status-dot" aria-hidden />
+                            {sourceLabel(source)}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             );
-          })
+          })()
         )}
       </div>
     </section>

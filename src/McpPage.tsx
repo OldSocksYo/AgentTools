@@ -47,7 +47,6 @@ export default function McpPage({
   const [nameQuery, setNameQuery] = useState("");
   const nameFilterRef = useRef<HTMLInputElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<McpStatusFilter>("all");
-  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<SelectedMcp | null>(null);
   const [libraryRow, setLibraryRow] = useState<McpLibraryRow | null>(null);
@@ -92,24 +91,6 @@ export default function McpPage({
       cancelled = true;
     };
   }, [onError]);
-
-  useEffect(() => {
-    if (!page) {
-      return;
-    }
-    setFolded((prev) => {
-      const next = { ...prev };
-      for (const client of page.clients) {
-        for (const group of client.groups) {
-          const key = `${client.id}|${group.source}`;
-          if (!(key in next)) {
-            next[key] = group.foldedByDefault;
-          }
-        }
-      }
-      return next;
-    });
-  }, [page]);
 
   const selectedClient =
     view === "library"
@@ -238,12 +219,37 @@ export default function McpPage({
     .filter(([, on]) => on)
     .map(([name]) => name);
 
+  function selectClientTab() {
+    if (view !== "library") {
+      return;
+    }
+    const first = page?.clients[0];
+    if (first) {
+      setView({ clientId: first.id });
+      return;
+    }
+    setView({ clientId: "" });
+  }
+
+  function closeDrawer() {
+    if (pendingDelete || pendingTransfer) {
+      return;
+    }
+    setSelected(null);
+    setLibraryRow(null);
+    setDiff(null);
+  }
+
+  const drawerOpen =
+    selected !== null || pendingDelete !== null || pendingTransfer !== null;
+
   return (
     <div className="skills-page">
       <McpSidebar
         page={page}
         view={view}
         onSelectLibrary={() => setView("library")}
+        onSelectClientTab={selectClientTab}
         onSelectClient={(client: McpClientScan) =>
           setView({ clientId: client.id })
         }
@@ -271,10 +277,6 @@ export default function McpPage({
           mode="client"
           client={selectedClient}
           groups={selectedClient?.groups ?? []}
-          folded={folded}
-          onToggleFold={(key) =>
-            setFolded((prev) => ({ ...prev, [key]: !prev[key] }))
-          }
           selected={selected}
           checked={checked}
           onToggleChecked={(name, on) =>
@@ -362,7 +364,22 @@ export default function McpPage({
           onStatusFilter={setStatusFilter}
         />
       )}
-      <McpDetailPane
+      {drawerOpen ? (
+        <div className="drawer-backdrop" role="presentation" onClick={closeDrawer}>
+          <aside
+            className="skills-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="MCP 详情"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="drawer-header">
+              <h2 className="drawer-title">详情</h2>
+              <button type="button" className="btn ghost compact" onClick={closeDrawer}>
+                关闭
+              </button>
+            </div>
+            <McpDetailPane
         viewMode={view === "library" ? "library" : "client"}
         clients={page?.clients ?? []}
         selected={selected}
@@ -540,6 +557,9 @@ export default function McpPage({
         }
         onCancelTransfer={() => setPendingTransfer(null)}
       />
+          </aside>
+        </div>
+      ) : null}
     </div>
   );
 }

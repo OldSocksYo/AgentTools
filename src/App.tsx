@@ -167,9 +167,10 @@ export default function App() {
           </span>
           <button
             type="button"
-            className="sync-status"
+            className={showSyncSettings ? "sync-status current" : "sync-status"}
             aria-label="设置"
-            onClick={() => setShowSyncSettings(true)}
+            aria-pressed={showSyncSettings}
+            onClick={() => setShowSyncSettings((open) => !open)}
           >
             设置
           </button>
@@ -182,7 +183,6 @@ export default function App() {
           <SyncSettings
             libraryPath={opened?.libraryPath ?? ""}
             machineName={opened?.machineName ?? ""}
-            onClose={() => setShowSyncSettings(false)}
             onStatusChange={onSyncStatusChange}
             onError={reportError}
           />

@@ -20,7 +20,6 @@ type SyncSettingsView = {
 type Props = {
   libraryPath: string;
   machineName: string;
-  onClose: () => void;
   onStatusChange: (statusLabel: string, mode: SyncMode, webdavUrl: string) => void;
   onError: (message: string | null) => void;
 };
@@ -103,7 +102,6 @@ const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
 export default function SyncSettings({
   libraryPath,
   machineName,
-  onClose,
   onStatusChange,
   onError,
 }: Props) {
@@ -240,157 +238,167 @@ export default function SyncSettings({
 
   return (
     <section className="sync-settings" aria-label="设置">
-      <div className="sync-settings-header">
-        <h2 className="sync-settings-title">设置</h2>
-        <button type="button" className="sync-settings-close" onClick={onClose}>
-          关闭
-        </button>
-      </div>
+      <h2 className="sync-settings-title">设置</h2>
+      <p className="sync-settings-lead settings-toggle-hint">
+        再点一次顶栏「设置」即可返回。
+      </p>
       {loading ? (
         <p className="empty">读取中…</p>
       ) : (
-        <>
-          <h3 className="settings-section-title">本机与库</h3>
-          <p className="sync-settings-lead">路径与机器名保存在本机档案，不进库同步。</p>
-          <dl className="settings-readonly">
-            <div>
-              <dt>机器名</dt>
-              <dd>{machineName || "—"}</dd>
-            </div>
-            <div>
-              <dt>库路径</dt>
-              <dd className="settings-path">{libraryPath || "—"}</dd>
-            </div>
-          </dl>
+        <div className="settings-cards">
+          <section className="settings-card">
+            <h3 className="settings-section-title">本机</h3>
+            <p className="sync-settings-lead">机器名与库路径只留在本机档案，不进库同步。</p>
+            <dl className="settings-readonly">
+              <div>
+                <dt>机器名</dt>
+                <dd>{machineName || "—"}</dd>
+              </div>
+              <div>
+                <dt>库路径</dt>
+                <dd className="settings-path">{libraryPath || "—"}</dd>
+              </div>
+            </dl>
+          </section>
 
-          <h3 className="settings-section-title">已登记 Agent</h3>
-          <p className="sync-settings-lead">预置建议与自定义槽位在这里登记，日常工作台只看库与 Agent 树。</p>
-          <AgentRegister
-            page={skillPage}
-            onRegistered={setSkillPage}
-            onError={onError}
-          />
+          <section className="settings-card">
+            <h3 className="settings-section-title">已登记 Agent</h3>
+            <p className="sync-settings-lead">预置或自定义槽位；工作台「Agent」页只看这里登记的项。</p>
+            <AgentRegister
+              page={skillPage}
+              onRegistered={setSkillPage}
+              onError={onError}
+            />
+          </section>
 
-          <h3 className="settings-section-title">已登记 MCP 客户端</h3>
-          <p className="sync-settings-lead">
-            Cursor / Claude / Qoder 预置路径可覆盖；密钥留在本机凭据，不进库同步。
-          </p>
-          <McpClientRegister
-            page={mcpPage}
-            onRegistered={setMcpPage}
-            onError={onError}
-          />
+          <section className="settings-card">
+            <h3 className="settings-section-title">已登记 MCP 客户端</h3>
+            <p className="sync-settings-lead">
+              Cursor / Claude / Qoder / Codex；密钥留在本机凭据，不进库。
+            </p>
+            <McpClientRegister
+              page={mcpPage}
+              onRegistered={setMcpPage}
+              onError={onError}
+            />
+          </section>
 
-          <h3 className="settings-section-title">同步方式</h3>
-          <p className="sync-settings-lead">同一时刻只能选一种。顶栏只显示这台机器的状态。</p>
-          <fieldset className="sync-mode-list" disabled={saving || webdavSaving}>
-            <legend className="visually-hidden">同步方式</legend>
-            {OPTIONS.map((option) => {
-              const selected = mode === option.mode;
-              return (
-                <div key={option.mode} className="sync-mode-option">
-                  <label className={selected ? "sync-mode-label selected" : "sync-mode-label"}>
+          <section className="settings-card">
+            <h3 className="settings-section-title">同步</h3>
+            <p className="sync-settings-lead">同一时刻只能选一种。顶栏显示这台机器的状态。</p>
+            <fieldset className="sync-mode-list" disabled={saving || webdavSaving}>
+              <legend className="visually-hidden">同步方式</legend>
+              {OPTIONS.map((option) => {
+                const selected = mode === option.mode;
+                return (
+                  <div key={option.mode} className="sync-mode-option">
+                    <label className={selected ? "sync-mode-label selected" : "sync-mode-label"}>
+                      <input
+                        type="radio"
+                        name="sync-mode"
+                        value={option.mode}
+                        checked={selected}
+                        onChange={() => void selectMode(option.mode)}
+                      />
+                      <span>{option.title}</span>
+                    </label>
+                    {selected ? (
+                      <p className="sync-mode-description">{option.description}</p>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </fieldset>
+            {mode === "webdav" ? (
+              <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
+                <p className="webdav-warning">
+                  用程序内 WebDAV 时，库不要放在网盘客户端正在同步的目录里。
+                </p>
+                <label className="webdav-field">
+                  <span>地址</span>
+                  <input
+                    type="url"
+                    value={webdavUrl}
+                    onChange={(e) => setWebdavUrl(e.target.value)}
+                    placeholder="https://dav.jianguoyun.com/dav/"
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+                <label className="webdav-field">
+                  <span>账号</span>
+                  <input
+                    type="text"
+                    value={webdavUsername}
+                    onChange={(e) => setWebdavUsername(e.target.value)}
+                    autoComplete="username"
+                    required
+                  />
+                </label>
+                <label className="webdav-field">
+                  <span>密码</span>
+                  <input
+                    type="password"
+                    value={webdavPassword}
+                    onChange={(e) => setWebdavPassword(e.target.value)}
+                    placeholder="留空则不修改已保存的密码"
+                    autoComplete="new-password"
+                  />
+                </label>
+                <fieldset className="webdav-tier">
+                  <legend>档位</legend>
+                  <label>
                     <input
                       type="radio"
-                      name="sync-mode"
-                      value={option.mode}
-                      checked={selected}
-                      onChange={() => void selectMode(option.mode)}
+                      name="webdav-tier"
+                      checked={webdavTier === "free"}
+                      onChange={() => setWebdavTier("free")}
                     />
-                    <span>{option.title}</span>
+                    免费（600 次 / 30 分钟）
                   </label>
-                  {selected ? <p className="sync-mode-description">{option.description}</p> : null}
-                </div>
-              );
-            })}
-          </fieldset>
-          {mode === "webdav" ? (
-            <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
-              <p className="webdav-warning">
-                用程序内 WebDAV 时，库不要放在网盘客户端正在同步的目录里。
-              </p>
-              <label className="webdav-field">
-                <span>地址</span>
-                <input
-                  type="url"
-                  value={webdavUrl}
-                  onChange={(e) => setWebdavUrl(e.target.value)}
-                  placeholder="https://dav.jianguoyun.com/dav/"
-                  autoComplete="off"
-                  required
-                />
-              </label>
-              <label className="webdav-field">
-                <span>账号</span>
-                <input
-                  type="text"
-                  value={webdavUsername}
-                  onChange={(e) => setWebdavUsername(e.target.value)}
-                  autoComplete="username"
-                  required
-                />
-              </label>
-              <label className="webdav-field">
-                <span>密码</span>
-                <input
-                  type="password"
-                  value={webdavPassword}
-                  onChange={(e) => setWebdavPassword(e.target.value)}
-                  placeholder="留空则不修改已保存的密码"
-                  autoComplete="new-password"
-                />
-              </label>
-              <fieldset className="webdav-tier">
-                <legend>档位</legend>
-                <label>
-                  <input
-                    type="radio"
-                    name="webdav-tier"
-                    checked={webdavTier === "free"}
-                    onChange={() => setWebdavTier("free")}
-                  />
-                  免费（600 次 / 30 分钟）
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="webdav-tier"
-                    checked={webdavTier === "paid"}
-                    onChange={() => setWebdavTier("paid")}
-                  />
-                  付费（1500 次 / 30 分钟）
-                </label>
-              </fieldset>
-              <button type="submit" className="webdav-save" disabled={webdavSaving}>
-                {webdavSaving ? "保存中…" : "保存 WebDAV 设置"}
-              </button>
-            </form>
-          ) : null}
+                  <label>
+                    <input
+                      type="radio"
+                      name="webdav-tier"
+                      checked={webdavTier === "paid"}
+                      onChange={() => setWebdavTier("paid")}
+                    />
+                    付费（1500 次 / 30 分钟）
+                  </label>
+                </fieldset>
+                <button type="submit" className="webdav-save" disabled={webdavSaving}>
+                  {webdavSaving ? "保存中…" : "保存 WebDAV 设置"}
+                </button>
+              </form>
+            ) : null}
+          </section>
 
-          <h3 className="settings-section-title">全局快捷键</h3>
-          <p className="sync-settings-lead">
-            未录制时不抢任何组合。点击下方按钮后按下组合键即可录制，并写入本机档案。
-          </p>
-          <div className="hotkey-record">
-            <p className="hotkey-current" aria-live="polite">
-              {hotkey ? `当前：${hotkey}` : "当前：未设置"}
+          <section className="settings-card">
+            <h3 className="settings-section-title">全局快捷键</h3>
+            <p className="sync-settings-lead">
+              未录制时不抢键。点下方按钮后按下组合键即可写入本机档案。
             </p>
-            <button
-              ref={recordRef}
-              type="button"
-              className={recording ? "hotkey-record-button recording" : "hotkey-record-button"}
-              disabled={hotkeySaving}
-              onClick={() => {
-                setRecording(true);
-                recordRef.current?.focus();
-              }}
-              onKeyDown={onHotkeyKeyDown}
-              onBlur={() => setRecording(false)}
-            >
-              {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
-            </button>
-          </div>
-        </>
+            <div className="hotkey-record">
+              <p className="hotkey-current" aria-live="polite">
+                {hotkey ? `当前：${hotkey}` : "当前：未设置"}
+              </p>
+              <button
+                ref={recordRef}
+                type="button"
+                className={recording ? "hotkey-record-button recording" : "hotkey-record-button"}
+                disabled={hotkeySaving}
+                onClick={() => {
+                  setRecording(true);
+                  recordRef.current?.focus();
+                }}
+                onKeyDown={onHotkeyKeyDown}
+                onBlur={() => setRecording(false)}
+              >
+                {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
+              </button>
+            </div>
+          </section>
+        </div>
       )}
     </section>
   );

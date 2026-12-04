@@ -4,6 +4,7 @@ import { buildLibraryRows, libraryEntryAsSkill } from "./skills/library";
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
+import TransferTargetDialog from "./skills/TransferTargetDialog";
 import type {
   AgentScan,
   CopySkillsResult,
@@ -25,6 +26,11 @@ import type {
   SkillUpgradeResult,
   StatusFilter,
 } from "./skills/types";
+
+type PendingTargetPick = {
+  mode: "copy" | "migrate";
+  skillNames: string[];
+};
 
 function firstWritableSlot(agent: AgentScan): string | null {
   const writable = agent.slots.find((slot) => slot.writable);
@@ -63,7 +69,6 @@ export default function SkillsPage({
   const [nameQuery, setNameQuery] = useState("");
   const nameFilterRef = useRef<HTMLInputElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<SelectedSkill | null>(null);
   const [libraryRow, setLibraryRow] = useState<LibrarySkillRow | null>(null);
@@ -74,7 +79,9 @@ export default function SkillsPage({
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   const [diffSides, setDiffSides] = useState<SkillDiffSides | null>(null);
   const [checkedSkills, setCheckedSkills] = useState<Record<string, boolean>>({});
-  const [targetAgentId, setTargetAgentId] = useState<string | null>(null);
+  const [pendingTargetPick, setPendingTargetPick] = useState<PendingTargetPick | null>(
+    null,
+  );
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [pendingDedupe, setPendingDedupe] = useState<PendingDedupe | null>(null);
@@ -153,26 +160,6 @@ export default function SkillsPage({
     nameFilterRef.current?.select();
   }, [focusSearchNonce]);
 
-  useEffect(() => {
-    if (!page) {
-      return;
-    }
-    setFolded((prev) => {
-      const next = { ...prev };
-      for (const agent of page.agents) {
-        for (const slot of agent.slots) {
-          for (const group of slot.groups) {
-            const key = `${agent.id}|${slot.path}|${group.source}`;
-            if (!(key in next)) {
-              next[key] = group.foldedByDefault;
-            }
-          }
-        }
-      }
-      return next;
-    });
-  }, [page]);
-
   const selectedAgent =
     view === "library"
       ? null
@@ -212,7 +199,7 @@ export default function SkillsPage({
     const pending = pendingOpenRef.current;
     pendingOpenRef.current = null;
     setCheckedSkills({});
-    setTargetAgentId(null);
+    setPendingTargetPick(null);
     setPendingTransfer(null);
     setPendingDelete(null);
     setPendingDedupe(null);
@@ -245,20 +232,6 @@ export default function SkillsPage({
         }),
     [page, selectedAgent?.id],
   );
-
-  useEffect(() => {
-    if (otherTargets.length === 1) {
-      const onlyId = otherTargets[0].agent.id;
-      setTargetAgentId((prev) => (prev === onlyId ? prev : onlyId));
-      return;
-    }
-    if (
-      targetAgentId &&
-      !otherTargets.some((target) => target.agent.id === targetAgentId)
-    ) {
-      setTargetAgentId(null);
-    }
-  }, [otherTargets, targetAgentId]);
 
   useEffect(() => {
     if (!pendingTransfer || !copyDiffSkill || !selectedSlot) {
@@ -405,6 +378,29 @@ export default function SkillsPage({
       agentId: agent.id,
       slotPath: slotPath ?? agent.slots[0]?.path ?? null,
     });
+  }
+
+  function selectAgentTab() {
+    if (view !== "library") {
+      return;
+    }
+    const first = page?.agents[0];
+    if (first) {
+      selectAgent(first);
+      return;
+    }
+    // Stay on empty Agent tab surface: use a placeholder view so sidebar shows Agent.
+    setView({ agentId: "", slotPath: null });
+  }
+
+  function closeDrawer() {
+    if (pendingDelete || pendingTransfer || pendingDedupe || pendingUpgradeAdopt) {
+      return;
+    }
+    setSelectedSkill(null);
+    setLibraryRow(null);
+    setSelectedDiffPath(null);
+    setDiffSides(null);
   }
 
   async function applyFilter(query: string) {
@@ -594,32 +590,41 @@ export default function SkillsPage({
     .filter(([, checked]) => checked)
     .map(([name]) => name);
 
-  const resolvedTarget =
-    otherTargets.length === 1
-      ? otherTargets[0]
-      : otherTargets.find((target) => target.agent.id === targetAgentId) ?? null;
-
   function toggleChecked(name: string, checked: boolean) {
     setCheckedSkills((prev) => ({ ...prev, [name]: checked }));
     setPendingDelete(null);
   }
 
-  async function beginDelete() {
-    if (!selectedSlot || busy || checkedNames.length === 0 || !selectedSlot.writable) {
+  function openTransferPick(mode: "copy" | "migrate", skillNames: string[]) {
+    if (skillNames.length === 0) {
+      return;
+    }
+    if (otherTargets.length === 0) {
+      onError("没有可写入的其他 Agent");
+      return;
+    }
+    setPendingDelete(null);
+    setPendingTransfer(null);
+    setPendingTargetPick({ mode, skillNames });
+  }
+
+  async function beginDelete(skillNames: string[]) {
+    if (!selectedSlot || busy || skillNames.length === 0 || !selectedSlot.writable) {
       return;
     }
     setBusy(true);
     try {
       const preview = await invoke<DeleteSkillsPreview>("preview_delete_slot_skills", {
         slotPath: selectedSlot.path,
-        skillNames: checkedNames,
+        skillNames,
       });
       setPendingDelete({
-        skillNames: checkedNames,
+        skillNames,
         preview,
         alsoDeleteLibrary: false,
       });
       setPendingTransfer(null);
+      setPendingTargetPick(null);
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -680,35 +685,44 @@ export default function SkillsPage({
     }
   }
 
-  async function runTransfer(mode: "copy" | "migrate") {
-    if (!selectedSlot || busy || checkedNames.length === 0) {
+  async function runTransferToTargets(
+    mode: "copy" | "migrate",
+    skillNames: string[],
+    targetAgentIds: string[],
+  ) {
+    if (!selectedSlot || busy || skillNames.length === 0 || targetAgentIds.length === 0) {
       return;
     }
-    if (!resolvedTarget) {
-      onError(otherTargets.length === 0 ? "没有可写入的其他 Agent" : "请先选择目标 Agent");
+    const targets = otherTargets.filter((t) => targetAgentIds.includes(t.agent.id));
+    if (targets.length === 0) {
+      onError("请先选择目标 Agent");
       return;
     }
+    setPendingTargetPick(null);
     setBusy(true);
     try {
       const command = mode === "copy" ? "copy_skills" : "migrate_skills";
-      const result = await invoke<CopySkillsResult>(command, {
-        sourceSlot: selectedSlot.path,
-        skillNames: checkedNames,
-        targetSlot: resolvedTarget.slotPath,
-      });
-      if (result.needsConfirm.length > 0) {
-        setPendingTransfer({
-          mode,
-          targetSlot: resolvedTarget.slotPath,
-          targetLabel: resolvedTarget.agent.displayName,
-          skillNames: checkedNames,
-          needsConfirm: result.needsConfirm,
+      for (let i = 0; i < targets.length; i += 1) {
+        const target = targets[i];
+        const result = await invoke<CopySkillsResult>(command, {
+          sourceSlot: selectedSlot.path,
+          skillNames,
+          targetSlot: target.slotPath,
         });
-        setCopyDiffSkill(result.needsConfirm[0] ?? null);
-        setCopyDiffPath(null);
-        setCopyDiffSides(null);
-        onError(null);
-        return;
+        if (result.needsConfirm.length > 0) {
+          setPendingTransfer({
+            mode,
+            targetSlot: target.slotPath,
+            targetLabel: target.agent.displayName,
+            skillNames,
+            needsConfirm: result.needsConfirm,
+          });
+          setCopyDiffSkill(result.needsConfirm[0] ?? null);
+          setCopyDiffPath(null);
+          setCopyDiffSides(null);
+          onError(null);
+          return;
+        }
       }
       setPendingTransfer(null);
       setCheckedSkills({});
@@ -930,12 +944,20 @@ export default function SkillsPage({
     }
   }
 
+  const drawerOpen =
+    selectedSkill !== null ||
+    pendingDelete !== null ||
+    pendingTransfer !== null ||
+    pendingDedupe !== null ||
+    pendingUpgradeAdopt !== null;
+
   return (
     <div className="skills-page">
       <SkillSidebar
         page={page}
         view={view}
         onSelectLibrary={() => setView("library")}
+        onSelectAgentTab={selectAgentTab}
         onSelectAgent={selectAgent}
       />
 
@@ -959,21 +981,15 @@ export default function SkillsPage({
           agent={selectedAgent}
           slot={selectedSlot}
           groups={selectedSlot?.groups ?? []}
-          folded={folded}
-          onToggleFold={(key) =>
-            setFolded((prev) => ({ ...prev, [key]: !prev[key] }))
-          }
           selectedSkill={selectedSkill}
           checkedSkills={checkedSkills}
           onToggleChecked={toggleChecked}
           onOpenSkill={openSkill}
-          otherTargets={otherTargets}
-          targetAgentId={targetAgentId}
-          onTargetChange={setTargetAgentId}
           busy={busy}
-          onCopy={() => void runTransfer("copy")}
-          onMigrate={() => void runTransfer("migrate")}
-          onDelete={() => void beginDelete()}
+          canTransfer={otherTargets.length > 0}
+          onCopyNames={(names) => openTransferPick("copy", names)}
+          onMigrateNames={(names) => openTransferPick("migrate", names)}
+          onDeleteNames={(names) => void beginDelete(names)}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
           nameFilterRef={nameFilterRef}
@@ -989,68 +1005,103 @@ export default function SkillsPage({
         />
       )}
 
-      <SkillDetailPane
-        viewMode={view === "library" ? "library" : "agent"}
-        agents={page?.agents ?? []}
-        selectedSkill={selectedSkill}
-        libraryRow={libraryRow}
-        selectedSlot={selectedSlot}
-        busy={busy}
-        importAgents={importAgents}
-        onImportAgents={setImportAgents}
-        expectedAgents={expectedAgents}
-        onExpectedAgents={setExpectedAgents}
-        expectedMachinesText={expectedMachinesText}
-        onExpectedMachinesText={setExpectedMachinesText}
-        diffFiles={diffFiles}
-        selectedDiffPath={selectedDiffPath}
-        diffSides={diffSides}
-        onOpenDiffFile={(path) => void openDiffFile(path)}
-        onImport={() => void importSelected()}
-        onSaveExpected={() => void saveExpected()}
-        onInstall={() => void installSelected()}
-        onOverwrite={() => void overwriteSelected()}
-        onAdopt={() => void adoptSelected()}
-        onUpgrade={() => {
-          if (selectedSkill) {
-            void runUpgrade([selectedSkill.skill.name]);
+      {pendingTargetPick ? (
+        <TransferTargetDialog
+          mode={pendingTargetPick.mode}
+          skillNames={pendingTargetPick.skillNames}
+          targets={otherTargets}
+          busy={busy}
+          onCancel={() => setPendingTargetPick(null)}
+          onConfirm={(ids) =>
+            void runTransferToTargets(
+              pendingTargetPick.mode,
+              pendingTargetPick.skillNames,
+              ids,
+            )
           }
-        }}
-        onLibraryInstall={libraryInstall}
-        onLibraryInspect={libraryInspect}
-        cliWarnings={cliWarnings}
-        cliMessage={cliMessage}
-        pendingDelete={pendingDelete}
-        onConfirmDelete={() => void confirmDelete()}
-        onCancelDelete={() => setPendingDelete(null)}
-        onToggleAlsoDeleteLibrary={(checked) =>
-          setPendingDelete((prev) =>
-            prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
-          )
-        }
-        pendingTransfer={pendingTransfer}
-        copyDiffSkill={copyDiffSkill}
-        onSelectCopyDiffSkill={(name) => {
-          setCopyDiffSkill(name);
-          setCopyDiffPath(null);
-          setCopyDiffSides(null);
-        }}
-        copyDiffFiles={copyDiffFiles}
-        copyDiffPath={copyDiffPath}
-        copyDiffSides={copyDiffSides}
-        onOpenCopyDiffFile={(path) => void openCopyDiffFile(path)}
-        onConfirmCopyOverwrite={() => void confirmCopyOverwrite()}
-        onCancelTransfer={() => {
-          setPendingTransfer(null);
-          setCopyDiffSkill(null);
-        }}
-        pendingDedupe={pendingDedupe}
-        onConfirmDedupe={() => void confirmDedupe()}
-        onCancelDedupe={() => setPendingDedupe(null)}
-        pendingUpgradeAdopt={pendingUpgradeAdopt}
-        onConfirmUpgradeAdopt={() => void confirmUpgradeAdopt()}
-        onSkipUpgradeAdopt={() => setPendingUpgradeAdopt(null)}
-      />
+        />
+      ) : null}
+
+      {drawerOpen ? (
+        <div className="drawer-backdrop" role="presentation" onClick={closeDrawer}>
+          <aside
+            className="skills-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Skill 详情"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="drawer-header">
+              <h2 className="drawer-title">详情</h2>
+              <button type="button" className="btn ghost compact" onClick={closeDrawer}>
+                关闭
+              </button>
+            </div>
+            <SkillDetailPane
+              viewMode={view === "library" ? "library" : "agent"}
+              agents={page?.agents ?? []}
+              selectedSkill={selectedSkill}
+              libraryRow={libraryRow}
+              selectedSlot={selectedSlot}
+              busy={busy}
+              importAgents={importAgents}
+              onImportAgents={setImportAgents}
+              expectedAgents={expectedAgents}
+              onExpectedAgents={setExpectedAgents}
+              expectedMachinesText={expectedMachinesText}
+              onExpectedMachinesText={setExpectedMachinesText}
+              diffFiles={diffFiles}
+              selectedDiffPath={selectedDiffPath}
+              diffSides={diffSides}
+              onOpenDiffFile={(path) => void openDiffFile(path)}
+              onImport={() => void importSelected()}
+              onSaveExpected={() => void saveExpected()}
+              onInstall={() => void installSelected()}
+              onOverwrite={() => void overwriteSelected()}
+              onAdopt={() => void adoptSelected()}
+              onUpgrade={() => {
+                if (selectedSkill) {
+                  void runUpgrade([selectedSkill.skill.name]);
+                }
+              }}
+              onLibraryInstall={libraryInstall}
+              onLibraryInspect={libraryInspect}
+              cliWarnings={cliWarnings}
+              cliMessage={cliMessage}
+              pendingDelete={pendingDelete}
+              onConfirmDelete={() => void confirmDelete()}
+              onCancelDelete={() => setPendingDelete(null)}
+              onToggleAlsoDeleteLibrary={(checked) =>
+                setPendingDelete((prev) =>
+                  prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
+                )
+              }
+              pendingTransfer={pendingTransfer}
+              copyDiffSkill={copyDiffSkill}
+              onSelectCopyDiffSkill={(name) => {
+                setCopyDiffSkill(name);
+                setCopyDiffPath(null);
+                setCopyDiffSides(null);
+              }}
+              copyDiffFiles={copyDiffFiles}
+              copyDiffPath={copyDiffPath}
+              copyDiffSides={copyDiffSides}
+              onOpenCopyDiffFile={(path) => void openCopyDiffFile(path)}
+              onConfirmCopyOverwrite={() => void confirmCopyOverwrite()}
+              onCancelTransfer={() => {
+                setPendingTransfer(null);
+                setCopyDiffSkill(null);
+              }}
+              pendingDedupe={pendingDedupe}
+              onConfirmDedupe={() => void confirmDedupe()}
+              onCancelDedupe={() => setPendingDedupe(null)}
+              pendingUpgradeAdopt={pendingUpgradeAdopt}
+              onConfirmUpgradeAdopt={() => void confirmUpgradeAdopt()}
+              onSkipUpgradeAdopt={() => setPendingUpgradeAdopt(null)}
+            />
+          </aside>
+        </div>
+      ) : null}
     </div>
   );
 }

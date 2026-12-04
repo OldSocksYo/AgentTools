@@ -31,10 +31,10 @@ export function sourceTone(source: string): string {
   }
 }
 
-export const MCP_STATUS_FILTERS: { id: McpStatusFilter; label: string }[] = [
-  { id: "all", label: "全部" },
+export const MCP_STATUS_FILTER_OPTIONS: { id: McpStatusFilter; label: string }[] = [
+  { id: "all", label: "全部状态" },
   { id: "consistent", label: "一致" },
-  { id: "notInstalled", label: "未安装" },
   { id: "modified", label: "有改动" },
   { id: "localOnly", label: "只在本机" },
+  { id: "notInstalled", label: "未安装" },
 ];

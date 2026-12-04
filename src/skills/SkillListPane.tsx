@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { sourceLabel, sourceTone, STATUS_FILTERS } from "./labels";
+import { sourceLabel, sourceTone, STATUS_FILTER_OPTIONS } from "./labels";
 import type {
   AgentScan,
   LibrarySkillRow,
@@ -10,7 +10,8 @@ import type {
   StatusFilter,
 } from "./types";
 import SkillBatchBar from "./SkillBatchBar";
-import type { OtherAgentTarget } from "./types";
+
+type FlatRow = { skill: SkillEntry; source: string };
 
 type LibraryProps = {
   mode: "library";
@@ -26,19 +27,15 @@ type AgentProps = {
   agent: AgentScan | null;
   slot: SlotScan | null;
   groups: SkillGroup[];
-  folded: Record<string, boolean>;
-  onToggleFold: (key: string) => void;
   selectedSkill: SelectedSkill | null;
   checkedSkills: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onOpenSkill: (skill: SkillEntry, source: string) => void;
-  otherTargets: OtherAgentTarget[];
-  targetAgentId: string | null;
-  onTargetChange: (agentId: string | null) => void;
   busy: boolean;
-  onCopy: () => void;
-  onMigrate: () => void;
-  onDelete: () => void;
+  canTransfer: boolean;
+  onCopyNames: (names: string[]) => void;
+  onMigrateNames: (names: string[]) => void;
+  onDeleteNames: (names: string[]) => void;
   duplicateNames: Set<string>;
   canDedupe: boolean;
   onDedupe: () => void;
@@ -73,98 +70,144 @@ function passesFilter(
   return source === filter;
 }
 
+function flattenGroups(groups: SkillGroup[]): FlatRow[] {
+  const rows: FlatRow[] = [];
+  for (const group of groups) {
+    for (const skill of group.skills) {
+      rows.push({ skill, source: group.source });
+    }
+  }
+  rows.sort((a, b) => a.skill.name.localeCompare(b.skill.name));
+  return rows;
+}
+
 export default function SkillListPane(props: Props) {
   const checkedCount =
     props.mode === "agent"
       ? Object.values(props.checkedSkills).filter(Boolean).length
       : 0;
+  const checkedNames =
+    props.mode === "agent"
+      ? Object.entries(props.checkedSkills)
+          .filter(([, on]) => on)
+          .map(([name]) => name)
+      : [];
+
+  const notInstalledCount =
+    props.mode === "library"
+      ? props.rows.filter((row) => row.summarySource === "notInstalled").length
+      : props.mode === "agent"
+        ? flattenGroups(props.groups).filter((row) => row.source === "notInstalled")
+            .length
+        : 0;
 
   return (
     <section className="skills-list-pane">
       <div className="skills-command">
-        <div className="skills-toolbar">
-          {props.mode === "agent" && props.slot ? (
-            <div className="slot-path" title={props.slot.path}>
-              {props.slot.path}
-              {props.slot.writable ? "" : " · 只读"}
-            </div>
-          ) : (
-            <div className="slot-path">库内全部 skill</div>
-          )}
-          <label className="name-filter">
-            <span className="field-label">搜索</span>
-            <input
-              ref={props.nameFilterRef}
-              value={props.nameQuery}
-              onChange={(event) => props.onNameQuery(event.target.value)}
-              placeholder="技能目录名"
-            />
-          </label>
-          <div className="status-filters" role="group" aria-label="状态筛选">
-            {STATUS_FILTERS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={
-                  props.statusFilter === item.id
-                    ? "status-filter current"
-                    : "status-filter"
+        <div className="list-toolbar">
+          <div className="list-toolbar-main">
+            {props.mode === "agent" && props.slot ? (
+              <div className="slot-path" title={props.slot.path}>
+                {props.slot.path}
+                {props.slot.writable ? "" : " · 只读"}
+              </div>
+            ) : (
+              <div className="slot-path">技能库</div>
+            )}
+            <div className="list-toolbar-controls">
+              <input
+                ref={props.nameFilterRef}
+                className="name-filter-inline"
+                value={props.nameQuery}
+                onChange={(event) => props.onNameQuery(event.target.value)}
+                placeholder="搜索 skill 名"
+                aria-label="搜索 skill 名"
+              />
+              <select
+                className="status-select"
+                value={props.statusFilter}
+                onChange={(event) =>
+                  props.onStatusFilter(event.target.value as StatusFilter)
                 }
-                onClick={() => props.onStatusFilter(item.id)}
+                aria-label="状态筛选"
               >
-                {item.label}
-              </button>
-            ))}
+                {STATUS_FILTER_OPTIONS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              {notInstalledCount > 0 ? (
+                <button
+                  type="button"
+                  className={
+                    props.statusFilter === "notInstalled"
+                      ? "not-installed-badge current"
+                      : "not-installed-badge"
+                  }
+                  onClick={() =>
+                    props.onStatusFilter(
+                      props.statusFilter === "notInstalled" ? "all" : "notInstalled",
+                    )
+                  }
+                >
+                  未安装 {notInstalledCount}
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
-        {props.mode === "agent" ? (
-          <SkillBatchBar
-            checkedCount={checkedCount}
-            busy={props.busy}
-            writable={props.slot?.writable ?? false}
-            otherTargets={props.otherTargets}
-            targetAgentId={props.targetAgentId}
-            onTargetChange={props.onTargetChange}
-            onCopy={props.onCopy}
-            onMigrate={props.onMigrate}
-            onDelete={props.onDelete}
-            canDedupe={props.canDedupe}
-            onDedupe={props.onDedupe}
-            canCheckUpdates={props.canCheckUpdates}
-            onCheckUpdates={props.onCheckUpdates}
-            canUpgrade={props.canUpgrade}
-            onUpgrade={props.onUpgrade}
-          />
-        ) : null}
       </div>
 
-      {props.mode === "library" ? (
-        <LibraryList
-          rows={props.rows}
-          agents={props.agents}
-          filter={props.statusFilter}
-          selectedName={props.selectedName}
-          onOpen={props.onOpen}
-          duplicateNames={props.duplicateNames}
+      <div className="skills-list-scroll">
+        {props.mode === "library" ? (
+          <LibraryList
+            rows={props.rows}
+            agents={props.agents}
+            filter={props.statusFilter}
+            selectedName={props.selectedName}
+            onOpen={props.onOpen}
+            duplicateNames={props.duplicateNames}
+          />
+        ) : props.slot ? (
+          <AgentSkillList
+            agent={props.agent}
+            slot={props.slot}
+            groups={props.groups}
+            filter={props.statusFilter}
+            selectedSkill={props.selectedSkill}
+            checkedSkills={props.checkedSkills}
+            onToggleChecked={props.onToggleChecked}
+            onOpenSkill={props.onOpenSkill}
+            busy={props.busy}
+            canTransfer={props.canTransfer}
+            onCopyNames={props.onCopyNames}
+            onMigrateNames={props.onMigrateNames}
+            onDeleteNames={props.onDeleteNames}
+            duplicateNames={props.duplicateNames}
+          />
+        ) : (
+          <p className="empty">在左侧选择 Agent，或先到顶栏「设置」登记</p>
+        )}
+      </div>
+
+      {props.mode === "agent" ? (
+        <SkillBatchBar
+          checkedCount={checkedCount}
+          busy={props.busy}
+          writable={props.slot?.writable ?? false}
+          canTransfer={props.canTransfer}
+          onCopy={() => props.onCopyNames(checkedNames)}
+          onMigrate={() => props.onMigrateNames(checkedNames)}
+          onDelete={() => props.onDeleteNames(checkedNames)}
+          canDedupe={props.canDedupe}
+          onDedupe={props.onDedupe}
+          canCheckUpdates={props.canCheckUpdates}
+          onCheckUpdates={props.onCheckUpdates}
+          canUpgrade={props.canUpgrade}
+          onUpgrade={props.onUpgrade}
         />
-      ) : props.slot ? (
-        <AgentSkillList
-          agent={props.agent}
-          slot={props.slot}
-          groups={props.groups}
-          filter={props.statusFilter}
-          folded={props.folded}
-          onToggleFold={props.onToggleFold}
-          selectedSkill={props.selectedSkill}
-          checkedSkills={props.checkedSkills}
-          onToggleChecked={props.onToggleChecked}
-          onOpenSkill={props.onOpenSkill}
-          otherTargets={props.otherTargets}
-          duplicateNames={props.duplicateNames}
-        />
-      ) : (
-        <p className="empty">在左侧选择 Agent，或先到顶栏「设置」登记槽位</p>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -184,34 +227,46 @@ function LibraryList({
   onOpen: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 }) {
-  const visible = rows.filter((row) =>
-    passesFilter(row.summarySource, row.name, filter, duplicateNames),
-  );
+  const visible = rows
+    .filter((row) => passesFilter(row.summarySource, row.name, filter, duplicateNames))
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name));
   if (visible.length === 0) {
     if (rows.length === 0) {
       return (
         <p className="empty">
-          库里还没有 skill。从 Agent 槽位「收入库」，或把正文放进库的 skills/。
+          库里还没有 skill。从 Agent「收入库」，或把正文放进库的 skills/。
         </p>
       );
     }
-    return <p className="empty">没有匹配的 skill。试试清空搜索或换状态筛选。</p>;
+    return <p className="empty">没有匹配的 skill。试试清空搜索或换筛选。</p>;
   }
   return (
-    <ul className="skill-list compact">
+    <ul className="skill-flat-list">
       {visible.map((row) => {
         const active = selectedName === row.name;
         return (
-          <li key={row.name} className="skill-row">
+          <li key={row.name}>
             <button
               type="button"
-              className={active ? "skill-select selected" : "skill-select"}
+              className={active ? "skill-row-btn selected" : "skill-row-btn"}
               onClick={() => onOpen(row)}
             >
-              <span className="skill-name">{row.name}</span>
-              <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
-                <span className="status-dot" aria-hidden />
-                {sourceLabel(row.summarySource)}
+              <span className="skill-row-main">
+                <span className="skill-name">{row.name}</span>
+                <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
+                  <span className="status-dot" aria-hidden />
+                  {sourceLabel(row.summarySource)}
+                </span>
+                {duplicateNames.has(row.name) ? (
+                  <span className="status-chip tone-warn">
+                    <span className="status-dot" aria-hidden />
+                    重复
+                  </span>
+                ) : null}
+                {row.alsoReadCollision ? (
+                  <span className="collision-mark">同名也会被读取</span>
+                ) : null}
               </span>
               <span className="status-matrix" aria-label="各 Agent 状态">
                 {agents.map((agent) => {
@@ -234,9 +289,6 @@ function LibraryList({
                   );
                 })}
               </span>
-              {row.alsoReadCollision ? (
-                <span className="collision-mark">同名也会被读取</span>
-              ) : null}
             </button>
           </li>
         );
@@ -250,196 +302,128 @@ function AgentSkillList({
   slot,
   groups,
   filter,
-  folded,
-  onToggleFold,
   selectedSkill,
   checkedSkills,
   onToggleChecked,
   onOpenSkill,
-  otherTargets,
+  busy,
+  canTransfer,
+  onCopyNames,
+  onMigrateNames,
+  onDeleteNames,
   duplicateNames,
 }: {
   agent: AgentScan | null;
   slot: SlotScan;
   groups: SkillGroup[];
   filter: StatusFilter;
-  folded: Record<string, boolean>;
-  onToggleFold: (key: string) => void;
   selectedSkill: SelectedSkill | null;
   checkedSkills: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onOpenSkill: (skill: SkillEntry, source: string) => void;
-  otherTargets: OtherAgentTarget[];
+  busy: boolean;
+  canTransfer: boolean;
+  onCopyNames: (names: string[]) => void;
+  onMigrateNames: (names: string[]) => void;
+  onDeleteNames: (names: string[]) => void;
   duplicateNames: Set<string>;
 }) {
+  const rows = flattenGroups(groups).filter((row) =>
+    passesFilter(row.source, row.skill.name, filter, duplicateNames),
+  );
+
   return (
     <>
       {agent?.alsoReadsNote ? <p className="also-reads">{agent.alsoReadsNote}</p> : null}
-      {filter === "duplicate" ? (
-        <DuplicateList
-          slot={slot}
-          groups={groups}
-          duplicateNames={duplicateNames}
-          selectedSkill={selectedSkill}
-          checkedSkills={checkedSkills}
-          onToggleChecked={onToggleChecked}
-          onOpenSkill={onOpenSkill}
-          otherTargets={otherTargets}
-        />
+      {rows.length === 0 ? (
+        <p className="empty">
+          {groups.every((g) => g.skills.length === 0)
+            ? "这个槽位还没有 skill。"
+            : "没有匹配的 skill。试试清空搜索或换筛选。"}
+        </p>
       ) : (
-        groups.map((group) => {
-          if (filter !== "all" && group.source !== filter) {
-            return null;
-          }
-          if (group.skills.length === 0 && group.source === "upgradable") {
-            return null;
-          }
-          const key = `${agent?.id ?? ""}|${slot.path}|${group.source}`;
-          const isFolded = folded[key] ?? group.foldedByDefault;
-          const skills =
-            filter === "all"
-              ? group.skills
-              : group.skills.filter((s) =>
-                  passesFilter(group.source, s.name, filter, duplicateNames),
-                );
-          return (
-            <div key={group.source} className="skill-group">
-              <button
-                type="button"
-                className="group-toggle"
-                onClick={() => onToggleFold(key)}
-              >
-                <span className={`status-chip tone-${sourceTone(group.source)}`}>
-                  <span className="status-dot" aria-hidden />
-                  {sourceLabel(group.source)}
-                </span>
-                <span className="group-count">（{skills.length}）</span>
-                <span className="group-chevron">{isFolded ? "▸" : "▾"}</span>
-              </button>
-              {!isFolded ? (
-                skills.length === 0 ? (
-                  <p className="empty">没有匹配的 skill</p>
+        <ul className="skill-flat-list">
+          {rows.map(({ skill, source }) => {
+            const active = selectedSkill?.skill.name === skill.name;
+            const canSelect = source !== "notInstalled";
+            const showCheck = canSelect && (canTransfer || slot.writable);
+            const showActions = canSelect && source !== "notInstalled";
+            return (
+              <li key={`${source}-${skill.name}`} className="skill-flat-row">
+                {showCheck ? (
+                  <label className="skill-check">
+                    <input
+                      type="checkbox"
+                      checked={checkedSkills[skill.name] ?? false}
+                      onChange={(event) =>
+                        onToggleChecked(skill.name, event.target.checked)
+                      }
+                    />
+                  </label>
                 ) : (
-                  <ul className="skill-list compact">
-                    {skills.map((skill) => {
-                      const active = selectedSkill?.skill.name === skill.name;
-                      const canSelect = group.source !== "notInstalled";
-                      const showCheck =
-                        canSelect && (otherTargets.length > 0 || slot.writable);
-                      return (
-                        <li key={skill.name} className="skill-row">
-                          {showCheck ? (
-                            <label className="skill-check">
-                              <input
-                                type="checkbox"
-                                checked={checkedSkills[skill.name] ?? false}
-                                onChange={(event) =>
-                                  onToggleChecked(skill.name, event.target.checked)
-                                }
-                              />
-                            </label>
-                          ) : null}
-                          <button
-                            type="button"
-                            className={active ? "skill-select selected" : "skill-select"}
-                            onClick={() => onOpenSkill(skill, group.source)}
-                          >
-                            <span className="skill-name">{skill.name}</span>
-                            <span className={`status-chip tone-${sourceTone(group.source)}`}>
-                              <span className="status-dot" aria-hidden />
-                              {sourceLabel(group.source)}
-                            </span>
-                            {skill.alsoReadCollision ? (
-                              <span className="collision-mark">同名也会被读取</span>
-                            ) : null}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )
-              ) : null}
-            </div>
-          );
-        })
+                  <span className="skill-check-spacer" />
+                )}
+                <button
+                  type="button"
+                  className={active ? "skill-row-btn selected" : "skill-row-btn"}
+                  onClick={() => onOpenSkill(skill, source)}
+                >
+                  <span className="skill-row-main">
+                    <span className="skill-name">{skill.name}</span>
+                    <span className={`status-chip tone-${sourceTone(source)}`}>
+                      <span className="status-dot" aria-hidden />
+                      {sourceLabel(source)}
+                    </span>
+                    {duplicateNames.has(skill.name) ? (
+                      <span className="status-chip tone-warn">
+                        <span className="status-dot" aria-hidden />
+                        重复
+                      </span>
+                    ) : null}
+                    {skill.alsoReadCollision ? (
+                      <span className="collision-mark">同名也会被读取</span>
+                    ) : null}
+                  </span>
+                </button>
+                {showActions ? (
+                  <div className="row-actions">
+                    {canTransfer ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn ghost compact"
+                          disabled={busy}
+                          onClick={() => onMigrateNames([skill.name])}
+                        >
+                          迁移
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost compact"
+                          disabled={busy}
+                          onClick={() => onCopyNames([skill.name])}
+                        >
+                          复制
+                        </button>
+                      </>
+                    ) : null}
+                    {slot.writable ? (
+                      <button
+                        type="button"
+                        className="btn ghost danger compact"
+                        disabled={busy}
+                        onClick={() => onDeleteNames([skill.name])}
+                      >
+                        删除
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
       )}
     </>
-  );
-}
-
-function DuplicateList({
-  slot,
-  groups,
-  duplicateNames,
-  selectedSkill,
-  checkedSkills,
-  onToggleChecked,
-  onOpenSkill,
-  otherTargets,
-}: {
-  slot: SlotScan;
-  groups: SkillGroup[];
-  duplicateNames: Set<string>;
-  selectedSkill: SelectedSkill | null;
-  checkedSkills: Record<string, boolean>;
-  onToggleChecked: (name: string, checked: boolean) => void;
-  onOpenSkill: (skill: SkillEntry, source: string) => void;
-  otherTargets: OtherAgentTarget[];
-}) {
-  const rows: { skill: SkillEntry; source: string }[] = [];
-  for (const group of groups) {
-    for (const skill of group.skills) {
-      if (duplicateNames.has(skill.name)) {
-        rows.push({ skill, source: group.source });
-      }
-    }
-  }
-  if (rows.length === 0) {
-    return (
-      <p className="empty">没有跨槽重复的 skill。换到其它状态筛选，或先完成多 Agent 扫描。</p>
-    );
-  }
-  return (
-    <div className="skill-group">
-      <div className="group-toggle static">
-        <span className="status-chip tone-warn">
-          <span className="status-dot" aria-hidden />
-          重复
-        </span>
-        <span className="group-count">（{rows.length}）</span>
-      </div>
-      <ul className="skill-list compact">
-        {rows.map(({ skill, source }) => {
-          const active = selectedSkill?.skill.name === skill.name;
-          const showCheck = otherTargets.length > 0 || slot.writable;
-          return (
-            <li key={`${source}-${skill.name}`} className="skill-row">
-              {showCheck ? (
-                <label className="skill-check">
-                  <input
-                    type="checkbox"
-                    checked={checkedSkills[skill.name] ?? false}
-                    onChange={(event) =>
-                      onToggleChecked(skill.name, event.target.checked)
-                    }
-                  />
-                </label>
-              ) : null}
-              <button
-                type="button"
-                className={active ? "skill-select selected" : "skill-select"}
-                onClick={() => onOpenSkill(skill, source)}
-              >
-                <span className="skill-name">{skill.name}</span>
-                <span className={`status-chip tone-${sourceTone(source)}`}>
-                  <span className="status-dot" aria-hidden />
-                  {sourceLabel(source)}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
   );
 }
