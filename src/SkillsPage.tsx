@@ -218,7 +218,6 @@ export default function SkillsPage({
     setCopyDiffPath(null);
     setCopyDiffSides(null);
     setStatusFilter("all");
-    setLibraryRow(null);
     if (pending) {
       const current = pageRef.current;
       setSelectedSkill(
@@ -423,7 +422,6 @@ export default function SkillsPage({
       return;
     }
     setSelectedSkill(null);
-    setLibraryRow(null);
     setSelectedDiffPath(null);
     setDiffSides(null);
   }
@@ -465,7 +463,6 @@ export default function SkillsPage({
           openLibrarySkill(next);
         } else {
           setSelectedSkill(null);
-          setLibraryRow(null);
         }
       } else if (selectedSkill?.skill.name === row.name) {
         const refreshed = findSkill(
@@ -877,7 +874,6 @@ export default function SkillsPage({
       setPendingImportNames(null);
       setCheckedSkills({});
       setSelectedSkill(null);
-      setLibraryRow(null);
       await refresh(nameQuery);
       await refreshDuplicates();
       onError(null);
