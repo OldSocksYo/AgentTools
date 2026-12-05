@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import McpDetailPane from "./mcp/McpDetailPane";
+import McpExpectedInstallDialog from "./mcp/McpExpectedInstallDialog";
 import McpImportBatchDialog from "./mcp/McpImportBatchDialog";
+import McpLibraryInstallDialog from "./mcp/McpLibraryInstallDialog";
 import McpListPane from "./mcp/McpListPane";
 import McpSidebar from "./mcp/McpSidebar";
 import McpTransferTargetDialog from "./mcp/McpTransferTargetDialog";
@@ -57,15 +59,16 @@ export default function McpPage({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<SelectedMcp | null>(null);
   const [libraryRow, setLibraryRow] = useState<McpLibraryRow | null>(null);
-  const [importAgents, setImportAgents] = useState<Record<string, boolean>>({});
-  const [expectedAgents, setExpectedAgents] = useState<Record<string, boolean>>({});
-  const [expectedMachinesText, setExpectedMachinesText] = useState("");
   const [diff, setDiff] = useState<McpDiffSides | null>(null);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [pendingTargetPick, setPendingTargetPick] = useState<PendingMcpTargetPick | null>(
     null,
   );
   const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
+  const [pendingLibraryInstall, setPendingLibraryInstall] =
+    useState<McpLibraryRow | null>(null);
+  const [pendingLibraryExpected, setPendingLibraryExpected] =
+    useState<McpLibraryRow | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingMcpTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingMcpDelete | null>(null);
   const pendingOpenRef = useRef<{ clientId: string; name: string } | null>(null);
@@ -141,24 +144,6 @@ export default function McpPage({
       setDiff(null);
       return;
     }
-    setImportAgents(
-      Object.fromEntries(
-        (page?.clients ?? []).map((c) => [
-          c.id,
-          selected.clientId ? c.id === selected.clientId : false,
-        ]),
-      ),
-    );
-    setExpectedAgents(
-      Object.fromEntries(
-        (page?.clients ?? []).map((c) => [
-          c.id,
-          selected.entry.expectedAgents.includes(c.id),
-        ]),
-      ),
-    );
-    setExpectedMachinesText(selected.entry.expectedMachines.join(", "));
-
     if (
       view !== "library" &&
       selected.source === "modified" &&
@@ -405,6 +390,21 @@ export default function McpPage({
           clients={page?.clients ?? []}
           selectedName={selected?.entry.name ?? null}
           onOpen={openLibraryRow}
+          busy={busy}
+          onInstallRow={setPendingLibraryInstall}
+          onExpectedRow={setPendingLibraryExpected}
+          onDiffRow={(row) => {
+            const client =
+              (page?.clients ?? []).find(
+                (c) => row.clientStatuses[c.id] === "modified",
+              ) ?? null;
+            if (!client) {
+              onError("没有可查看差异的客户端");
+              return;
+            }
+            pendingOpenRef.current = { clientId: client.id, name: row.name };
+            setView({ clientId: client.id });
+          }}
           nameQuery={nameQuery}
           onNameQuery={(q) => {
             setNameQuery(q);
@@ -459,6 +459,65 @@ export default function McpPage({
         />
       ) : null}
 
+      {pendingLibraryInstall ? (
+        <McpLibraryInstallDialog
+          row={pendingLibraryInstall}
+          clients={page?.clients ?? []}
+          busy={busy}
+          onCancel={() => setPendingLibraryInstall(null)}
+          onConfirm={(clientIds) => {
+            const serverName = pendingLibraryInstall.name;
+            void runBusy(async () => {
+              for (const clientId of clientIds) {
+                await invoke("install_mcp", {
+                  clientId,
+                  serverName,
+                });
+              }
+              setPendingLibraryInstall(null);
+              const next = await refresh(nameQuery);
+              if (selected?.entry.name === serverName) {
+                const row = next.libraryServers.find((r) => r.name === serverName);
+                if (row) {
+                  openLibraryRow(row);
+                }
+              }
+            });
+          }}
+        />
+      ) : null}
+
+      {pendingLibraryExpected ? (
+        <McpExpectedInstallDialog
+          row={pendingLibraryExpected}
+          clients={page?.clients ?? []}
+          busy={busy}
+          onCancel={() => setPendingLibraryExpected(null)}
+          onConfirm={(clientIds, machinesText) => {
+            const serverName = pendingLibraryExpected.name;
+            void runBusy(async () => {
+              const machines = machinesText
+                .split(/[,，]/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              await invoke("set_mcp_expected_install", {
+                serverName,
+                agentIds: clientIds,
+                machines,
+              });
+              setPendingLibraryExpected(null);
+              const next = await refresh(nameQuery);
+              if (selected?.entry.name === serverName) {
+                const row = next.libraryServers.find((r) => r.name === serverName);
+                if (row) {
+                  openLibraryRow(row);
+                }
+              }
+            });
+          }}
+        />
+      ) : null}
+
       {pendingTargetPick ? (
         <McpTransferTargetDialog
           mode={pendingTargetPick.mode}
@@ -493,63 +552,11 @@ export default function McpPage({
             </div>
             <McpDetailPane
         viewMode={view === "library" ? "library" : "client"}
-        clients={page?.clients ?? []}
         selected={selected}
         libraryRow={libraryRow}
         selectedClient={selectedClient}
         busy={busy}
-        importAgents={importAgents}
-        onImportAgents={setImportAgents}
-        expectedAgents={expectedAgents}
-        onExpectedAgents={setExpectedAgents}
-        expectedMachinesText={expectedMachinesText}
-        onExpectedMachinesText={setExpectedMachinesText}
         diff={diff}
-        onImport={() =>
-          void runBusy(async () => {
-            if (!selected?.clientId) {
-              return;
-            }
-            const agentIds = Object.entries(importAgents)
-              .filter(([, on]) => on)
-              .map(([id]) => id);
-            await invoke("import_mcp", {
-              clientId: selected.clientId,
-              serverName: selected.entry.name,
-              agentIds,
-            });
-            const next = await refresh(nameQuery);
-            setSelected(findEntry(next, selected.clientId, selected.entry.name));
-          })
-        }
-        onSaveExpected={() =>
-          void runBusy(async () => {
-            if (!selected) {
-              return;
-            }
-            const agentIds = Object.entries(expectedAgents)
-              .filter(([, on]) => on)
-              .map(([id]) => id);
-            const machines = expectedMachinesText
-              .split(/[,，]/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-            await invoke("set_mcp_expected_install", {
-              serverName: selected.entry.name,
-              agentIds,
-              machines,
-            });
-            const next = await refresh(nameQuery);
-            if (selected.clientId) {
-              setSelected(findEntry(next, selected.clientId, selected.entry.name));
-            } else {
-              const row = next.libraryServers.find((r) => r.name === selected.entry.name);
-              if (row) {
-                openLibraryRow(row);
-              }
-            }
-          })
-        }
         onInstall={() =>
           void runBusy(async () => {
             if (!selectedClient || !selected) {
@@ -589,32 +596,6 @@ export default function McpPage({
             setSelected(findEntry(next, selectedClient.id, selected.entry.name));
           })
         }
-        onLibraryInstall={(clientId) =>
-          void runBusy(async () => {
-            if (!selected) {
-              return;
-            }
-            await invoke("install_mcp", {
-              clientId,
-              serverName: selected.entry.name,
-            });
-            const next = await refresh(nameQuery);
-            const row = next.libraryServers.find((r) => r.name === selected.entry.name);
-            if (row) {
-              openLibraryRow(row);
-            }
-          })
-        }
-        onLibraryInspect={(clientId) => {
-          if (!selected) {
-            return;
-          }
-          pendingOpenRef.current = {
-            clientId,
-            name: selected.entry.name,
-          };
-          setView({ clientId });
-        }}
         pendingDelete={pendingDelete}
         onConfirmDelete={() =>
           void runBusy(async () => {

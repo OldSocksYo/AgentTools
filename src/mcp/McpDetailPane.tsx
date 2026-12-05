@@ -10,25 +10,14 @@ import type {
 
 type Props = {
   viewMode: "library" | "client";
-  clients: McpClientScan[];
   selected: SelectedMcp | null;
   libraryRow: McpLibraryRow | null;
   selectedClient: McpClientScan | null;
   busy: boolean;
-  importAgents: Record<string, boolean>;
-  onImportAgents: (next: Record<string, boolean>) => void;
-  expectedAgents: Record<string, boolean>;
-  onExpectedAgents: (next: Record<string, boolean>) => void;
-  expectedMachinesText: string;
-  onExpectedMachinesText: (text: string) => void;
   diff: McpDiffSides | null;
-  onImport: () => void;
-  onSaveExpected: () => void;
   onInstall: () => void;
   onOverwrite: () => void;
   onAdopt: () => void;
-  onLibraryInstall?: (clientId: string) => void;
-  onLibraryInspect?: (clientId: string) => void;
   pendingDelete: PendingMcpDelete | null;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
@@ -45,7 +34,7 @@ export default function McpDetailPane(props: Props) {
     <section className="skills-detail-pane">
       {!props.selected && !drawerOpen ? (
         <div className="detail-empty">
-          <p className="empty">在中间列表点选一个 MCP server，查看差异与安装操作</p>
+          <p className="empty">在中间列表点选一个 MCP server，查看预览与差异</p>
         </div>
       ) : null}
 
@@ -77,7 +66,7 @@ export default function McpDetailPane(props: Props) {
 }
 
 function DetailBody(props: Props & { selected: SelectedMcp }) {
-  const { selected, libraryRow, viewMode, clients } = props;
+  const { selected, libraryRow, viewMode } = props;
   const source = selected.source;
 
   return (
@@ -86,90 +75,6 @@ function DetailBody(props: Props & { selected: SelectedMcp }) {
         <h3 className="detail-title">{selected.entry.name}</h3>
         <span className={`status-tag tone-${sourceTone(source)}`}>{sourceLabel(source)}</span>
       </header>
-
-      {viewMode === "library" && libraryRow ? (
-        <section className="detail-section">
-          <h4 className="detail-section-title">各客户端状态</h4>
-          <ul className="expected-agent-list">
-            {clients.map((client) => {
-              const status = libraryRow.clientStatuses[client.id] ?? "absent";
-              return (
-                <li key={client.id} className="expected-agent-row">
-                  <span>{client.displayName}</span>
-                  <span className={`status-tag compact tone-${sourceTone(status === "absent" ? "notInstalled" : status)}`}>
-                    {status === "absent" ? "未期望" : sourceLabel(status)}
-                  </span>
-                  {status === "notInstalled" && client.writable ? (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      disabled={props.busy}
-                      onClick={() => props.onLibraryInstall?.(client.id)}
-                    >
-                      安装
-                    </button>
-                  ) : null}
-                  {status === "modified" ? (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      disabled={props.busy}
-                      onClick={() => props.onLibraryInspect?.(client.id)}
-                    >
-                      查看差异
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
-
-      {(source === "consistent" ||
-        source === "modified" ||
-        source === "notInstalled" ||
-        viewMode === "library") &&
-      selected.entry.inLibrary ? (
-        <section className="detail-section">
-          <h4 className="detail-section-title">期望安装</h4>
-          <ul className="expected-agent-list">
-            {clients.map((client) => (
-              <li key={client.id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(props.expectedAgents[client.id])}
-                    onChange={(event) =>
-                      props.onExpectedAgents({
-                        ...props.expectedAgents,
-                        [client.id]: event.target.checked,
-                      })
-                    }
-                  />
-                  {client.displayName}
-                </label>
-              </li>
-            ))}
-          </ul>
-          <label className="machines-field">
-            <span className="field-label">机器名（可选，逗号分隔）</span>
-            <input
-              value={props.expectedMachinesText}
-              onChange={(event) => props.onExpectedMachinesText(event.target.value)}
-              placeholder="留空 = 所有机器"
-            />
-          </label>
-          <button
-            type="button"
-            className="btn"
-            disabled={props.busy}
-            onClick={props.onSaveExpected}
-          >
-            保存期望安装
-          </button>
-        </section>
-      ) : null}
 
       {viewMode === "client" && source === "notInstalled" ? (
         <section className="detail-section">

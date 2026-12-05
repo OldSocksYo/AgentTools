@@ -1550,7 +1550,7 @@ body,
 }
 
 .skills-drawer {
-  width: min(720px, 94vw);
+  width: min(820px, 95vw);
   max-height: min(90vh, 860px);
   border-radius: 12px;
   display: flex;
@@ -1677,7 +1677,7 @@ body,
   }
 
   .skills-drawer {
-    width: min(96vw, 720px);
+    width: min(95vw, 820px);
     max-height: min(92vh, 860px);
   }
 

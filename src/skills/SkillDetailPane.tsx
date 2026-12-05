@@ -1,8 +1,6 @@
 import { sourceLabel, sourceTone } from "./labels";
 import SkillPreview from "./SkillPreview";
 import type {
-  AgentScan,
-  LibrarySkillRow,
   PendingDedupe,
   PendingDelete,
   PendingTransfer,
@@ -15,33 +13,20 @@ import type {
 
 type Props = {
   viewMode: "library" | "agent";
-  agents: AgentScan[];
   selectedSkill: SelectedSkill | null;
-  libraryRow: LibrarySkillRow | null;
   selectedSlot: SlotScan | null;
   preview: SkillPreviewData | null;
   previewLoading: boolean;
   previewError: string | null;
   busy: boolean;
-  importAgents: Record<string, boolean>;
-  onImportAgents: (next: Record<string, boolean>) => void;
-  expectedAgents: Record<string, boolean>;
-  onExpectedAgents: (next: Record<string, boolean>) => void;
-  expectedMachinesText: string;
-  onExpectedMachinesText: (text: string) => void;
   diffFiles: string[];
   selectedDiffPath: string | null;
   diffSides: SkillDiffSides | null;
   onOpenDiffFile: (path: string) => void;
-  onImport: () => void;
-  onSaveExpected: () => void;
   onInstall: () => void;
   onOverwrite: () => void;
   onAdopt: () => void;
   onUpgrade?: () => void;
-  /** Library view: install / open diff for a specific agent. */
-  onLibraryInstall?: (agentId: string) => void;
-  onLibraryInspect?: (agentId: string) => void;
   cliWarnings: string[];
   cliMessage: string | null;
   pendingDelete: PendingDelete | null;
@@ -77,7 +62,7 @@ export default function SkillDetailPane(props: Props) {
     <section className="skills-detail-pane">
       {!props.selectedSkill && !drawerOpen ? (
         <div className="detail-empty">
-          <p className="empty">在中间列表点选一个 skill，查看差异与安装操作</p>
+          <p className="empty">在中间列表点选一个 skill，查看预览与差异</p>
         </div>
       ) : null}
 
@@ -151,110 +136,6 @@ function SkillDetailBody(props: Props & { selectedSkill: SelectedSkill }) {
         loading={props.previewLoading}
         error={props.previewError}
       />
-
-      {props.viewMode === "library" && props.libraryRow ? (
-        <div className="skill-detail-block">
-          <h3 className="skills-subheading">各 Agent 状态</h3>
-          <ul className="agent-status-list">
-            {props.agents.map((agent) => {
-              const source = props.libraryRow!.agentStatuses[agent.id];
-              const writable = agent.slots.some((s) => s.writable);
-              return (
-                <li key={agent.id} className="agent-status-row">
-                  <span className="agent-status-name">{agent.displayName}</span>
-                  {source ? (
-                    <span className={`status-chip tone-${sourceTone(source)}`}>
-                      <span className="status-dot" aria-hidden />
-                      {sourceLabel(source)}
-                    </span>
-                  ) : (
-                    <span className="status-chip tone-neutral">
-                      <span className="status-dot" aria-hidden />
-                      未出现
-                    </span>
-                  )}
-                  <span className="agent-status-actions">
-                    {source === "notInstalled" && writable ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={props.busy}
-                        onClick={() => props.onLibraryInstall?.(agent.id)}
-                      >
-                        安装
-                      </button>
-                    ) : null}
-                    {source === "modified" ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={props.busy}
-                        onClick={() => props.onLibraryInspect?.(agent.id)}
-                      >
-                        查看差异
-                      </button>
-                    ) : null}
-                    {source && source !== "notInstalled" && source !== "modified" ? (
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        disabled={props.busy}
-                        onClick={() => props.onLibraryInspect?.(agent.id)}
-                      >
-                        打开
-                      </button>
-                    ) : null}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
-
-      {selectedSkill.skill.inLibrary ? (
-        <div className="skill-detail-block">
-          <h3 className="skills-subheading">期望安装</h3>
-          <p className="hint">
-            只写 Agent 与可选机器名，不含绝对路径。机器名留空表示每台登记了该 Agent 的电脑都算。
-          </p>
-          <ul className="agent-check-list">
-            {props.agents.map((agent) => (
-              <li key={agent.id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={props.expectedAgents[agent.id] ?? false}
-                    onChange={(event) =>
-                      props.onExpectedAgents({
-                        ...props.expectedAgents,
-                        [agent.id]: event.target.checked,
-                      })
-                    }
-                  />
-                  {agent.displayName}
-                </label>
-              </li>
-            ))}
-          </ul>
-          <label className="machines-field">
-            机器名（可选，逗号分隔）
-            <input
-              value={props.expectedMachinesText}
-              onChange={(event) => props.onExpectedMachinesText(event.target.value)}
-              placeholder="留空 = 所有机器"
-            />
-          </label>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={props.busy}
-            onClick={props.onSaveExpected}
-          >
-            保存期望安装
-          </button>
-        </div>
-      ) : null}
 
       {props.viewMode === "agent" &&
       selectedSkill.source === "notInstalled" &&

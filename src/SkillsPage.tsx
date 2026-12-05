@@ -4,7 +4,9 @@ import { buildLibraryRows, libraryEntryAsSkill } from "./skills/library";
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
+import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
+import LibraryInstallDialog from "./skills/LibraryInstallDialog";
 import TransferTargetDialog from "./skills/TransferTargetDialog";
 import type {
   AgentScan,
@@ -73,13 +75,9 @@ export default function SkillsPage({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [busy, setBusy] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<SelectedSkill | null>(null);
-  const [libraryRow, setLibraryRow] = useState<LibrarySkillRow | null>(null);
   const [preview, setPreview] = useState<SkillPreviewData | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [importAgents, setImportAgents] = useState<Record<string, boolean>>({});
-  const [expectedAgents, setExpectedAgents] = useState<Record<string, boolean>>({});
-  const [expectedMachinesText, setExpectedMachinesText] = useState("");
   const [diffFiles, setDiffFiles] = useState<string[]>([]);
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   const [diffSides, setDiffSides] = useState<SkillDiffSides | null>(null);
@@ -88,6 +86,10 @@ export default function SkillsPage({
     null,
   );
   const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
+  const [pendingLibraryInstall, setPendingLibraryInstall] =
+    useState<LibrarySkillRow | null>(null);
+  const [pendingLibraryExpected, setPendingLibraryExpected] =
+    useState<LibrarySkillRow | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [pendingDedupe, setPendingDedupe] = useState<PendingDedupe | null>(null);
@@ -277,18 +279,6 @@ export default function SkillsPage({
   }, [pendingTransfer, copyDiffSkill, selectedSlot, onError]);
 
   useEffect(() => {
-    if (!selectedSkill || !page) {
-      return;
-    }
-    const checks: Record<string, boolean> = {};
-    for (const agent of page.agents) {
-      checks[agent.id] = selectedSkill.skill.expectedAgents.includes(agent.id);
-    }
-    setExpectedAgents(checks);
-    setExpectedMachinesText(selectedSkill.skill.expectedMachines.join(", "));
-  }, [selectedSkill, page]);
-
-  useEffect(() => {
     if (!selectedSkill) {
       setPreview(null);
       setPreviewError(null);
@@ -377,20 +367,11 @@ export default function SkillsPage({
       agentId: selectedAgent?.id,
       slotPath: selectedSlot?.path,
     });
-    setLibraryRow(null);
     setSelectedDiffPath(null);
     setDiffSides(null);
-    if (source === "localOnly" && selectedAgent) {
-      const checks: Record<string, boolean> = {};
-      for (const agent of page?.agents ?? []) {
-        checks[agent.id] = agent.id === selectedAgent.id;
-      }
-      setImportAgents(checks);
-    }
   }
 
   function openLibrarySkill(row: LibrarySkillRow) {
-    setLibraryRow(row);
     setSelectedSkill({
       skill: libraryEntryAsSkill(row),
       source: row.summarySource,
@@ -456,71 +437,37 @@ export default function SkillsPage({
     }
   }
 
-  async function importSelected() {
-    if (!selectedSkill || !selectedSlot || busy) {
+  async function saveLibraryExpected(
+    row: LibrarySkillRow,
+    agentIds: string[],
+    machinesText: string,
+  ) {
+    if (busy) {
       return;
     }
-    const agentIds = Object.entries(importAgents)
-      .filter(([, checked]) => checked)
-      .map(([id]) => id);
-    if (agentIds.length === 0) {
-      onError("请至少勾选一个 Agent");
-      return;
-    }
-    setBusy(true);
-    try {
-      await invoke("import_skill", {
-        slotPath: selectedSlot.path,
-        skillName: selectedSkill.skill.name,
-        agentIds,
-      });
-      const result = await refresh(nameQuery);
-      const refreshed = findSkill(
-        result,
-        selectedAgent?.id ?? "",
-        selectedSlot.path,
-        selectedSkill.skill.name,
-      );
-      if (refreshed) {
-        setSelectedSkill(refreshed);
-      }
-      onError(null);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveExpected() {
-    if (!selectedSkill || busy) {
-      return;
-    }
-    const agentIds = Object.entries(expectedAgents)
-      .filter(([, checked]) => checked)
-      .map(([id]) => id);
-    const machines = expectedMachinesText
+    const machines = machinesText
       .split(/[,，]/)
       .map((m) => m.trim())
       .filter((m) => m.length > 0);
     setBusy(true);
     try {
       await invoke("set_expected_install", {
-        skillName: selectedSkill.skill.name,
+        skillName: row.name,
         agentIds,
         machines,
       });
+      setPendingLibraryExpected(null);
       const result = await refresh(nameQuery);
-      if (view === "library") {
+      if (view === "library" && selectedSkill?.skill.name === row.name) {
         const rows = buildLibraryRows(result);
-        const row = rows.find((r) => r.name === selectedSkill.skill.name) ?? null;
-        if (row) {
-          openLibrarySkill(row);
+        const next = rows.find((r) => r.name === row.name) ?? null;
+        if (next) {
+          openLibrarySkill(next);
         } else {
           setSelectedSkill(null);
           setLibraryRow(null);
         }
-      } else {
+      } else if (selectedSkill?.skill.name === row.name) {
         const refreshed = findSkill(
           result,
           selectedAgent?.id ?? "",
@@ -820,28 +767,55 @@ export default function SkillsPage({
     }
   }
 
-  function libraryInstall(agentId: string) {
-    const agent = page?.agents.find((a) => a.id === agentId);
-    const slotPath = agent ? firstWritableSlot(agent) : null;
-    if (!slotPath) {
-      onError("该 Agent 没有可写槽位");
+  async function confirmLibraryInstall(row: LibrarySkillRow, agentIds: string[]) {
+    if (busy || agentIds.length === 0) {
       return;
     }
-    void installSelected(slotPath, agentId);
+    setBusy(true);
+    try {
+      for (const agentId of agentIds) {
+        const agent = page?.agents.find((a) => a.id === agentId);
+        const slotPath = agent ? firstWritableSlot(agent) : null;
+        if (!slotPath) {
+          throw new Error(`${agent?.displayName ?? agentId} 没有可写槽位`);
+        }
+        await invoke("install_skill", {
+          slotPath,
+          skillName: row.name,
+        });
+      }
+      setPendingLibraryInstall(null);
+      const result = await refresh(nameQuery);
+      if (view === "library" && selectedSkill?.skill.name === row.name) {
+        const rows = buildLibraryRows(result);
+        const next = rows.find((r) => r.name === row.name) ?? null;
+        if (next) {
+          openLibrarySkill(next);
+        }
+      }
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function libraryInspect(agentId: string) {
-    const agent = page?.agents.find((a) => a.id === agentId);
-    if (!agent || !selectedSkill) {
+  function openLibraryDiff(row: LibrarySkillRow) {
+    const agent =
+      (page?.agents ?? []).find((a) => row.agentStatuses[a.id] === "modified") ??
+      null;
+    if (!agent) {
+      onError("没有可查看差异的 Agent");
       return;
     }
     const slotPath = agent.slots[0]?.path ?? "";
     pendingOpenRef.current = {
-      agentId,
+      agentId: agent.id,
       slotPath,
-      name: selectedSkill.skill.name,
+      name: row.name,
     };
-    setView({ agentId, slotPath });
+    setView({ agentId: agent.id, slotPath });
   }
 
   function sourceOfChecked(name: string): string | null {
@@ -1061,6 +1035,10 @@ export default function SkillsPage({
           agents={page?.agents ?? []}
           selectedName={selectedSkill?.skill.name ?? null}
           onOpen={openLibrarySkill}
+          busy={busy}
+          onInstallRow={setPendingLibraryInstall}
+          onExpectedRow={setPendingLibraryExpected}
+          onDiffRow={openLibraryDiff}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
           nameFilterRef={nameFilterRef}
@@ -1112,6 +1090,28 @@ export default function SkillsPage({
         />
       ) : null}
 
+      {pendingLibraryInstall ? (
+        <LibraryInstallDialog
+          row={pendingLibraryInstall}
+          agents={page?.agents ?? []}
+          busy={busy}
+          onCancel={() => setPendingLibraryInstall(null)}
+          onConfirm={(ids) => void confirmLibraryInstall(pendingLibraryInstall, ids)}
+        />
+      ) : null}
+
+      {pendingLibraryExpected ? (
+        <ExpectedInstallDialog
+          row={pendingLibraryExpected}
+          agents={page?.agents ?? []}
+          busy={busy}
+          onCancel={() => setPendingLibraryExpected(null)}
+          onConfirm={(ids, machinesText) =>
+            void saveLibraryExpected(pendingLibraryExpected, ids, machinesText)
+          }
+        />
+      ) : null}
+
       {pendingTargetPick ? (
         <TransferTargetDialog
           mode={pendingTargetPick.mode}
@@ -1146,26 +1146,16 @@ export default function SkillsPage({
             </div>
             <SkillDetailPane
               viewMode={view === "library" ? "library" : "agent"}
-              agents={page?.agents ?? []}
               selectedSkill={selectedSkill}
-              libraryRow={libraryRow}
               selectedSlot={selectedSlot}
               preview={preview}
               previewLoading={previewLoading}
               previewError={previewError}
               busy={busy}
-              importAgents={importAgents}
-              onImportAgents={setImportAgents}
-              expectedAgents={expectedAgents}
-              onExpectedAgents={setExpectedAgents}
-              expectedMachinesText={expectedMachinesText}
-              onExpectedMachinesText={setExpectedMachinesText}
               diffFiles={diffFiles}
               selectedDiffPath={selectedDiffPath}
               diffSides={diffSides}
               onOpenDiffFile={(path) => void openDiffFile(path)}
-              onImport={() => void importSelected()}
-              onSaveExpected={() => void saveExpected()}
               onInstall={() => void installSelected()}
               onOverwrite={() => void overwriteSelected()}
               onAdopt={() => void adoptSelected()}
@@ -1174,8 +1164,6 @@ export default function SkillsPage({
                   void runUpgrade([selectedSkill.skill.name]);
                 }
               }}
-              onLibraryInstall={libraryInstall}
-              onLibraryInspect={libraryInspect}
               cliWarnings={cliWarnings}
               cliMessage={cliMessage}
               pendingDelete={pendingDelete}

@@ -16,6 +16,10 @@ type LibraryProps = {
   clients: McpClientScan[];
   selectedName: string | null;
   onOpen: (row: McpLibraryRow) => void;
+  busy: boolean;
+  onInstallRow: (row: McpLibraryRow) => void;
+  onExpectedRow: (row: McpLibraryRow) => void;
+  onDiffRow: (row: McpLibraryRow) => void;
 };
 
 type ClientProps = {
@@ -151,8 +155,15 @@ export default function McpListPane(props: Props) {
                 .sort((a, b) => a.name.localeCompare(b.name))
                 .map((row) => {
                   const selected = props.selectedName === row.name;
+                  const canInstall = props.clients.some(
+                    (client) =>
+                      row.clientStatuses[client.id] === "notInstalled" && client.writable,
+                  );
+                  const canDiff = props.clients.some(
+                    (client) => row.clientStatuses[client.id] === "modified",
+                  );
                   return (
-                    <li key={row.name}>
+                    <li key={row.name} className="skill-flat-row">
                       <button
                         type="button"
                         className={selected ? "skill-row-btn selected" : "skill-row-btn"}
@@ -189,6 +200,36 @@ export default function McpListPane(props: Props) {
                           })}
                         </span>
                       </button>
+                      <div className="row-actions">
+                        {canInstall ? (
+                          <button
+                            type="button"
+                            className="btn ghost compact"
+                            disabled={props.busy}
+                            onClick={() => props.onInstallRow(row)}
+                          >
+                            安装
+                          </button>
+                        ) : null}
+                        {canDiff ? (
+                          <button
+                            type="button"
+                            className="btn ghost compact"
+                            disabled={props.busy}
+                            onClick={() => props.onDiffRow(row)}
+                          >
+                            差异
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="btn ghost compact"
+                          disabled={props.busy}
+                          onClick={() => props.onExpectedRow(row)}
+                        >
+                          期望安装
+                        </button>
+                      </div>
                     </li>
                   );
                 })}

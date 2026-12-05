@@ -19,6 +19,10 @@ type LibraryProps = {
   agents: AgentScan[];
   selectedName: string | null;
   onOpen: (row: LibrarySkillRow) => void;
+  busy: boolean;
+  onInstallRow: (row: LibrarySkillRow) => void;
+  onExpectedRow: (row: LibrarySkillRow) => void;
+  onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 };
 
@@ -170,6 +174,10 @@ export default function SkillListPane(props: Props) {
             filter={props.statusFilter}
             selectedName={props.selectedName}
             onOpen={props.onOpen}
+            busy={props.busy}
+            onInstallRow={props.onInstallRow}
+            onExpectedRow={props.onExpectedRow}
+            onDiffRow={props.onDiffRow}
             duplicateNames={props.duplicateNames}
           />
         ) : props.slot ? (
@@ -224,6 +232,10 @@ function LibraryList({
   filter,
   selectedName,
   onOpen,
+  busy,
+  onInstallRow,
+  onExpectedRow,
+  onDiffRow,
   duplicateNames,
 }: {
   rows: LibrarySkillRow[];
@@ -231,6 +243,10 @@ function LibraryList({
   filter: StatusFilter;
   selectedName: string | null;
   onOpen: (row: LibrarySkillRow) => void;
+  busy: boolean;
+  onInstallRow: (row: LibrarySkillRow) => void;
+  onExpectedRow: (row: LibrarySkillRow) => void;
+  onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 }) {
   const visible = rows
@@ -251,8 +267,16 @@ function LibraryList({
     <ul className="skill-flat-list">
       {visible.map((row) => {
         const active = selectedName === row.name;
+        const canInstall = agents.some(
+          (agent) =>
+            row.agentStatuses[agent.id] === "notInstalled" &&
+            agent.slots.some((slot) => slot.writable),
+        );
+        const canDiff = agents.some(
+          (agent) => row.agentStatuses[agent.id] === "modified",
+        );
         return (
-          <li key={row.name}>
+          <li key={row.name} className="skill-flat-row">
             <button
               type="button"
               className={active ? "skill-row-btn selected" : "skill-row-btn"}
@@ -296,6 +320,36 @@ function LibraryList({
                 })}
               </span>
             </button>
+            <div className="row-actions">
+              {canInstall ? (
+                <button
+                  type="button"
+                  className="btn ghost compact"
+                  disabled={busy}
+                  onClick={() => onInstallRow(row)}
+                >
+                  安装
+                </button>
+              ) : null}
+              {canDiff ? (
+                <button
+                  type="button"
+                  className="btn ghost compact"
+                  disabled={busy}
+                  onClick={() => onDiffRow(row)}
+                >
+                  差异
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn ghost compact"
+                disabled={busy}
+                onClick={() => onExpectedRow(row)}
+              >
+                期望安装
+              </button>
+            </div>
           </li>
         );
       })}
