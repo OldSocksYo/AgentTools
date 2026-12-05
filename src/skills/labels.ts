@@ -72,3 +72,37 @@ export function pickSummarySource(sources: string[]): string {
   }
   return sources[0] ?? "consistent";
 }
+
+/** Library-row chip: 通用 Agent vs specific agents from expected install. */
+export function expectedScopeChip(
+  expectedIds: string[],
+  resolveName: (id: string) => string,
+): { label: string; tone: string; title: string } {
+  if (expectedIds.length === 0) {
+    return {
+      label: "未设期望",
+      tone: "neutral",
+      title: "还没有勾选期望安装的目标",
+    };
+  }
+  if (expectedIds.includes("general")) {
+    const others = expectedIds
+      .filter((id) => id !== "general")
+      .map(resolveName);
+    return {
+      label: "通用",
+      tone: "scope-general",
+      title: others.length
+        ? `通用 Agent；另期望：${others.join("、")}`
+        : "期望安装到通用 Agent（还会读取通用的 Agent 会看到这份）",
+    };
+  }
+  const names = expectedIds.map(resolveName);
+  const label =
+    names.length <= 2 ? names.join(" · ") : `${names[0]} 等${names.length}个`;
+  return {
+    label,
+    tone: "scope-agent",
+    title: `期望安装：${names.join("、")}`,
+  };
+}

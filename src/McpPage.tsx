@@ -377,6 +377,12 @@ export default function McpPage({
       <McpSidebar
         page={page}
         view={view}
+        libraryCount={page?.libraryServers.length ?? 0}
+        libraryNotInstalled={
+          (page?.libraryServers ?? []).filter(
+            (row) => row.summarySource === "notInstalled",
+          ).length
+        }
         onSelectLibrary={() => setView("library")}
         onSelectClientTab={selectClientTab}
         onSelectClient={(client: McpClientScan) =>

@@ -1019,6 +1019,10 @@ export default function SkillsPage({
       <SkillSidebar
         page={page}
         view={view}
+        libraryCount={libraryRows.length}
+        libraryNotInstalled={
+          libraryRows.filter((row) => row.summarySource === "notInstalled").length
+        }
         onSelectLibrary={() => setView("library")}
         onSelectAgentTab={selectAgentTab}
         onSelectAgent={selectAgent}

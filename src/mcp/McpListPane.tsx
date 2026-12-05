@@ -1,5 +1,10 @@
 import type { RefObject } from "react";
-import { MCP_STATUS_FILTER_OPTIONS, sourceLabel, sourceTone } from "./labels";
+import {
+  expectedScopeChip,
+  MCP_STATUS_FILTER_OPTIONS,
+  sourceLabel,
+  sourceTone,
+} from "./labels";
 import McpBatchBar from "./McpBatchBar";
 import type {
   McpClientScan,
@@ -162,6 +167,11 @@ export default function McpListPane(props: Props) {
                   const canDiff = props.clients.some(
                     (client) => row.clientStatuses[client.id] === "modified",
                   );
+                  const scope = expectedScopeChip(
+                    row.expectedAgents,
+                    (id) =>
+                      props.clients.find((client) => client.id === id)?.displayName ?? id,
+                  );
                   return (
                     <li key={row.name} className="skill-flat-row">
                       <button
@@ -171,6 +181,12 @@ export default function McpListPane(props: Props) {
                       >
                         <span className="skill-row-main">
                           <span className="skill-name">{row.name}</span>
+                          <span
+                            className={`status-chip tone-${scope.tone}`}
+                            title={scope.title}
+                          >
+                            {scope.label}
+                          </span>
                           <span
                             className={`status-chip tone-${sourceTone(row.summarySource)}`}
                           >

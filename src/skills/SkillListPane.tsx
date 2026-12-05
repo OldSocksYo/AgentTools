@@ -1,5 +1,10 @@
 import type { RefObject } from "react";
-import { sourceLabel, sourceTone, STATUS_FILTER_OPTIONS } from "./labels";
+import {
+  expectedScopeChip,
+  sourceLabel,
+  sourceTone,
+  STATUS_FILTER_OPTIONS,
+} from "./labels";
 import type {
   AgentScan,
   LibrarySkillRow,
@@ -275,6 +280,10 @@ function LibraryList({
         const canDiff = agents.some(
           (agent) => row.agentStatuses[agent.id] === "modified",
         );
+        const scope = expectedScopeChip(
+          row.expectedAgents,
+          (id) => agents.find((agent) => agent.id === id)?.displayName ?? id,
+        );
         return (
           <li key={row.name} className="skill-flat-row">
             <button
@@ -284,6 +293,12 @@ function LibraryList({
             >
               <span className="skill-row-main">
                 <span className="skill-name">{row.name}</span>
+                <span
+                  className={`status-chip tone-${scope.tone}`}
+                  title={scope.title}
+                >
+                  {scope.label}
+                </span>
                 <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
                   <span className="status-dot" aria-hidden />
                   {sourceLabel(row.summarySource)}

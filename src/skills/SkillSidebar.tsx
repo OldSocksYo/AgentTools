@@ -3,6 +3,8 @@ import type { AgentScan, SidebarView, SkillPage } from "./types";
 type Props = {
   page: SkillPage | null;
   view: SidebarView;
+  libraryCount: number;
+  libraryNotInstalled: number;
   onSelectLibrary: () => void;
   onSelectAgentTab: () => void;
   onSelectAgent: (agent: AgentScan, slotPath?: string) => void;
@@ -11,6 +13,8 @@ type Props = {
 export default function SkillSidebar({
   page,
   view,
+  libraryCount,
+  libraryNotInstalled,
   onSelectLibrary,
   onSelectAgentTab,
   onSelectAgent,
@@ -41,7 +45,21 @@ export default function SkillSidebar({
       </div>
 
       {view === "library" ? (
-        <p className="side-hint">可同步的 skill 正文；期望安装到哪些 Agent。</p>
+        <div className="side-library-summary">
+          <p className="side-hint">
+            库没有二级目录；skill 列表在右侧。这里切换视图，期望安装与安装操作在列表行上。
+          </p>
+          <dl className="side-stat-list">
+            <div className="side-stat">
+              <dt>库内</dt>
+              <dd>{libraryCount}</dd>
+            </div>
+            <div className="side-stat">
+              <dt>未装齐</dt>
+              <dd>{libraryNotInstalled}</dd>
+            </div>
+          </dl>
+        </div>
       ) : (page?.agents.length ?? 0) === 0 ? (
         <p className="empty">还没有登记 Agent。打开顶栏「设置」添加。</p>
       ) : (

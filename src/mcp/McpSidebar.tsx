@@ -3,6 +3,8 @@ import type { McpClientScan, McpPage, McpSidebarView } from "./types";
 type Props = {
   page: McpPage | null;
   view: McpSidebarView;
+  libraryCount: number;
+  libraryNotInstalled: number;
   onSelectLibrary: () => void;
   onSelectClientTab: () => void;
   onSelectClient: (client: McpClientScan) => void;
@@ -11,6 +13,8 @@ type Props = {
 export default function McpSidebar({
   page,
   view,
+  libraryCount,
+  libraryNotInstalled,
   onSelectLibrary,
   onSelectClientTab,
   onSelectClient,
@@ -41,7 +45,21 @@ export default function McpSidebar({
       </div>
 
       {view === "library" ? (
-        <p className="side-hint">可同步的 MCP 正文；期望安装到哪些客户端。</p>
+        <div className="side-library-summary">
+          <p className="side-hint">
+            库没有二级目录；server 列表在右侧。这里切换视图，期望安装与安装操作在列表行上。
+          </p>
+          <dl className="side-stat-list">
+            <div className="side-stat">
+              <dt>库内</dt>
+              <dd>{libraryCount}</dd>
+            </div>
+            <div className="side-stat">
+              <dt>未装齐</dt>
+              <dd>{libraryNotInstalled}</dd>
+            </div>
+          </dl>
+        </div>
       ) : (page?.clients.length ?? 0) === 0 ? (
         <p className="empty">还没有登记客户端。打开顶栏「设置」添加。</p>
       ) : (
