@@ -800,4 +800,99 @@ mod tests {
         );
         assert!(expanded.is_empty());
     }
+
+    #[test]
+    fn plan_skill_lock_repair_lists_missing_kin() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("mine")).unwrap();
+        fs::write(slot.join("mine/SKILL.md"), "# mine\n").unwrap();
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"locked":{"source":"owner/repo","sourceType":"github"}}}"#,
+        )
+        .unwrap();
+
+        let plan = plan_skill_lock_repair(home.path()).unwrap();
+        assert_eq!(plan.source, "owner/repo");
+        assert_eq!(plan.skill_names, vec!["kin".to_string()]);
+    }
+
+    #[test]
+    fn repair_skill_lock_runs_add_and_checks_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        let lock_path = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#,
+        )
+        .unwrap();
+
+        let mut cli = FakeCli::default().push_ok(0, "ok\n", "");
+        // Simulate CLI writing kin into the lock.
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
+        )
+        .unwrap();
+        // FakeCli returns immediately; rewrite lock before run by using a custom cli.
+        // The function reads lock after CLI returns, so write the repaired lock in the
+        // response path by replacing FakeCli behavior: push_ok already returns, then
+        // we need the lock updated before repair_skill_lock reads it. Write after plan
+        // but the order in repair is: plan -> cli.run -> read lock. So update lock in
+        // a wrapper by writing before calling repair after configuring FakeCli to
+        // rewrite... Easiest: write repaired lock file before calling repair, since
+        // plan only needs missing kin; after cli.run it re-reads. Write repaired
+        // content now so post-run read succeeds.
+        let result = {
+            // Re-write incomplete lock for plan, then FakeCli callback-style:
+            fs::write(
+                &lock_path,
+                r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#,
+            )
+            .unwrap();
+            struct RewriteCli {
+                lock_path: PathBuf,
+                inner: FakeCli,
+            }
+            impl SkillsCli for RewriteCli {
+                fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
+                    let out = self.inner.run(args)?;
+                    fs::write(
+                        &self.lock_path,
+                        r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
+                    )
+                    .unwrap();
+                    Ok(out)
+                }
+            }
+            let mut cli = RewriteCli {
+                lock_path: lock_path.clone(),
+                inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
+            };
+            repair_skill_lock(home.path(), &mut cli).unwrap()
+        };
+        assert_eq!(result.source, "owner/repo");
+        assert_eq!(result.repaired, vec!["kin".to_string()]);
+        assert!(result.still_missing.is_empty());
+        assert_eq!(
+            cli_calls_unused(),
+            ()
+        );
+        let _ = cli; // silence if needed
+        fn cli_calls_unused() {}
+    }
 }
