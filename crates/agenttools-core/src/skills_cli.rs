@@ -1078,6 +1078,36 @@ mod tests {
     }
 
     #[test]
+    fn repair_skill_lock_explains_no_matching_skills() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"locked":{"source":"mattpocock/skills"}}}"#,
+        )
+        .unwrap();
+
+        let mut cli = FakeCli::default().push_ok(
+            1,
+            "\u{1b}[38;5;250m███████╗\u{1b}[0m\nx  No matching skills found for: kin\n",
+            "",
+        );
+        let err = repair_skill_lock(home.path(), &mut cli, "general", &slot, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("找不到这些 skill"), "{err}");
+        assert!(err.contains("mattpocock/skills"), "{err}");
+        assert!(err.contains("kin"), "{err}");
+        assert!(!err.contains("[38;5"), "{err}");
+    }
+
+    #[test]
     fn repair_skill_lock_can_target_one_name() {
         let home = tempfile::tempdir().unwrap();
         let slot = home.path().join(".agents/skills");
