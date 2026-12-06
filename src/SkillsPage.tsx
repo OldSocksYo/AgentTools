@@ -987,15 +987,58 @@ export default function SkillsPage({
     }
   }
 
-  async function beginDedupe() {
-    if (checkedDuplicates.length === 0 || !beginBusy("正在分析重复…")) {
+  function defaultKeepBySkill(groups: DuplicateGroup[]): Record<string, string> {
+    const keepBySkill: Record<string, string> = {};
+    for (const group of groups) {
+      const writable = group.locations.filter((loc) => loc.writable);
+      const preferred =
+        writable.find((loc) => loc.agentId === "general") ?? writable[0];
+      if (preferred) {
+        keepBySkill[group.key] = preferred.slotPath;
+      }
+    }
+    return keepBySkill;
+  }
+
+  async function beginDedupe(skillNames?: string[]) {
+    const targets =
+      skillNames && skillNames.length > 0 ? skillNames : checkedDuplicates;
+    if (targets.length === 0) {
+      onError("没有可清理的重复项");
+      return;
+    }
+    if (!beginBusy("正在分析重复…")) {
       return;
     }
     try {
+      let groups = duplicateGroups.filter(
+        (group) => group.kind === "name" && targets.includes(group.key),
+      );
+      if (groups.length === 0) {
+        const all = await invoke<DuplicateGroup[]>("find_skill_duplicates");
+        groups = all.filter(
+          (group) => group.kind === "name" && targets.includes(group.key),
+        );
+        setDuplicateGroups(all.filter((group) => group.kind === "name"));
+        setDuplicateNames(
+          new Set(all.filter((group) => group.kind === "name").map((g) => g.key)),
+        );
+      }
+      if (groups.length === 0) {
+        onError("所选 skill 不是跨槽同名重复");
+        return;
+      }
+      const names = groups.map((group) => group.key);
+      const keepBySkill = defaultKeepBySkill(groups);
+      const keepChoices = Object.entries(keepBySkill).map(([skillName, slotPath]) => ({
+        skillName,
+        slotPath,
+      }));
       const preview = await invoke<DedupeCleanupPreview>("preview_dedupe_cleanup", {
-        skillNames: checkedDuplicates,
+        skillNames: names,
+        keepChoices,
       });
-      setPendingDedupe({ skillNames: checkedDuplicates, preview });
+      setPendingDedupe({ skillNames: names, groups, keepBySkill, preview });
       setPendingDelete(null);
       setPendingTransfer(null);
       onError(null);
@@ -1006,12 +1049,38 @@ export default function SkillsPage({
     }
   }
 
+  async function updateDedupeKeep(skillName: string, slotPath: string) {
+    if (!pendingDedupe || busy) {
+      return;
+    }
+    const keepBySkill = { ...pendingDedupe.keepBySkill, [skillName]: slotPath };
+    const keepChoices = Object.entries(keepBySkill).map(([name, path]) => ({
+      skillName: name,
+      slotPath: path,
+    }));
+    try {
+      const preview = await invoke<DedupeCleanupPreview>("preview_dedupe_cleanup", {
+        skillNames: pendingDedupe.skillNames,
+        keepChoices,
+      });
+      setPendingDedupe({ ...pendingDedupe, keepBySkill, preview });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function confirmDedupe() {
     if (!pendingDedupe || !beginBusy("正在去重清理…")) {
       return;
     }
     try {
-      await invoke("cleanup_duplicates", { skillNames: pendingDedupe.skillNames });
+      const keepChoices = Object.entries(pendingDedupe.keepBySkill).map(
+        ([skillName, slotPath]) => ({ skillName, slotPath }),
+      );
+      await invoke("cleanup_duplicates", {
+        skillNames: pendingDedupe.skillNames,
+        keepChoices,
+      });
       setPendingDedupe(null);
       setCheckedSkills({});
       setSelectedSkill(null);
