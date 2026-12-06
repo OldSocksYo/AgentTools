@@ -195,6 +195,14 @@ export type PendingUpgradeAdopt = {
   slotPath: string;
 };
 
+export type PendingLockRepair = {
+  agentId: string;
+  agentLabel: string;
+  cliAgent: string;
+  source: string;
+  skillNames: string[];
+};
+
 export type ImportAllLocalItem = {
   skillName: string;
   sourceAgentId: string;

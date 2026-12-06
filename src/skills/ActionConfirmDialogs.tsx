@@ -2,6 +2,7 @@ import type {
   DuplicateGroup,
   PendingDedupe,
   PendingDelete,
+  PendingLockRepair,
   PendingTransfer,
   PendingUpgradeAdopt,
   SkillDiffSides,
@@ -322,6 +323,62 @@ export function UpgradeAdoptDialog({
             onClick={onConfirm}
           >
             {busy ? "处理中…" : "用槽位更新库"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LockRepairConfirmDialog({
+  pending,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  pending: PendingLockRepair;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const count = pending.skillNames.length;
+  const nameHint =
+    count === 1 ? `「${pending.skillNames[0]}」` : `${count} 个未入锁的工具安装 skill`;
+  const command = `npx skills add ${pending.source} -g -a ${pending.cliAgent} -y`;
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={busy ? undefined : onCancel}
+    >
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="skill-lock-repair-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h3 id="skill-lock-repair-title" className="modal-title">
+          一键补锁
+        </h3>
+        <p className="modal-lead">
+          将仅为「{pending.agentLabel}」补全 {nameHint}，不会写入其它 Agent 目录。
+        </p>
+        <p className="hint">
+          命令：
+          <code>{command}</code>
+        </p>
+        <div className="modal-actions">
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? "补锁中…" : "确认补锁"}
           </button>
         </div>
       </div>

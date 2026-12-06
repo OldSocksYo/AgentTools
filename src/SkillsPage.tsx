@@ -11,6 +11,7 @@ import SkillSidebar from "./skills/SkillSidebar";
 import {
   DeleteConfirmDialog,
   DedupeConfirmDialog,
+  LockRepairConfirmDialog,
   TransferOverwriteDialog,
   UpgradeAdoptDialog,
 } from "./skills/ActionConfirmDialogs";
@@ -30,6 +31,7 @@ import type {
   OtherAgentTarget,
   PendingDedupe,
   PendingDelete,
+  PendingLockRepair,
   PendingTransfer,
   PendingUpgradeAdopt,
   ScopeFilter,
@@ -121,6 +123,8 @@ export default function SkillsPage({
   const [pendingDedupe, setPendingDedupe] = useState<PendingDedupe | null>(null);
   const [pendingUpgradeAdopt, setPendingUpgradeAdopt] =
     useState<PendingUpgradeAdopt | null>(null);
+  const [pendingLockRepair, setPendingLockRepair] =
+    useState<PendingLockRepair | null>(null);
   const [upgradableNames, setUpgradableNames] = useState<string[]>([]);
   const [duplicateNames, setDuplicateNames] = useState<Set<string>>(new Set());
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
@@ -262,6 +266,7 @@ export default function SkillsPage({
     setPendingDelete(null);
     setPendingDedupe(null);
     setPendingUpgradeAdopt(null);
+    setPendingLockRepair(null);
     setCopyDiffSkill(null);
     setCopyDiffFiles([]);
     setCopyDiffPath(null);
@@ -697,7 +702,9 @@ export default function SkillsPage({
     }
     setPendingDelete(null);
     setPendingTransfer(null);
+    setPendingLockRepair(null);
     setPendingTargetPick({ mode, skillNames });
+    onError(null);
   }
 
   async function beginDelete(skillNames: string[]) {
@@ -721,6 +728,7 @@ export default function SkillsPage({
       });
       setPendingTransfer(null);
       setPendingTargetPick(null);
+      setPendingLockRepair(null);
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -1002,7 +1010,9 @@ export default function SkillsPage({
     setPendingImportAll(null);
     setPendingTransfer(null);
     setPendingTargetPick(null);
+    setPendingLockRepair(null);
     setPendingImportNames(skillNames);
+    onError(null);
   }
 
   function openImportBatch() {
@@ -1021,6 +1031,7 @@ export default function SkillsPage({
       setPendingImportNames(null);
       setPendingDelete(null);
       setPendingDedupe(null);
+      setPendingLockRepair(null);
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -1145,6 +1156,7 @@ export default function SkillsPage({
       setPendingDedupe({ skillNames: names, groups, keepBySkill, preview });
       setPendingDelete(null);
       setPendingTransfer(null);
+      setPendingLockRepair(null);
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -1234,10 +1246,10 @@ export default function SkillsPage({
     }
   }
 
-  async function runRepairLock(skillNames?: string[]) {
+  function runRepairLock(skillNames?: string[]) {
     const plan = selectedAgent?.lockRepair;
     const agentId = selectedAgent?.id;
-    if (!plan || !agentId || plan.skillNames.length === 0) {
+    if (!plan || !agentId || plan.skillNames.length === 0 || busyRef.current) {
       return;
     }
     const targets =
@@ -1247,18 +1259,30 @@ export default function SkillsPage({
     if (targets.length === 0) {
       return;
     }
-    // Confirm before busy, and snapshot so a second click can't reuse stale counts.
-    const count = targets.length;
-    const source = plan.source;
-    const agentLabel = selectedAgent?.displayName ?? agentId;
-    const nameHint =
-      count === 1 ? `「${targets[0]}」` : `${count} 个未入锁的工具安装 skill`;
-    const ok = window.confirm(
-      `将仅对「${agentLabel}」调用 npx skills add ${source} -a ${plan.cliAgent}，补全 ${nameHint}。\n不会写入其它 Agent 目录。可能从上游刷新该槽位。继续？`,
-    );
-    if (!ok) {
+    // Snapshot before confirm so a second click can't reuse stale counts.
+    setPendingDelete(null);
+    setPendingTransfer(null);
+    setPendingDedupe(null);
+    setPendingImportAll(null);
+    setPendingImportNames(null);
+    setPendingTargetPick(null);
+    setPendingUpgradeAdopt(null);
+    setPendingLockRepair({
+      agentId,
+      agentLabel: selectedAgent?.displayName ?? agentId,
+      cliAgent: plan.cliAgent,
+      source: plan.source,
+      skillNames: targets,
+    });
+    onError(null);
+  }
+
+  async function confirmRepairLock() {
+    if (!pendingLockRepair) {
       return;
     }
+    const { agentId, agentLabel, source, skillNames: targets } = pendingLockRepair;
+    const count = targets.length;
     if (!beginBusy(`正在补写锁记录（${agentLabel} · ${count} 个）…`)) {
       return;
     }
@@ -1288,6 +1312,8 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
+      // Close after finish so the result banner never stacks under the confirm.
+      setPendingLockRepair(null);
       endBusy();
     }
   }
@@ -1363,9 +1389,21 @@ export default function SkillsPage({
           selectedName={selectedSkill?.skill.name ?? null}
           onOpen={openLibrarySkill}
           busy={busy}
-          onInstallRow={setPendingLibraryInstall}
-          onExpectedRow={setPendingLibraryExpected}
-          onMetaRow={setPendingLibraryMeta}
+          onInstallRow={(row) => {
+            setPendingLockRepair(null);
+            setPendingLibraryInstall(row);
+            onError(null);
+          }}
+          onExpectedRow={(row) => {
+            setPendingLockRepair(null);
+            setPendingLibraryExpected(row);
+            onError(null);
+          }}
+          onMetaRow={(row) => {
+            setPendingLockRepair(null);
+            setPendingLibraryMeta(row);
+            onError(null);
+          }}
           onDiffRow={openLibraryDiff}
           onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}
@@ -1581,6 +1619,19 @@ export default function SkillsPage({
           onSkip={() => {
             if (!busy) {
               setPendingUpgradeAdopt(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {pendingLockRepair ? (
+        <LockRepairConfirmDialog
+          pending={pendingLockRepair}
+          busy={busy}
+          onConfirm={() => void confirmRepairLock()}
+          onCancel={() => {
+            if (!busy) {
+              setPendingLockRepair(null);
             }
           }}
         />

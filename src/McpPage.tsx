@@ -285,6 +285,7 @@ export default function McpPage({
     setPendingTransfer(null);
     setPendingImportNames(null);
     setPendingTargetPick({ mode, serverNames });
+    onError(null);
   }
 
   function openImportNames(serverNames: string[]) {
@@ -296,6 +297,7 @@ export default function McpPage({
     setPendingTransfer(null);
     setPendingTargetPick(null);
     setPendingImportNames(serverNames);
+    onError(null);
   }
 
   function openImportBatch() {
@@ -415,6 +417,7 @@ export default function McpPage({
       setPendingTransfer(null);
       setPendingTargetPick(null);
       setPendingImportNames(null);
+      onError(null);
     });
   }
 
@@ -531,8 +534,14 @@ export default function McpPage({
           selectedName={selected?.entry.name ?? null}
           onOpen={openLibraryRow}
           busy={busy}
-          onInstallRow={setPendingLibraryInstall}
-          onExpectedRow={setPendingLibraryExpected}
+          onInstallRow={(row) => {
+            setPendingLibraryInstall(row);
+            onError(null);
+          }}
+          onExpectedRow={(row) => {
+            setPendingLibraryExpected(row);
+            onError(null);
+          }}
           onDiffRow={(row) => {
             const client =
               (page?.clients ?? []).find(

@@ -167,7 +167,7 @@ pub fn upgrade_skills(
         return Err(OpenError::Skill(format!(
             "升级失败（退出码 {}）：{}",
             out.exit_code,
-            first_useful_line(&message).unwrap_or("npx skills update 失败")
+            first_useful_line(&message).unwrap_or_else(|| "npx skills update 失败".into())
         )));
     }
 
@@ -213,8 +213,70 @@ fn looks_like_missing_npx_package(message: &str) -> bool {
         || lower.contains("command not found")
 }
 
-fn first_useful_line(message: &str) -> Option<&str> {
-    message.lines().map(str::trim).find(|l| !l.is_empty())
+fn first_useful_line(message: &str) -> Option<String> {
+    let cleaned = strip_ansi(message);
+    let lines: Vec<&str> = cleaned
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    for line in &lines {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("no matching")
+            || lower.contains("error")
+            || lower.contains("failed")
+            || lower.contains("not found")
+            || line.starts_with('✗')
+            || line.strip_prefix('x').is_some_and(|rest| rest.starts_with(' '))
+        {
+            return Some((*line).trim_start_matches(['x', '✗', ' ']).to_string());
+        }
+    }
+    lines
+        .into_iter()
+        .find(|l| !is_cli_noise_line(l))
+        .map(str::to_string)
+}
+
+fn is_cli_noise_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with("Tip:") || trimmed.starts_with("T   skills") {
+        return true;
+    }
+    // ASCII / block banner rows from the skills CLI splash.
+    let alnum = trimmed.chars().filter(|c| c.is_ascii_alphanumeric()).count();
+    if alnum == 0 {
+        return true;
+    }
+    trimmed.contains('█') || trimmed.contains('╔') || trimmed.contains('╚')
+}
+
+/// Parse `No matching skills found for: a, b, c` from skills CLI output.
+fn parse_no_matching_skills(message: &str) -> Option<Vec<String>> {
+    let cleaned = strip_ansi(message);
+    for line in cleaned.lines() {
+        let trimmed = line.trim().trim_start_matches(['x', '✗', ' ', '|']);
+        let lower = trimmed.to_ascii_lowercase();
+        let Some(rest) = lower
+            .find("no matching skills found for:")
+            .map(|i| trimmed[i + "no matching skills found for:".len()..].trim())
+        else {
+            continue;
+        };
+        let names: Vec<String> = rest
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !names.is_empty() {
+            return Some(names);
+        }
+    }
+    None
 }
 
 /// Names the CLI explicitly reported as updated (e.g. `Updated demo`).
@@ -636,10 +698,21 @@ pub fn repair_skill_lock(
         ));
     }
     if out.exit_code != 0 {
+        if let Some(names) = parse_no_matching_skills(&message) {
+            let shown = if names.len() > 8 {
+                format!("{} 等 {} 个", names[..8].join("、"), names.len())
+            } else {
+                names.join("、")
+            };
+            return Err(OpenError::Skill(format!(
+                "补全锁失败：来源 {} 中找不到这些 skill（{}）。它们可能来自其它仓库、本地拷贝或已改名，无法用这一键补锁写入。",
+                plan.source, shown
+            )));
+        }
         return Err(OpenError::Skill(format!(
             "补全锁失败（退出码 {}）：{}",
             out.exit_code,
-            first_useful_line(&message).unwrap_or("npx skills add 失败")
+            first_useful_line(&message).unwrap_or_else(|| "npx skills add 失败".into())
         )));
     }
 
