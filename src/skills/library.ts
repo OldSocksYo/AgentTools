@@ -42,12 +42,18 @@ export function findModifiedSlot(
   return null;
 }
 
+export type InstallSlotCandidate = {
+  agentId: string;
+  displayName: string;
+  slotPath: string;
+};
+
 /** Writable slots where this library skill is notInstalled. */
 export function writableNotInstalledSlots(
   agents: AgentScan[],
   skillName: string,
-): { agentId: string; displayName: string; slotPath: string }[] {
-  const out: { agentId: string; displayName: string; slotPath: string }[] = [];
+): InstallSlotCandidate[] {
+  const out: InstallSlotCandidate[] = [];
   for (const agent of agents) {
     for (const slot of agent.slots) {
       if (!slot.writable) {
@@ -64,6 +70,20 @@ export function writableNotInstalledSlots(
     }
   }
   return out;
+}
+
+/** Union of writable notInstalled slots across several library skills. */
+export function unionWritableNotInstalledSlots(
+  agents: AgentScan[],
+  skillNames: string[],
+): InstallSlotCandidate[] {
+  const byPath = new Map<string, InstallSlotCandidate>();
+  for (const name of skillNames) {
+    for (const candidate of writableNotInstalledSlots(agents, name)) {
+      byPath.set(candidate.slotPath, candidate);
+    }
+  }
+  return Array.from(byPath.values());
 }
 
 /** Aggregate library skills and per-agent status from a normal scan. */

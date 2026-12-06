@@ -4,6 +4,7 @@ import {
   buildLibraryRows,
   findModifiedSlot,
   libraryEntryAsSkill,
+  writableNotInstalledSlots,
 } from "./skills/library";
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane from "./skills/SkillListPane";
@@ -112,8 +113,9 @@ export default function SkillsPage({
   const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
   const [pendingImportAll, setPendingImportAll] =
     useState<ImportAllLocalPreview | null>(null);
-  const [pendingLibraryInstall, setPendingLibraryInstall] =
-    useState<LibrarySkillRow | null>(null);
+  const [pendingLibraryInstallNames, setPendingLibraryInstallNames] = useState<
+    string[] | null
+  >(null);
   const [pendingLibraryExpected, setPendingLibraryExpected] =
     useState<LibrarySkillRow | null>(null);
   const [pendingLibraryMeta, setPendingLibraryMeta] =
@@ -274,6 +276,8 @@ export default function SkillsPage({
     setStatusFilter("all");
     setScopeFilter("all");
     setPendingLibraryMeta(null);
+    setPendingLibraryInstallNames(null);
+    setPendingLibraryExpected(null);
     if (pending) {
       const current = pageRef.current;
       setSelectedSkill(
@@ -912,20 +916,61 @@ export default function SkillsPage({
     }
   }
 
-  async function confirmLibraryInstall(row: LibrarySkillRow, slotPaths: string[]) {
-    if (slotPaths.length === 0 || !beginBusy(`正在安装「${row.name}」…`)) {
+  function openLibraryInstall(names: string[]) {
+    const installable = names.filter(
+      (name) =>
+        writableNotInstalledSlots(page?.agents ?? [], name).length > 0,
+    );
+    if (installable.length === 0) {
+      onError("没有可安装的目标槽位");
+      return;
+    }
+    setPendingLockRepair(null);
+    setPendingLibraryInstallNames(installable);
+    onError(null);
+  }
+
+  async function confirmLibraryInstall(skillNames: string[], slotPaths: string[]) {
+    if (skillNames.length === 0 || slotPaths.length === 0) {
+      return;
+    }
+    const busyLabel =
+      skillNames.length === 1
+        ? `正在安装「${skillNames[0]}」…`
+        : `正在安装 ${skillNames.length} 个 skill…`;
+    if (!beginBusy(busyLabel)) {
       return;
     }
     try {
-      await invoke("install_skill_to_slots", {
-        skillName: row.name,
-        slotPaths,
-      });
-      setPendingLibraryInstall(null);
+      const agents = page?.agents ?? [];
+      let installed = 0;
+      for (const skillName of skillNames) {
+        const applicable = writableNotInstalledSlots(agents, skillName)
+          .map((candidate) => candidate.slotPath)
+          .filter((path) => slotPaths.includes(path));
+        if (applicable.length === 0) {
+          continue;
+        }
+        await invoke("install_skill_to_slots", {
+          skillName,
+          slotPaths: applicable,
+        });
+        installed += 1;
+      }
+      if (installed === 0) {
+        throw new Error("所选槽位上这些 skill 都已安装或不适用");
+      }
+      setPendingLibraryInstallNames(null);
+      setCheckedSkills({});
       const result = await refresh(nameQuery);
-      if (view === "library" && selectedSkill?.skill.name === row.name) {
+      if (
+        view === "library" &&
+        selectedSkill &&
+        skillNames.includes(selectedSkill.skill.name)
+      ) {
         const rows = buildLibraryRows(result);
-        const next = rows.find((r) => r.name === row.name) ?? null;
+        const next =
+          rows.find((r) => r.name === selectedSkill.skill.name) ?? null;
         if (next) {
           openLibrarySkill(next);
         }
@@ -1389,11 +1434,11 @@ export default function SkillsPage({
           selectedName={selectedSkill?.skill.name ?? null}
           onOpen={openLibrarySkill}
           busy={busy}
-          onInstallRow={(row) => {
-            setPendingLockRepair(null);
-            setPendingLibraryInstall(row);
-            onError(null);
-          }}
+          checkedSkills={checkedSkills}
+          onToggleChecked={toggleChecked}
+          onToggleAllChecked={toggleAllChecked}
+          onInstallRow={(row) => openLibraryInstall([row.name])}
+          onInstallNames={openLibraryInstall}
           onExpectedRow={(row) => {
             setPendingLockRepair(null);
             setPendingLibraryExpected(row);
@@ -1489,18 +1534,18 @@ export default function SkillsPage({
         />
       ) : null}
 
-      {pendingLibraryInstall ? (
+      {pendingLibraryInstallNames ? (
         <LibraryInstallDialog
-          row={pendingLibraryInstall}
+          skillNames={pendingLibraryInstallNames}
           agents={page?.agents ?? []}
           busy={busy}
           onCancel={() => {
             if (!busy) {
-              setPendingLibraryInstall(null);
+              setPendingLibraryInstallNames(null);
             }
           }}
           onConfirm={(paths) =>
-            void confirmLibraryInstall(pendingLibraryInstall, paths)
+            void confirmLibraryInstall(pendingLibraryInstallNames, paths)
           }
         />
       ) : null}

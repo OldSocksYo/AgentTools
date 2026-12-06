@@ -32,7 +32,11 @@ type LibraryProps = {
   selectedName: string | null;
   onOpen: (row: LibrarySkillRow) => void;
   busy: boolean;
+  checkedSkills: Record<string, boolean>;
+  onToggleChecked: (name: string, checked: boolean) => void;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
   onInstallRow: (row: LibrarySkillRow) => void;
+  onInstallNames: (names: string[]) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
@@ -139,6 +143,22 @@ export default function SkillListPane(props: Props) {
   const flatAgentRows =
     props.mode === "agent" ? flattenGroups(props.groups) : [];
 
+  const visibleLibraryRows =
+    props.mode === "library"
+      ? props.rows
+          .filter(
+            (row) =>
+              passesFilter(
+                row.summarySource,
+                row.name,
+                props.statusFilter,
+                props.duplicateNames,
+              ) && passesScope(row, props.scopeFilter, true),
+          )
+          .slice()
+          .sort((a, b) => a.name.localeCompare(b.name))
+      : [];
+
   const visibleNameSet =
     props.mode === "agent"
       ? new Set(
@@ -155,14 +175,22 @@ export default function SkillListPane(props: Props) {
             )
             .map((row) => row.skill.name),
         )
-      : new Set<string>();
-  const checkedNames =
-    props.mode === "agent"
-      ? Object.entries(props.checkedSkills)
-          .filter(([name, on]) => on && visibleNameSet.has(name))
-          .map(([name]) => name)
-      : [];
+      : new Set(visibleLibraryRows.map((row) => row.name));
+  const checkedNames = Object.entries(props.checkedSkills)
+    .filter(([name, on]) => on && visibleNameSet.has(name))
+    .map(([name]) => name);
   const checkedCount = checkedNames.length;
+  const libraryInstallableNames =
+    props.mode === "library"
+      ? visibleLibraryRows
+          .filter(
+            (row) => writableNotInstalledSlots(props.agents, row.name).length > 0,
+          )
+          .map((row) => row.name)
+      : [];
+  const checkedLibraryInstallable = checkedNames.filter((name) =>
+    libraryInstallableNames.includes(name),
+  );
 
   const todoChips = useMemo(() => {
     const chips: TodoChip[] = [];
@@ -341,20 +369,33 @@ export default function SkillListPane(props: Props) {
 
       <div className="skills-list-scroll">
         {props.mode === "library" ? (
-          <LibraryList
-            rows={props.rows}
-            agents={props.agents}
-            filter={props.statusFilter}
-            selectedName={props.selectedName}
-            onOpen={props.onOpen}
-            busy={props.busy}
-            onInstallRow={props.onInstallRow}
-            onExpectedRow={props.onExpectedRow}
-            onMetaRow={props.onMetaRow}
-            onDiffRow={props.onDiffRow}
-            scopeFilter={props.scopeFilter}
-            duplicateNames={props.duplicateNames}
-          />
+          props.rows.length === 0 ? (
+            <p className="empty empty-hero">
+              库里还没有 skill。
+              <span className="empty-sub">
+                从 Agent「收入库」，或把正文放进库的 skills/。
+              </span>
+            </p>
+          ) : visibleLibraryRows.length === 0 ? (
+            <p className="empty">没有匹配的 skill。试试清空搜索或换筛选。</p>
+          ) : (
+            <LibraryList
+              rows={visibleLibraryRows}
+              agents={props.agents}
+              selectedName={props.selectedName}
+              onOpen={props.onOpen}
+              busy={props.busy}
+              checkedSkills={props.checkedSkills}
+              onToggleChecked={props.onToggleChecked}
+              onToggleAllChecked={props.onToggleAllChecked}
+              installableNames={libraryInstallableNames}
+              onInstallRow={props.onInstallRow}
+              onExpectedRow={props.onExpectedRow}
+              onMetaRow={props.onMetaRow}
+              onDiffRow={props.onDiffRow}
+              duplicateNames={props.duplicateNames}
+            />
+          )
         ) : props.slot ? (
           <AgentSkillList
             key={props.slot.path}
@@ -384,7 +425,14 @@ export default function SkillListPane(props: Props) {
         )}
       </div>
 
-      {props.mode === "agent" ? (
+      {props.mode === "library" ? (
+        <SkillBatchBar
+          checkedCount={checkedLibraryInstallable.length}
+          busy={props.busy}
+          canInstall={checkedLibraryInstallable.length > 0}
+          onInstall={() => props.onInstallNames(checkedLibraryInstallable)}
+        />
+      ) : (
         <SkillBatchBar
           checkedCount={checkedCount}
           busy={props.busy}
@@ -404,7 +452,7 @@ export default function SkillListPane(props: Props) {
           upgradableCount={props.upgradableNames.length}
           onUpgradeAll={() => props.onUpgradeNames(props.upgradableNames)}
         />
-      ) : null}
+      )}
     </section>
   );
 }
@@ -433,11 +481,13 @@ function pushChip(
 function LibraryList({
   rows,
   agents,
-  filter,
-  scopeFilter,
   selectedName,
   onOpen,
   busy,
+  checkedSkills,
+  onToggleChecked,
+  onToggleAllChecked,
+  installableNames,
   onInstallRow,
   onExpectedRow,
   onMetaRow,
@@ -446,172 +496,193 @@ function LibraryList({
 }: {
   rows: LibrarySkillRow[];
   agents: AgentScan[];
-  filter: StatusFilter;
-  scopeFilter: ScopeFilter;
   selectedName: string | null;
   onOpen: (row: LibrarySkillRow) => void;
   busy: boolean;
+  checkedSkills: Record<string, boolean>;
+  onToggleChecked: (name: string, checked: boolean) => void;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
+  installableNames: string[];
   onInstallRow: (row: LibrarySkillRow) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 }) {
-  const visible = rows
-    .filter(
-      (row) =>
-        passesFilter(row.summarySource, row.name, filter, duplicateNames) &&
-        passesScope(row, scopeFilter, true),
-    )
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name));
-  if (visible.length === 0) {
-    if (rows.length === 0) {
-      return (
-        <p className="empty empty-hero">
-          库里还没有 skill。
-          <span className="empty-sub">
-            从 Agent「收入库」，或把正文放进库的 skills/。
-          </span>
-        </p>
-      );
-    }
-    return <p className="empty">没有匹配的 skill。试试清空搜索或换筛选。</p>;
-  }
+  const checkedInstallable = installableNames.filter((name) => checkedSkills[name]);
+  const allChecked =
+    installableNames.length > 0 &&
+    checkedInstallable.length === installableNames.length;
+  const someChecked =
+    checkedInstallable.length > 0 &&
+    checkedInstallable.length < installableNames.length;
+
   return (
-    <ul className="skill-flat-list">
-      {visible.map((row) => {
-        const active = selectedName === row.name;
-        const canInstall = writableNotInstalledSlots(agents, row.name).length > 0;
-        const canDiff = agents.some(
-          (agent) => row.agentStatuses[agent.id] === "modified",
-        );
-        const scope = expectedScopeChip(
-          row.expectedAgents,
-          (id) => agents.find((agent) => agent.id === id)?.displayName ?? id,
-        );
-        const useScope = useScopeChip(row);
-        const primary =
-          canInstall
-            ? "安装"
-            : canDiff
-              ? "差异"
-              : primaryActionLabel(row.summarySource);
-        const moreItems: RowMenuItem[] = [
-          {
-            id: "meta",
-            label: "用途标记",
-            onSelect: () => onMetaRow(row),
-            disabled: busy,
-          },
-          {
-            id: "expected",
-            label: "安装目标",
-            onSelect: () => onExpectedRow(row),
-            disabled: busy,
-          },
-        ];
-        if (canInstall && primary !== "安装") {
-          moreItems.unshift({
-            id: "install",
-            label: "安装",
-            onSelect: () => onInstallRow(row),
-            disabled: busy,
-          });
-        }
-        if (canDiff && primary !== "差异") {
-          moreItems.unshift({
-            id: "diff",
-            label: "差异",
-            onSelect: () => onDiffRow(row),
-            disabled: busy,
-          });
-        }
-        return (
-          <li key={row.name} className="skill-flat-row">
-            <button
-              type="button"
-              className={active ? "skill-row-btn selected" : "skill-row-btn"}
-              onClick={() => onOpen(row)}
-            >
-              <span className="skill-row-main">
-                <span className="skill-name">{row.name}</span>
-                <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
-                  <span className="status-dot" aria-hidden />
-                  {sourceLabel(row.summarySource)}
+    <>
+      {installableNames.length > 0 ? (
+        <label className="list-select-all">
+          <input
+            type="checkbox"
+            checked={allChecked}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = someChecked;
+              }
+            }}
+            onChange={(event) =>
+              onToggleAllChecked(installableNames, event.target.checked)
+            }
+          />
+          <span>全选可安装（{installableNames.length}）</span>
+        </label>
+      ) : null}
+      <ul className="skill-flat-list">
+        {rows.map((row) => {
+          const active = selectedName === row.name;
+          const canInstall = installableNames.includes(row.name);
+          const canDiff = agents.some(
+            (agent) => row.agentStatuses[agent.id] === "modified",
+          );
+          const scope = expectedScopeChip(
+            row.expectedAgents,
+            (id) => agents.find((agent) => agent.id === id)?.displayName ?? id,
+          );
+          const useScope = useScopeChip(row);
+          const primary =
+            canInstall
+              ? "安装"
+              : canDiff
+                ? "差异"
+                : primaryActionLabel(row.summarySource);
+          const moreItems: RowMenuItem[] = [
+            {
+              id: "meta",
+              label: "用途标记",
+              onSelect: () => onMetaRow(row),
+              disabled: busy,
+            },
+            {
+              id: "expected",
+              label: "安装目标",
+              onSelect: () => onExpectedRow(row),
+              disabled: busy,
+            },
+          ];
+          if (canInstall && primary !== "安装") {
+            moreItems.unshift({
+              id: "install",
+              label: "安装",
+              onSelect: () => onInstallRow(row),
+              disabled: busy,
+            });
+          }
+          if (canDiff && primary !== "差异") {
+            moreItems.unshift({
+              id: "diff",
+              label: "差异",
+              onSelect: () => onDiffRow(row),
+              disabled: busy,
+            });
+          }
+          return (
+            <li key={row.name} className="skill-flat-row">
+              {canInstall ? (
+                <label className="skill-check">
+                  <input
+                    type="checkbox"
+                    checked={checkedSkills[row.name] ?? false}
+                    onChange={(event) =>
+                      onToggleChecked(row.name, event.target.checked)
+                    }
+                  />
+                </label>
+              ) : (
+                <span className="skill-check-spacer" />
+              )}
+              <button
+                type="button"
+                className={active ? "skill-row-btn selected" : "skill-row-btn"}
+                onClick={() => onOpen(row)}
+              >
+                <span className="skill-row-main">
+                  <span className="skill-name">{row.name}</span>
+                  <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
+                    <span className="status-dot" aria-hidden />
+                    {sourceLabel(row.summarySource)}
+                  </span>
+                  {useScope ? (
+                    <span
+                      className={`status-chip tone-${useScope.tone}`}
+                      title={useScope.title}
+                    >
+                      {useScope.label}
+                    </span>
+                  ) : null}
+                  {scope ? (
+                    <span
+                      className={`status-chip soft tone-${scope.tone}`}
+                      title={scope.title}
+                    >
+                      {scope.label}
+                    </span>
+                  ) : null}
+                  {duplicateNames.has(row.name) ? (
+                    <span className="status-chip tone-warn">重复</span>
+                  ) : null}
+                  {row.alsoReadCollision ? (
+                    <span className="collision-mark">同名也会被读取</span>
+                  ) : null}
                 </span>
-                {useScope ? (
-                  <span
-                    className={`status-chip tone-${useScope.tone}`}
-                    title={useScope.title}
-                  >
-                    {useScope.label}
-                  </span>
-                ) : null}
-                {scope ? (
-                  <span
-                    className={`status-chip soft tone-${scope.tone}`}
-                    title={scope.title}
-                  >
-                    {scope.label}
-                  </span>
-                ) : null}
-                {duplicateNames.has(row.name) ? (
-                  <span className="status-chip tone-warn">重复</span>
-                ) : null}
-                {row.alsoReadCollision ? (
-                  <span className="collision-mark">同名也会被读取</span>
-                ) : null}
-              </span>
-              <span className="status-matrix" aria-label="各 Agent 状态">
-                {agents.map((agent) => {
-                  const source = row.agentStatuses[agent.id];
-                  if (!source) {
+                <span className="status-matrix" aria-label="各 Agent 状态">
+                  {agents.map((agent) => {
+                    const source = row.agentStatuses[agent.id];
+                    if (!source) {
+                      return (
+                        <span
+                          key={agent.id}
+                          className="matrix-dot tone-neutral"
+                          title={`${agent.displayName}：未出现`}
+                        />
+                      );
+                    }
                     return (
                       <span
                         key={agent.id}
-                        className="matrix-dot tone-neutral"
-                        title={`${agent.displayName}：未出现`}
+                        className={`matrix-dot tone-${sourceTone(source)}`}
+                        title={`${agent.displayName}：${sourceLabel(source)}`}
                       />
                     );
-                  }
-                  return (
-                    <span
-                      key={agent.id}
-                      className={`matrix-dot tone-${sourceTone(source)}`}
-                      title={`${agent.displayName}：${sourceLabel(source)}`}
-                    />
-                  );
-                })}
-              </span>
-            </button>
-            <div className="row-actions">
-              {primary === "安装" ? (
-                <button
-                  type="button"
-                  className="btn secondary compact"
-                  disabled={busy}
-                  onClick={() => onInstallRow(row)}
-                >
-                  安装
-                </button>
-              ) : null}
-              {primary === "差异" ? (
-                <button
-                  type="button"
-                  className="btn secondary compact"
-                  disabled={busy}
-                  onClick={() => onDiffRow(row)}
-                >
-                  差异
-                </button>
-              ) : null}
-              <RowMoreMenu items={moreItems} disabled={busy} />
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+                  })}
+                </span>
+              </button>
+              <div className="row-actions">
+                {primary === "安装" ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={() => onInstallRow(row)}
+                  >
+                    安装
+                  </button>
+                ) : null}
+                {primary === "差异" ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={() => onDiffRow(row)}
+                  >
+                    差异
+                  </button>
+                ) : null}
+                <RowMoreMenu items={moreItems} disabled={busy} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
