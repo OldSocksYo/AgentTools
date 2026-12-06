@@ -898,6 +898,22 @@ mod tests {
     }
 
     #[test]
+    fn first_useful_line_skips_ansi_banner() {
+        let msg = "\u{1b}[38;5;250m███████╗██╗\u{1b}[0m\n\nTip: use --yes\nx  No matching skills found for: loop-me, writing-beats\n";
+        let line = first_useful_line(msg).unwrap();
+        assert!(line.contains("No matching skills found for: loop-me"));
+        assert!(!line.contains('█'));
+        assert!(!line.contains("[38;5"));
+    }
+
+    #[test]
+    fn parse_no_matching_skills_reads_cli_line() {
+        let msg = "\u{1b}[38;5;250mbanner\u{1b}[0m\nx  No matching skills found for: chief-of-staff, loop-me\n|  Available skills:\n";
+        let names = parse_no_matching_skills(msg).unwrap();
+        assert_eq!(names, vec!["chief-of-staff", "loop-me"]);
+    }
+
+    #[test]
     fn lock_has_tool_sources_requires_source_field() {
         assert!(!lock_has_tool_sources(r#"{"skills":["a"]}"#));
         assert!(!lock_has_tool_sources(
