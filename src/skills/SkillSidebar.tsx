@@ -46,9 +46,6 @@ export default function SkillSidebar({
 
       {view === "library" ? (
         <div className="side-library-summary">
-          <p className="side-hint">
-            库没有二级目录；skill 列表在右侧。这里切换视图，期望安装与安装操作在列表行上。
-          </p>
           <dl className="side-stat-list">
             <div className="side-stat">
               <dt>库内</dt>

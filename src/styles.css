@@ -186,6 +186,12 @@ body,
   min-height: 0;
 }
 
+/* Author `display` beats the UA `[hidden]` rule; keep pages mutually exclusive. */
+.skills-workspace[hidden],
+.sync-settings-workspace[hidden] {
+  display: none !important;
+}
+
 .field-label {
   font-size: 0.75rem;
   font-weight: 600;
@@ -319,13 +325,6 @@ body,
   background: #fff;
   color: var(--ink);
   box-shadow: var(--shadow);
-}
-
-.side-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.8rem;
-  line-height: 1.45;
 }
 
 .side-library-summary {
@@ -471,6 +470,18 @@ body,
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+}
+
+.list-toolbar-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.list-toolbar-heading .slot-path {
+  flex: 1;
+  min-width: 0;
 }
 
 .list-toolbar-controls {

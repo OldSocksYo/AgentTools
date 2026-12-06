@@ -2,7 +2,7 @@ import type { StatusFilter } from "./types";
 
 export function sourceLabel(source: string): string {
   if (source === "external") {
-    return "外部";
+    return "工具安装";
   }
   if (source === "upgradable") {
     return "可升级";
@@ -48,7 +48,7 @@ export const STATUS_FILTER_OPTIONS: { id: StatusFilter; label: string }[] = [
   { id: "consistent", label: "一致" },
   { id: "modified", label: "有改动" },
   { id: "localOnly", label: "只在本机" },
-  { id: "external", label: "外部" },
+  { id: "external", label: "工具安装" },
   { id: "upgradable", label: "可升级" },
   { id: "duplicate", label: "重复" },
   { id: "notInstalled", label: "未安装" },

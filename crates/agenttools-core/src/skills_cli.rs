@@ -47,7 +47,7 @@ impl SkillsCli for SystemSkillsCli {
                 stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(
-                "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级外部 skill。".into(),
+                "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级工具安装的 skill。".into(),
             ),
             Err(e) => Err(format!("无法启动 npx: {e}")),
         }
@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn missing_npx_is_friendly_error() {
         let mut cli = FakeCli::default().push_err(
-            "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级外部 skill。",
+            "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级工具安装的 skill。",
         );
         let err = check_skill_updates(&mut cli).unwrap_err().to_string();
         assert!(err.contains("npx"));

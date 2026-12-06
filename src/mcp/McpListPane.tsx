@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { type RefObject } from "react";
 import {
   expectedScopeChip,
   MCP_STATUS_FILTER_OPTIONS,
@@ -326,26 +326,11 @@ function ClientServerList({
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
 }) {
-  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
-    const next: Record<string, boolean> = {};
-    for (const group of groups) {
-      next[group.source] = group.foldedByDefault;
-    }
-    return next;
-  });
+  const rows = flattenGroups(groups).filter((row) =>
+    passesFilter(row.source, filter),
+  );
 
-  const visibleGroups = groups
-    .map((group) => ({
-      group,
-      servers: passesFilter(group.source, filter)
-        ? group.servers.slice().sort((a, b) => a.name.localeCompare(b.name))
-        : [],
-    }))
-    .filter((item) => item.servers.length > 0);
-
-  const totalVisible = visibleGroups.reduce((sum, item) => sum + item.servers.length, 0);
-
-  if (totalVisible === 0) {
+  if (rows.length === 0) {
     return (
       <p className="empty">
         {groups.every((g) => g.servers.length === 0)
@@ -356,117 +341,88 @@ function ClientServerList({
   }
 
   return (
-    <div className="skill-groups">
-      {visibleGroups.map(({ group, servers }) => {
-        const isFolded = folded[group.source] ?? group.foldedByDefault;
+    <ul className="skill-flat-list">
+      {rows.map(({ entry, source }) => {
+        const isSelected =
+          selected?.entry.name === entry.name && selected.source === source;
+        const canSelect = source !== "notInstalled";
+        const showCheck = canSelect && (canTransfer || client.writable);
+        const showActions = canSelect;
         return (
-          <section key={group.source} className="skill-group">
+          <li key={`${source}-${entry.name}`} className="skill-flat-row">
+            {showCheck ? (
+              <label className="skill-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(checked[entry.name])}
+                  onChange={(event) =>
+                    onToggleChecked(entry.name, event.target.checked)
+                  }
+                />
+              </label>
+            ) : (
+              <span className="skill-check-spacer" />
+            )}
             <button
               type="button"
-              className="group-toggle"
-              aria-expanded={!isFolded}
-              onClick={() =>
-                setFolded((prev) => ({
-                  ...prev,
-                  [group.source]: !isFolded,
-                }))
-              }
+              className={isSelected ? "skill-row-btn selected" : "skill-row-btn"}
+              onClick={() => onOpenEntry(entry, source)}
             >
-              <span>{sourceLabel(group.source)}</span>
-              <span className="group-count">{servers.length}</span>
-              <span className="group-chevron" aria-hidden>
-                {isFolded ? "▸" : "▾"}
+              <span className="skill-row-main">
+                <span className="skill-name">{entry.name}</span>
+                <span className={`status-chip tone-${sourceTone(source)}`}>
+                  <span className="status-dot" aria-hidden />
+                  {sourceLabel(source)}
+                </span>
               </span>
             </button>
-            {isFolded ? null : (
-              <ul className="skill-flat-list">
-                {servers.map((entry) => {
-                  const source = group.source;
-                  const isSelected =
-                    selected?.entry.name === entry.name && selected.source === source;
-                  const canSelect = source !== "notInstalled";
-                  const showCheck = canSelect && (canTransfer || client.writable);
-                  const showActions = canSelect;
-                  return (
-                    <li key={`${source}-${entry.name}`} className="skill-flat-row">
-                      {showCheck ? (
-                        <label className="skill-check">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(checked[entry.name])}
-                            onChange={(event) =>
-                              onToggleChecked(entry.name, event.target.checked)
-                            }
-                          />
-                        </label>
-                      ) : (
-                        <span className="skill-check-spacer" />
-                      )}
-                      <button
-                        type="button"
-                        className={isSelected ? "skill-row-btn selected" : "skill-row-btn"}
-                        onClick={() => onOpenEntry(entry, source)}
-                      >
-                        <span className="skill-row-main">
-                          <span className="skill-name">{entry.name}</span>
-                          <span className={`status-chip tone-${sourceTone(source)}`}>
-                            <span className="status-dot" aria-hidden />
-                            {sourceLabel(source)}
-                          </span>
-                        </span>
-                      </button>
-                      {showActions ? (
-                        <div className="row-actions">
-                          {source === "localOnly" ? (
-                            <button
-                              type="button"
-                              className="btn ghost compact"
-                              disabled={busy}
-                              onClick={() => onImportNames([entry.name])}
-                            >
-                              收入库
-                            </button>
-                          ) : null}
-                          {canTransfer ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn ghost compact"
-                                disabled={busy}
-                                onClick={() => onMigrateNames([entry.name])}
-                              >
-                                迁移
-                              </button>
-                              <button
-                                type="button"
-                                className="btn ghost compact"
-                                disabled={busy}
-                                onClick={() => onCopyNames([entry.name])}
-                              >
-                                复制
-                              </button>
-                            </>
-                          ) : null}
-                          {client.writable ? (
-                            <button
-                              type="button"
-                              className="btn ghost danger compact"
-                              disabled={busy}
-                              onClick={() => onDeleteNames([entry.name])}
-                            >
-                              删除
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+            {showActions ? (
+              <div className="row-actions">
+                {source === "localOnly" ? (
+                  <button
+                    type="button"
+                    className="btn ghost compact"
+                    disabled={busy}
+                    onClick={() => onImportNames([entry.name])}
+                  >
+                    收入库
+                  </button>
+                ) : null}
+                {canTransfer ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      disabled={busy}
+                      onClick={() => onMigrateNames([entry.name])}
+                    >
+                      迁移
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      disabled={busy}
+                      onClick={() => onCopyNames([entry.name])}
+                    >
+                      复制
+                    </button>
+                  </>
+                ) : null}
+                {client.writable ? (
+                  <button
+                    type="button"
+                    className="btn ghost danger compact"
+                    disabled={busy}
+                    onClick={() => onDeleteNames([entry.name])}
+                  >
+                    删除
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }

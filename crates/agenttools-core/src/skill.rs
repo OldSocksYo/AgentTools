@@ -605,7 +605,7 @@ pub fn preview_delete_slot_skills(
         if lock_names.contains(name) {
             external.push(name.clone());
             warnings.push(format!(
-                "「{name}」来自外部；工具更新可能把目录补回来。"
+                "「{name}」是工具安装的；工具更新可能把目录补回来。"
             ));
         }
     }

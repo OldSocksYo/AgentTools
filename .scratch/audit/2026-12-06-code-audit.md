@@ -32,4 +32,4 @@
 | P2-21 | 已修复 | 批量多次 IPC；设置卸载工作台；打包双次前端构建 | Skill/MCP 批量命令；设置浮层、页面保持挂载；打包脚本不再单独 `npm run build` |
 | P2-22 | 已修复 | 快捷键录制不全；检查更新不按勾选过滤 | 补键；失焦不取消；有勾选时只显示勾选范围内的可更新项 |
 | P2-23 | 已修复 | MCP 只选一个时总会出现「同时从库删除」，库里没有正文时整次删除失败 | 仅库里有正文时显示该勾选 |
-| P2-24 | 已修复 | 未使用的 `list_mcp_diff`、`library_names`、`compact`；`foldedByDefault` 界面不读 | 去掉死代码；列表按 `foldedByDefault` 折叠。Skill 与 MCP 两套页面保持分开。`OpenPaths::portable_package` 仍在使用 |
+| P2-24 | 已修复（列表保持平铺） | 未使用的 `list_mcp_diff`、`library_names`、`compact`；`foldedByDefault` 界面不读 | 去掉死代码。列表仍按状态芯片平铺，不按 `foldedByDefault` 收成折叠分组（用户已改过平铺，审计回退已还原）。Skill 与 MCP 两套页面保持分开。`OpenPaths::portable_package` 仍在使用 |

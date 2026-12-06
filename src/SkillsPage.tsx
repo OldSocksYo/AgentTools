@@ -909,6 +909,12 @@ export default function SkillsPage({
   const checkedUpgradable = checkedNames.filter(
     (name) => sourceOfChecked(name) === "upgradable",
   );
+  const canCheckAllUpdates =
+    selectedSlot?.groups.some(
+      (group) =>
+        (group.source === "external" || group.source === "upgradable") &&
+        group.skills.length > 0,
+    ) ?? false;
   const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
   const checkedLocalOnly = checkedNames.filter(
     (name) => sourceOfChecked(name) === "localOnly",
@@ -1150,6 +1156,8 @@ export default function SkillsPage({
           duplicateNames={duplicateNames}
           canDedupe={checkedDuplicates.length > 0}
           onDedupe={() => void beginDedupe()}
+          canCheckAllUpdates={canCheckAllUpdates}
+          onCheckAllUpdates={() => void runCheckUpdates()}
           canCheckUpdates={checkedExternalOrUpgradable.length > 0}
           onCheckUpdates={() => void runCheckUpdates(checkedNames)}
           canUpgrade={checkedUpgradable.length > 0}
