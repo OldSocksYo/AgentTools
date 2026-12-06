@@ -34,7 +34,11 @@ export default function McpLibraryInstallDialog({
     .map(([id]) => id);
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onCancel}>
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={busy ? undefined : onCancel}
+    >
       <div
         className="modal-card"
         role="dialog"

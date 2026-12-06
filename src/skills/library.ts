@@ -1,10 +1,6 @@
 import { pickSummarySource } from "./labels";
 import type { AgentScan, LibrarySkillRow, SkillEntry, SkillPage, SlotScan } from "./types";
 
-function firstSlot(agent: AgentScan): SlotScan | null {
-  return agent.slots[0] ?? null;
-}
-
 function findInSlot(slot: SlotScan, name: string): { skill: SkillEntry; source: string } | null {
   for (const group of slot.groups) {
     const skill = group.skills.find((s) => s.name === name);
@@ -15,54 +11,98 @@ function findInSlot(slot: SlotScan, name: string): { skill: SkillEntry; source: 
   return null;
 }
 
+/** Worst / highest-priority status across every slot of one agent. */
+function agentStatusAcrossSlots(agent: AgentScan, name: string): string | null {
+  const sources: string[] = [];
+  for (const slot of agent.slots) {
+    const hit = findInSlot(slot, name);
+    if (hit) {
+      sources.push(hit.source);
+    }
+  }
+  if (sources.length === 0) {
+    return null;
+  }
+  return pickSummarySource(sources);
+}
+
+/** First slot where this skill is marked modified, if any. */
+export function findModifiedSlot(
+  page: SkillPage,
+  skillName: string,
+): { agent: AgentScan; slotPath: string } | null {
+  for (const agent of page.agents) {
+    for (const slot of agent.slots) {
+      const hit = findInSlot(slot, skillName);
+      if (hit?.source === "modified") {
+        return { agent, slotPath: slot.path };
+      }
+    }
+  }
+  return null;
+}
+
+/** Writable slots where this library skill is notInstalled. */
+export function writableNotInstalledSlots(
+  agents: AgentScan[],
+  skillName: string,
+): { agentId: string; displayName: string; slotPath: string }[] {
+  const out: { agentId: string; displayName: string; slotPath: string }[] = [];
+  for (const agent of agents) {
+    for (const slot of agent.slots) {
+      if (!slot.writable) {
+        continue;
+      }
+      const hit = findInSlot(slot, skillName);
+      if (hit?.source === "notInstalled") {
+        out.push({
+          agentId: agent.id,
+          displayName: agent.displayName,
+          slotPath: slot.path,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /** Aggregate library skills and per-agent status from a normal scan. */
 export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
   const byName = new Map<string, LibrarySkillRow>();
 
   for (const agent of page.agents) {
-    const slot = firstSlot(agent);
-    if (!slot) {
-      continue;
-    }
-    for (const group of slot.groups) {
-      for (const skill of group.skills) {
-        if (!skill.inLibrary && group.source !== "notInstalled") {
-          continue;
+    for (const slot of agent.slots) {
+      for (const group of slot.groups) {
+        for (const skill of group.skills) {
+          if (!skill.inLibrary && group.source !== "notInstalled") {
+            continue;
+          }
+          let row = byName.get(skill.name);
+          if (!row) {
+            row = {
+              name: skill.name,
+              expectedAgents: skill.expectedAgents,
+              expectedMachines: skill.expectedMachines,
+              alsoReadCollision: skill.alsoReadCollision,
+              agentStatuses: {},
+              summarySource: group.source,
+            };
+            byName.set(skill.name, row);
+          } else {
+            row.expectedAgents = skill.expectedAgents;
+            row.expectedMachines = skill.expectedMachines;
+            row.alsoReadCollision = row.alsoReadCollision || skill.alsoReadCollision;
+          }
         }
-        let row = byName.get(skill.name);
-        if (!row) {
-          row = {
-            name: skill.name,
-            expectedAgents: skill.expectedAgents,
-            expectedMachines: skill.expectedMachines,
-            alsoReadCollision: skill.alsoReadCollision,
-            agentStatuses: {},
-            summarySource: group.source,
-          };
-          byName.set(skill.name, row);
-        } else {
-          row.expectedAgents = skill.expectedAgents;
-          row.expectedMachines = skill.expectedMachines;
-          row.alsoReadCollision = row.alsoReadCollision || skill.alsoReadCollision;
-        }
-        row.agentStatuses[agent.id] = group.source;
       }
     }
   }
 
-  // Fill missing agents (skill in library but not listed for this agent scan groups).
   for (const row of byName.values()) {
     for (const agent of page.agents) {
-      if (row.agentStatuses[agent.id]) {
-        continue;
-      }
-      const slot = firstSlot(agent);
-      if (!slot) {
-        continue;
-      }
-      const hit = findInSlot(slot, row.name);
-      if (hit) {
-        row.agentStatuses[agent.id] = hit.source;
+      const status = agentStatusAcrossSlots(agent, row.name);
+      if (status) {
+        row.agentStatuses[agent.id] = status;
       }
     }
     row.summarySource = pickSummarySource(Object.values(row.agentStatuses));

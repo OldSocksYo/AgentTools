@@ -80,6 +80,8 @@ export type PendingMcpDelete = {
   serverNames: string[];
   preview: DeleteMcpPreview;
   alsoDeleteLibrary: boolean;
+  /** True when a single selected server has library body text. */
+  inLibrary: boolean;
 };
 
 export type OtherMcpTarget = {

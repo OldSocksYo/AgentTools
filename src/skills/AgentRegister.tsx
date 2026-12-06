@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { pickDirectory } from "../pickPath";
 import { emptyCustom, type CustomForm, type PresetOffer, type SkillPage } from "./types";
@@ -7,15 +7,29 @@ type Props = {
   page: SkillPage | null;
   onRegistered: (result: SkillPage) => void;
   onError: (message: string | null) => void;
-  compact?: boolean;
 };
 
-export default function AgentRegister({ page, onRegistered, onError, compact = false }: Props) {
+export default function AgentRegister({ page, onRegistered, onError }: Props) {
   const [custom, setCustom] = useState<CustomForm>(emptyCustom);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const registeredIds = new Set(page?.agents.map((agent) => agent.id) ?? []);
   const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
+
+  async function withBusy(action: () => Promise<void>) {
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
 
   async function register(registration: {
     id: string;
@@ -23,20 +37,29 @@ export default function AgentRegister({ page, onRegistered, onError, compact = f
     slotPath: string;
     writable: boolean;
   }) {
-    if (busy) {
-      return;
-    }
-    setBusy(true);
-    try {
-      await invoke("register_agent", { registration });
-      const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
-      onRegistered(result);
-      onError(null);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
+    await withBusy(async () => {
+      try {
+        await invoke("register_agent", { registration });
+        const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(e instanceof Error ? e.message : String(e));
+      }
+    });
+  }
+
+  async function unregister(agentId: string) {
+    await withBusy(async () => {
+      try {
+        await invoke("unregister_agent", { agentId });
+        const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(e instanceof Error ? e.message : String(e));
+      }
+    });
   }
 
   async function registerOffer(offer: PresetOffer) {
@@ -56,9 +79,8 @@ export default function AgentRegister({ page, onRegistered, onError, compact = f
       onError("请填写显示名和目录");
       return;
     }
-    const id = `custom-${Date.now()}`;
     await register({
-      id,
+      id: "custom-",
       displayName,
       slotPath,
       writable: custom.writable,
@@ -67,15 +89,36 @@ export default function AgentRegister({ page, onRegistered, onError, compact = f
   }
 
   return (
-    <div className={compact ? "agent-register compact" : "agent-register"}>
+    <div className="agent-register">
       {(page?.agents.length ?? 0) > 0 ? (
         <ul className="registered-agent-list">
           {page!.agents.map((agent) => (
             <li key={agent.id}>
-              <span className="registered-agent-name">{agent.displayName}</span>
-              <span className="registered-agent-path" title={agent.slots[0]?.path}>
-                {agent.slots[0]?.path ?? "无槽位"}
-              </span>
+              <div className="registered-agent-row">
+                <span className="registered-agent-name">{agent.displayName}</span>
+                <button
+                  type="button"
+                  className="btn ghost compact"
+                  disabled={busy}
+                  onClick={() => void unregister(agent.id)}
+                >
+                  注销
+                </button>
+              </div>
+              {agent.slots.length === 0 ? (
+                <span className="registered-agent-path">无槽位</span>
+              ) : (
+                agent.slots.map((slot) => (
+                  <span
+                    key={slot.path}
+                    className="registered-agent-path"
+                    title={slot.path}
+                  >
+                    {slot.path}
+                    {slot.writable ? "" : " · 只读"}
+                  </span>
+                ))
+              )}
             </li>
           ))}
         </ul>

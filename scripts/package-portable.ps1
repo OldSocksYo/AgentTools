@@ -10,7 +10,6 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 Write-Host "Building frontend + release binary..."
-npm run build
 npm run tauri -- build
 
 $exe = Join-Path $root "src-tauri\target\release\agenttools.exe"

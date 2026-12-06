@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Markdown from "react-markdown";
 import { formatInvokeError } from "../formatError";
@@ -50,6 +50,32 @@ function parseSkillMarkdown(raw: string): ParsedSkillMd {
     }
   }
   return { title, description, meta, body: body.trim() };
+}
+
+function MarkdownLink({
+  href,
+  children,
+}: {
+  href?: string;
+  children?: React.ReactNode;
+}) {
+  async function onClick(event: MouseEvent<HTMLAnchorElement>) {
+    event.preventDefault();
+    if (!href || !/^https?:\/\//i.test(href)) {
+      return;
+    }
+    try {
+      await invoke("open_external_url", { url: href });
+    } catch {
+      // Ignore open failures; link must never navigate the webview.
+    }
+  }
+
+  return (
+    <a href={href} onClick={(event) => void onClick(event)}>
+      {children}
+    </a>
+  );
 }
 
 export default function SkillPreview({ preview, loading, error }: Props) {
@@ -203,7 +229,7 @@ export default function SkillPreview({ preview, loading, error }: Props) {
           onScroll={onProseScroll}
         >
           {parsed.body ? (
-            <Markdown>{parsed.body}</Markdown>
+            <Markdown components={{ a: MarkdownLink }}>{parsed.body}</Markdown>
           ) : (
             <p className="empty">正文为空</p>
           )}

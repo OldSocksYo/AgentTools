@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { writableNotInstalledSlots } from "./library";
 import type { AgentScan, LibrarySkillRow } from "./types";
 
 type Props = {
@@ -6,7 +7,7 @@ type Props = {
   agents: AgentScan[];
   busy: boolean;
   onCancel: () => void;
-  onConfirm: (agentIds: string[]) => void;
+  onConfirm: (slotPaths: string[]) => void;
 };
 
 export default function LibraryInstallDialog({
@@ -16,27 +17,30 @@ export default function LibraryInstallDialog({
   onCancel,
   onConfirm,
 }: Props) {
-  const candidates = agents.filter(
-    (agent) =>
-      row.agentStatuses[agent.id] === "notInstalled" &&
-      agent.slots.some((slot) => slot.writable),
+  const candidates = useMemo(
+    () => writableNotInstalledSlots(agents, row.name),
+    [agents, row.name],
   );
   const [picked, setPicked] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const next: Record<string, boolean> = {};
-    for (const agent of candidates) {
-      next[agent.id] = true;
+    for (const candidate of candidates) {
+      next[candidate.slotPath] = true;
     }
     setPicked(next);
-  }, [row.name, agents]);
+  }, [row.name, candidates]);
 
-  const selectedIds = Object.entries(picked)
+  const selectedPaths = Object.entries(picked)
     .filter(([, on]) => on)
-    .map(([id]) => id);
+    .map(([path]) => path);
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onCancel}>
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={busy ? undefined : onCancel}
+    >
       <div
         className="modal-card"
         role="dialog"
@@ -47,25 +51,28 @@ export default function LibraryInstallDialog({
         <h3 id="library-install-title" className="modal-title">
           安装 {row.name}
         </h3>
-        <p className="modal-lead">勾选要安装到的 Agent（仅列出未安装且可写的）。</p>
+        <p className="modal-lead">勾选要安装到的槽位（仅列出未安装且可写的）。</p>
         {candidates.length === 0 ? (
-          <p className="empty">没有可安装的目标 Agent。</p>
+          <p className="empty">没有可安装的目标槽位。</p>
         ) : (
           <ul className="agent-check-list">
-            {candidates.map((agent) => (
-              <li key={agent.id}>
+            {candidates.map((candidate) => (
+              <li key={candidate.slotPath}>
                 <label className="agent-check">
                   <input
                     type="checkbox"
-                    checked={picked[agent.id] ?? false}
+                    checked={picked[candidate.slotPath] ?? false}
                     onChange={(event) =>
                       setPicked((prev) => ({
                         ...prev,
-                        [agent.id]: event.target.checked,
+                        [candidate.slotPath]: event.target.checked,
                       }))
                     }
                   />
-                  <span>{agent.displayName}</span>
+                  <span>
+                    {candidate.displayName}
+                    <span className="registered-agent-path"> · {candidate.slotPath}</span>
+                  </span>
                 </label>
               </li>
             ))}
@@ -78,8 +85,8 @@ export default function LibraryInstallDialog({
           <button
             type="button"
             className="btn primary"
-            disabled={busy || selectedIds.length === 0}
-            onClick={() => onConfirm(selectedIds)}
+            disabled={busy || selectedPaths.length === 0}
+            onClick={() => onConfirm(selectedPaths)}
           >
             {busy ? "安装中…" : "安装"}
           </button>

@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatInvokeError } from "../formatError";
 import { pickMcpConfigFile } from "../pickPath";
@@ -23,9 +23,24 @@ function formatLabel(format: string): string {
 export default function McpClientRegister({ page, onRegistered, onError }: Props) {
   const [custom, setCustom] = useState<McpCustomForm>(emptyMcpCustom);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const registeredIds = new Set(page?.clients.map((client) => client.id) ?? []);
   const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
+
+  async function withBusy(action: () => Promise<void>) {
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
 
   async function register(registration: {
     id: string;
@@ -34,20 +49,29 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
     format: string;
     writable: boolean;
   }) {
-    if (busy) {
-      return;
-    }
-    setBusy(true);
-    try {
-      await invoke("register_mcp_client", { registration });
-      const result = await invoke<McpPage>("scan_mcp", { nameQuery: "" });
-      onRegistered(result);
-      onError(null);
-    } catch (e) {
-      onError(formatInvokeError(e));
-    } finally {
-      setBusy(false);
-    }
+    await withBusy(async () => {
+      try {
+        await invoke("register_mcp_client", { registration });
+        const result = await invoke<McpPage>("scan_mcp", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(formatInvokeError(e));
+      }
+    });
+  }
+
+  async function unregister(clientId: string) {
+    await withBusy(async () => {
+      try {
+        await invoke("unregister_mcp_client", { clientId });
+        const result = await invoke<McpPage>("scan_mcp", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(formatInvokeError(e));
+      }
+    });
   }
 
   async function registerOffer(offer: McpPresetOffer) {
@@ -68,9 +92,8 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
       onError("请填写显示名和配置路径");
       return;
     }
-    const id = `custom-${Date.now()}`;
     await register({
-      id,
+      id: "custom-",
       displayName,
       configPath,
       format: custom.format,
@@ -85,7 +108,17 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
         <ul className="registered-agent-list">
           {page!.clients.map((client) => (
             <li key={client.id}>
-              <span className="registered-agent-name">{client.displayName}</span>
+              <div className="registered-agent-row">
+                <span className="registered-agent-name">{client.displayName}</span>
+                <button
+                  type="button"
+                  className="btn ghost compact"
+                  disabled={busy}
+                  onClick={() => void unregister(client.id)}
+                >
+                  注销
+                </button>
+              </div>
               <span className="registered-agent-path" title={client.configPath}>
                 {formatLabel(client.format)} · {client.configPath}
               </span>

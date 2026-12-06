@@ -35,7 +35,11 @@ export default function McpTransferTargetDialog({
   const title = mode === "copy" ? "复制到" : "迁移到";
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onCancel}>
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={busy ? undefined : onCancel}
+    >
       <div
         className="modal-card"
         role="dialog"

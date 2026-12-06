@@ -1300,6 +1300,13 @@ body,
   background: #f8fafc;
 }
 
+.registered-agent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .registered-agent-name {
   font-weight: 600;
   font-size: 0.9rem;
