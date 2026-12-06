@@ -22,14 +22,17 @@ pub trait SkillsCli {
     fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String>;
 }
 
-/// Pinned package for `npx --yes <pkg> <args…>`. Do not use `@latest`.
-const SKILLS_NPX_PACKAGE: &str = "skills@1.3.7";
+/// Pinned package for `npx --yes <pkg> <args…>`.
+///
+/// Keep a concrete version (not `@latest`). 1.10.x discovers unpromoted dirs
+/// such as `in-progress/` / `misc/` that 1.3.7's ~27-skill set missed.
+const SKILLS_NPX_PACKAGE: &str = "skills@1.10.1";
 
 /// Marker relative to a skill dir that lock-tracked package installs often share
 /// (e.g. Cursor/`npx skills` packages that ship `agents/openai.yaml`).
 const TOOL_INSTALL_MARKER: &str = "agents/openai.yaml";
 
-/// Real adapter: `npx --yes skills@1.3.7 <args…>`.
+/// Real adapter: `npx --yes skills@1.10.1 <args…>`.
 ///
 /// On Windows, `Command::new("npx")` cannot launch `npx.cmd`; go through `cmd /C`.
 #[derive(Debug, Default)]
@@ -705,7 +708,7 @@ pub fn repair_skill_lock(
                 names.join("、")
             };
             return Err(OpenError::Skill(format!(
-                "补全锁失败：来源 {} 中找不到这些 skill（{}）。它们可能来自其它仓库、本地拷贝或已改名，无法用这一键补锁写入。",
+                "补全锁失败：当前 skills CLI（{SKILLS_NPX_PACKAGE}）在来源 {} 的发现集里找不到（{}）。它们可能仍在未晋升目录、需更新 CLI，或应从对端合并锁，而不是本机拼写锁条目。",
                 plan.source, shown
             )));
         }
@@ -744,6 +747,176 @@ pub fn repair_skill_lock(
         still_missing,
         warnings,
         message,
+    })
+}
+
+/// Which lock file receives merges for this slot: global agents lock, else slot `skills-lock.json`.
+pub fn lock_file_for_slot(home: &Path, slot: &Path) -> PathBuf {
+    let global = global_skills_dir(home);
+    if slot_matches_global(slot, &global) {
+        global_skill_lock_path(home)
+    } else {
+        slot.join("skills-lock.json")
+    }
+}
+
+fn slot_matches_global(slot: &Path, global: &Path) -> bool {
+    if slot == global {
+        return true;
+    }
+    match (std::fs::canonicalize(slot), std::fs::canonicalize(global)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => {
+            let a = slot.to_string_lossy();
+            let b = global.to_string_lossy();
+            !a.is_empty() && a.eq_ignore_ascii_case(&b)
+        }
+    }
+}
+
+fn read_skills_object_map(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, OpenError> {
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| {
+        OpenError::Skill(format!("锁文件不是合法 JSON：{e}"))
+    })?;
+    match value.get("skills") {
+        Some(serde_json::Value::Object(map)) => Ok(map.clone()),
+        Some(serde_json::Value::Array(_)) => Err(OpenError::Skill(
+            "对端锁是旧版数组格式，缺少可合并的条目详情。请换用带 skills 对象的 `.skill-lock.json`。".into(),
+        )),
+        _ => Err(OpenError::Skill("锁文件缺少 skills 对象".into())),
+    }
+}
+
+fn empty_lock_document() -> serde_json::Value {
+    serde_json::json!({
+        "version": 3,
+        "skills": {}
+    })
+}
+
+/// Merge selected skill lock entries from a peer lock file into this slot's lock.
+///
+/// Only upserts the requested names that exist on the peer. Never overwrites the whole
+/// lock file, and never invents entries that the peer does not have.
+pub fn merge_skill_lock_from_peer(
+    home: &Path,
+    agent_id: &str,
+    slot: &Path,
+    peer_lock_path: &Path,
+    skill_names: &[String],
+) -> Result<SkillLockRepairResult, OpenError> {
+    let Some(plan) = plan_skill_lock_repair(home, agent_id, slot) else {
+        return Err(OpenError::Skill("没有需要补全的锁项".into()));
+    };
+    let missing: HashSet<&str> = plan.skill_names.iter().map(String::as_str).collect();
+    let mut selected = Vec::new();
+    if skill_names.is_empty() {
+        selected = plan.skill_names.clone();
+    } else {
+        for raw in skill_names {
+            let n = raw.trim();
+            if n.is_empty() {
+                continue;
+            }
+            if !missing.contains(n) {
+                return Err(OpenError::Skill(format!(
+                    "「{n}」不在缺锁列表中，或已写入锁"
+                )));
+            }
+            if n.starts_with('-') || n.contains(['/', '\\']) || n == "." || n == ".." {
+                return Err(OpenError::Skill(format!("invalid skill name `{n}`")));
+            }
+            if !selected.iter().any(|x: &String| x == n) {
+                selected.push(n.to_string());
+            }
+        }
+        if selected.is_empty() {
+            return Err(OpenError::Skill("请选择要补全的 skill".into()));
+        }
+        selected.sort();
+    }
+
+    let peer_text = std::fs::read_to_string(peer_lock_path).map_err(|e| {
+        OpenError::Skill(format!("无法读取对端锁文件：{e}"))
+    })?;
+    let peer_skills = read_skills_object_map(&peer_text)?;
+
+    let local_path = lock_file_for_slot(home, slot);
+    let local_text = std::fs::read_to_string(&local_path).unwrap_or_default();
+    let mut local_doc = if local_text.trim().is_empty() {
+        empty_lock_document()
+    } else {
+        serde_json::from_str(&local_text).map_err(|e| {
+            OpenError::Skill(format!("本机锁文件不是合法 JSON：{e}"))
+        })?
+    };
+    if !local_doc.get("skills").map(|s| s.is_object()).unwrap_or(false) {
+        if local_doc.get("skills").map(|s| s.is_array()).unwrap_or(false) {
+            return Err(OpenError::Skill(
+                "本机锁是旧版数组格式，无法按条目合并。请先备份后换成带 skills 对象的锁文件。".into(),
+            ));
+        }
+        local_doc = empty_lock_document();
+    }
+    let Some(serde_json::Value::Object(local_skills)) = local_doc.get_mut("skills") else {
+        return Err(OpenError::Skill("本机锁缺少 skills 对象".into()));
+    };
+
+    let mut repaired = Vec::new();
+    let mut still_missing = Vec::new();
+    let mut warnings = Vec::new();
+    for name in &selected {
+        match peer_skills.get(name) {
+            Some(entry) if entry.is_object() => {
+                local_skills.insert(name.clone(), entry.clone());
+                repaired.push(name.clone());
+            }
+            Some(_) => {
+                still_missing.push(name.clone());
+                warnings.push(format!("对端「{name}」不是对象条目，已跳过"));
+            }
+            None => still_missing.push(name.clone()),
+        }
+    }
+    if repaired.is_empty() {
+        return Err(OpenError::Skill(format!(
+            "对端锁里没有这些缺锁项（{}）。请换一台装过它们的机器上的锁文件，或改用 CLI 按名安装。",
+            selected.join("、")
+        )));
+    }
+
+    if let Some(parent) = local_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            OpenError::Skill(format!("无法创建锁目录：{e}"))
+        })?;
+    }
+    let pretty = serde_json::to_string_pretty(&local_doc).map_err(|e| {
+        OpenError::Skill(format!("无法序列化锁文件：{e}"))
+    })?;
+    std::fs::write(&local_path, pretty).map_err(|e| {
+        OpenError::Skill(format!("无法写入锁文件：{e}"))
+    })?;
+
+    if !still_missing.is_empty() {
+        warnings.push(format!(
+            "对端没有、仍未入锁 {} 个：{}",
+            still_missing.len(),
+            still_missing.join("、")
+        ));
+    }
+
+    Ok(SkillLockRepairResult {
+        agent_id: plan.agent_id,
+        cli_agent: plan.cli_agent,
+        source: plan.source,
+        repaired,
+        still_missing,
+        warnings,
+        message: format!(
+            "已从对端合并 {} 个锁条目到 {}",
+            repaired.len(),
+            local_path.display()
+        ),
     })
 }
 
