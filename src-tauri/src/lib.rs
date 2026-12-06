@@ -16,7 +16,9 @@ use agenttools_core::{
     delete_slot_skills as core_delete_slot_skills,
     find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
     import_mcp as core_import_mcp, import_mcp_many as core_import_mcp_many,
+    import_all_local_skills as core_import_all_local_skills,
     import_skill as core_import_skill, import_skills as core_import_skills,
+    preview_import_all_local_skills as core_preview_import_all_local_skills,
     install_mcp as core_install_mcp, install_mcp_many as core_install_mcp_many,
     install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
@@ -50,8 +52,8 @@ use agenttools_core::{
     DedupeCleanupPreview, DedupeKeepChoice, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
     MachineProfile,
     McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, PresetOffer,
-    SkillDiffSides, SkillLockRepairResult, SkillPage, SkillPreview, SkillUpdateCheck,
-    SkillUpgradeResult, SyncIdleState,
+    ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillLockRepairResult, SkillPage,
+    SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
     SyncMode,
     SyncSettingsView, SystemSkillsCli, WebDavTier,
 };
@@ -258,6 +260,22 @@ fn import_skills(
         .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
+}
+
+#[tauri::command]
+fn preview_import_all_local_skills() -> Result<ImportAllLocalPreview, String> {
+    core_preview_import_all_local_skills(&open_paths()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_all_local_skills(
+    state: State<'_, AppSyncState>,
+) -> Result<ImportAllLocalResult, String> {
+    let result = core_import_all_local_skills(&open_paths()?).map_err(|e| e.to_string())?;
+    if !result.imported.is_empty() {
+        mark_library_saved(&state);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -958,6 +976,8 @@ pub fn run() {
             scan_skills,
             import_skill,
             import_skills,
+            preview_import_all_local_skills,
+            import_all_local_skills,
             set_expected_install,
             install_skill,
             install_skill_to_slots,

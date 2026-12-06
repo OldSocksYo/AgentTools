@@ -169,6 +169,153 @@ pub fn import_skills(
     Ok(())
 }
 
+/// One skill that would be imported by [`import_all_local_skills`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportAllLocalItem {
+    pub skill_name: String,
+    pub source_agent_id: String,
+    pub source_agent_display_name: String,
+    pub source_slot_path: String,
+    /// All registered agents that currently have this skill on a slot.
+    pub present_agent_ids: Vec<String>,
+    pub present_agent_display_names: Vec<String>,
+}
+
+/// Preview for one-click import of every on-disk skill not yet in the library.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportAllLocalPreview {
+    pub to_import: Vec<ImportAllLocalItem>,
+    pub skipped_in_library: Vec<String>,
+}
+
+/// Result of [`import_all_local_skills`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportAllLocalResult {
+    pub imported: Vec<String>,
+    pub skipped_in_library: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+fn skill_source_rank(agent_id: &str) -> u8 {
+    match agent_id {
+        "general" => 0,
+        "cursor" => 1,
+        _ => 2,
+    }
+}
+
+/// Plan importing every skill found on registered Agent slots that is not already
+/// in the library. Does not write. Prefer 通用 Agent as the copy source when the
+/// same name appears on multiple slots.
+pub fn preview_import_all_local_skills(
+    paths: &OpenPaths,
+) -> Result<ImportAllLocalPreview, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+    let library_names: HashSet<String> = list_library_skill_names(&library)?.into_iter().collect();
+
+    // skill_name -> candidates (agent_id, display, slot, writable preferred later)
+    let mut locations: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
+    for agent in &profile.agents {
+        for slot in &agent.slots {
+            let slot_path = Path::new(&slot.path);
+            if !slot_path.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(slot_path)? {
+                let entry = entry?;
+                let path = entry.path();
+                if !path.is_dir() || !path.join(SKILL_MD).is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                    continue;
+                };
+                if name.starts_with(".agenttools-") {
+                    continue;
+                }
+                locations.entry(name).or_default().push((
+                    agent.id.clone(),
+                    agent.display_name.clone(),
+                    slot.path.clone(),
+                ));
+            }
+        }
+    }
+
+    let mut to_import = Vec::new();
+    let mut skipped_in_library = Vec::new();
+    for (name, locs) in locations {
+        if library_names.contains(&name) {
+            skipped_in_library.push(name);
+            continue;
+        }
+        let mut locs = locs;
+        locs.sort_by(|a, b| {
+            skill_source_rank(&a.0)
+                .cmp(&skill_source_rank(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        let Some((source_id, source_label, source_slot)) = locs.first().cloned() else {
+            continue;
+        };
+        let mut present_ids: Vec<String> = locs.iter().map(|l| l.0.clone()).collect();
+        present_ids.sort();
+        present_ids.dedup();
+        let mut present_labels: Vec<String> = Vec::new();
+        for id in &present_ids {
+            if let Some((_, label, _)) = locs.iter().find(|l| &l.0 == id) {
+                present_labels.push(label.clone());
+            }
+        }
+        to_import.push(ImportAllLocalItem {
+            skill_name: name,
+            source_agent_id: source_id,
+            source_agent_display_name: source_label,
+            source_slot_path: source_slot,
+            present_agent_ids: present_ids,
+            present_agent_display_names: present_labels,
+        });
+    }
+    skipped_in_library.sort();
+    Ok(ImportAllLocalPreview {
+        to_import,
+        skipped_in_library,
+    })
+}
+
+/// Import every on-disk skill not already in the library. Skips names that already
+/// have a library body (never overwrites). Expected install is set to the agents
+/// that currently have the skill.
+pub fn import_all_local_skills(paths: &OpenPaths) -> Result<ImportAllLocalResult, OpenError> {
+    let preview = preview_import_all_local_skills(paths)?;
+    let mut imported = Vec::new();
+    let mut warnings = Vec::new();
+    for item in &preview.to_import {
+        match import_skill(
+            paths,
+            &item.source_slot_path,
+            &item.skill_name,
+            &item.present_agent_ids,
+        ) {
+            Ok(()) => imported.push(item.skill_name.clone()),
+            Err(e) => warnings.push(format!("「{}」收入库失败：{e}", item.skill_name)),
+        }
+    }
+    Ok(ImportAllLocalResult {
+        imported,
+        skipped_in_library: preview.skipped_in_library,
+        warnings,
+    })
+}
+
 /// Replace expected install for one skill. Agent ids and optional machine names only.
 pub fn set_expected_install(
     paths: &OpenPaths,
@@ -2629,6 +2776,77 @@ mod tests {
         .unwrap();
         assert!(!slot.path().join("alpha").exists());
         assert!(!slot.path().join("beta").exists());
+    }
+
+    #[test]
+    fn import_all_local_skips_library_and_prefers_general_source() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/already")).unwrap();
+        fs::write(library.join("skills/already/SKILL.md"), "# already\n").unwrap();
+
+        let general = tempfile::tempdir().unwrap();
+        let cursor = tempfile::tempdir().unwrap();
+        write_skill(general.path(), "fresh", "# general fresh\n");
+        write_skill(cursor.path(), "fresh", "# cursor fresh\n");
+        write_skill(cursor.path(), "already", "# cursor already\n");
+        write_skill(cursor.path(), "only-cursor", "# only\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: cursor.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: general.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let preview = preview_import_all_local_skills(&paths).unwrap();
+        assert!(preview.skipped_in_library.iter().any(|n| n == "already"));
+        assert!(!preview.to_import.iter().any(|i| i.skill_name == "already"));
+        let fresh = preview
+            .to_import
+            .iter()
+            .find(|i| i.skill_name == "fresh")
+            .unwrap();
+        assert_eq!(fresh.source_agent_id, "general");
+        assert!(fresh.present_agent_ids.contains(&"cursor".to_string()));
+        assert!(preview
+            .to_import
+            .iter()
+            .any(|i| i.skill_name == "only-cursor"));
+
+        let result = import_all_local_skills(&paths).unwrap();
+        assert!(result.imported.iter().any(|n| n == "fresh"));
+        assert!(result.imported.iter().any(|n| n == "only-cursor"));
+        assert!(result.skipped_in_library.iter().any(|n| n == "already"));
+        assert_eq!(
+            fs::read_to_string(library.join("skills/fresh/SKILL.md")).unwrap(),
+            "# general fresh\n"
+        );
+        assert_eq!(
+            fs::read_to_string(library.join("skills/already/SKILL.md")).unwrap(),
+            "# already\n"
+        );
+        let expected = load_expected_install(&library).unwrap();
+        let fresh_exp = expected.iter().find(|e| e.name == "fresh").unwrap();
+        assert!(fresh_exp.agents.contains(&"general".to_string()));
+        assert!(fresh_exp.agents.contains(&"cursor".to_string()));
     }
 
     #[test]

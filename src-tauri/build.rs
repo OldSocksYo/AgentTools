@@ -9,6 +9,8 @@ fn main() {
                 "scan_skills",
                 "import_skill",
                 "import_skills",
+                "preview_import_all_local_skills",
+                "import_all_local_skills",
                 "set_expected_install",
                 "install_skill",
                 "install_skill_to_slots",

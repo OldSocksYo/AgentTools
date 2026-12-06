@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-import-all-local-skills"
+description = "Enables the preview_import_all_local_skills command without any pre-configured scope."
+commands.allow = ["preview_import_all_local_skills"]
+
+[[permission]]
+identifier = "deny-preview-import-all-local-skills"
+description = "Denies the preview_import_all_local_skills command without any pre-configured scope."
+commands.deny = ["preview_import_all_local_skills"]

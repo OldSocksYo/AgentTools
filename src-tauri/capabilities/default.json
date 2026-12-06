@@ -13,6 +13,8 @@
     "allow-scan-skills",
     "allow-import-skill",
     "allow-import-skills",
+    "allow-preview-import-all-local-skills",
+    "allow-import-all-local-skills",
     "allow-set-expected-install",
     "allow-install-skill",
     "allow-install-skill-to-slots",

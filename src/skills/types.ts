@@ -188,6 +188,26 @@ export type PendingUpgradeAdopt = {
   slotPath: string;
 };
 
+export type ImportAllLocalItem = {
+  skillName: string;
+  sourceAgentId: string;
+  sourceAgentDisplayName: string;
+  sourceSlotPath: string;
+  presentAgentIds: string[];
+  presentAgentDisplayNames: string[];
+};
+
+export type ImportAllLocalPreview = {
+  toImport: ImportAllLocalItem[];
+  skippedInLibrary: string[];
+};
+
+export type ImportAllLocalResult = {
+  imported: string[];
+  skippedInLibrary: string[];
+  warnings: string[];
+};
+
 export type LibrarySkillRow = {
   name: string;
   expectedAgents: string[];
