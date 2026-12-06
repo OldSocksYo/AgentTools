@@ -249,8 +249,8 @@ export default function SyncSettings({
           <section className="settings-card">
             <h3 className="settings-section-title">本机</h3>
             <p className="sync-settings-lead">
-              本机档案在 %APPDATA%\AgentTools\（每台电脑各自一份）。库默认在程序包同级的
-              data\，可用坚果云同步该目录；程序内同步可保持「不同步」。
+              本机档案在 %APPDATA%\AgentTools\（每台电脑各自一份）。库默认在 exe 同级的
+              data\，可随程序文件夹一起用坚果云同步；程序内同步可保持「不同步」。
             </p>
             <dl className="settings-readonly">
               <div>

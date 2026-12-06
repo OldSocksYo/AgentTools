@@ -68,7 +68,7 @@ fn local_time_label() -> String {
 }
 
 fn open_paths() -> Result<OpenPaths, String> {
-    // Package is portable; library defaults to sibling `data/` (good for Jianguoyun).
+    // Package is portable; library defaults to `<exe_dir>/data` (sync the whole folder).
     // Machine profile stays in %APPDATA% so each PC keeps its own Agent/MCP paths.
     let program_dir = portable::program_dir()?;
     let config_dir = portable::machine_config_dir()?;

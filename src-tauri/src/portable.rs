@@ -3,14 +3,13 @@
 //! Intended Jianguoyun (or any folder-sync) layout — sync mode can stay「不同步」:
 //!
 //! ```text
-//! <cloud-sync-root>/
-//!   AgentTools/                 ← put the portable package here (optional to sync)
-//!     agenttools.exe
-//!   data/                       ← library; sync this (default path)
+//! <cloud-sync-root>/AgentTools/
+//!   agenttools.exe
+//!   data/                       ← library; sync with the package folder
 //! ```
 //!
 //! Machine profile stays in `%APPDATA%\AgentTools\` so each PC keeps its own
-//! Agent/MCP absolute paths and hotkeys. Do not put `config` inside the synced tree.
+//! Agent/MCP absolute paths and hotkeys. Do not put that profile inside the synced tree.
 
 use std::path::PathBuf;
 

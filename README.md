@@ -16,23 +16,22 @@ Windows 上的常驻小程序：在多台机器、多个 Agent 之间管理 **Sk
 
 ## 免安装（便携）与坚果云
 
-解压后直接运行包内的 `agenttools.exe` 即可，无需安装。
-
-推荐目录（可用坚果云等网盘同步 `data`，程序内同步方式选「不同步」）：
+解压后直接运行包内的 `agenttools.exe` 即可，无需安装。程序内同步可保持「不同步」，靠坚果云同步整个程序文件夹：
 
 ```text
-坚果云/某文件夹/
-  AgentTools/           ← 便携程序包（可同步；避免多台同时写 exe）
-    agenttools.exe
-  data/                 ← 库（默认；与程序包同级，交给坚果云同步）
+坚果云/某文件夹/AgentTools/
+  agenttools.exe
+  data/                 ← 库（默认与 exe 同级；随文件夹一起同步）
 ```
 
 | 位置 | 内容 | 建议 |
 | --- | --- | --- |
-| `data\`（程序包同级） | 库：`skills/`、`mcp/`、期望安装 | 放进坚果云同步 |
-| `%APPDATA%\AgentTools\` | 本机档案：各机 Agent/MCP 绝对路径、快捷键、同步基线 | **不要**进网盘；每台电脑各自一份 |
+| 程序文件夹内 `data\` | 库：`skills/`、`mcp/`、期望安装 | 随程序包一起进坚果云 |
+| `%APPDATA%\AgentTools\` | 本机档案：各机 Agent/MCP **绝对路径**、快捷键 | **不要**进网盘；每台电脑各自一份 |
 
-程序包放进坚果云一般可以：换电脑直接跑同一份 exe。注意不要两台电脑同时覆盖写入同一个 exe；WebView2 仍用各机系统自带的运行时。
+换电脑后：等 `data` 同步完再打开；在 B 机「设置」里重新登记本机 Agent/MCP（预置一点即可）。库正文与期望安装会从 `data` 读到；往本机槽位安装、或从本机收入库，写回的仍是这份同步中的 `data`。
+
+注意：两台电脑不要同时大力改同一库文件（坚果云可能出冲突副本）；MCP 密钥在系统凭据里，不会进 `data`，B 机若要用带密钥的 server 需本机再有一份凭据。
 
 Windows 需已安装 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)（Win11 一般自带）。
 

@@ -14,12 +14,12 @@ pub struct OpenPaths {
     /// Directory that contains `agenttools.exe` (the program package folder).
     pub program_dir: PathBuf,
     /// Default library when profile has no path yet.
-    /// Production: sibling `data` next to the package folder (`<package>/../data`).
+    /// Production: `<exe_dir>/data` (same folder as the exe; good for Jianguoyun sync).
     pub default_library_dir: PathBuf,
 }
 
 impl OpenPaths {
-    /// Tests: library defaults to `<program_dir>/data`.
+    /// Library defaults to `<program_dir>/data` (next to the exe).
     pub fn new(config_dir: PathBuf, program_dir: PathBuf) -> Self {
         let default_library_dir = program_dir.join("data");
         Self {
@@ -29,24 +29,17 @@ impl OpenPaths {
         }
     }
 
-    /// Production portable package: library defaults to sibling of the package folder.
+    /// Production portable package: library next to the exe (synced with the package folder).
     ///
     /// ```text
-    /// Jianguoyun/MyBox/
-    ///   AgentTools/          ← program_dir (exe lives here)
-    ///     agenttools.exe
-    ///   data/                ← default library (synced by the cloud drive)
+    /// Jianguoyun/MyBox/AgentTools/
+    ///   agenttools.exe
+    ///   data/                 ← default library
     /// ```
+    ///
+    /// Machine profile stays in `%APPDATA%\AgentTools\` (not in this folder).
     pub fn portable_package(config_dir: PathBuf, program_dir: PathBuf) -> Self {
-        let default_library_dir = program_dir
-            .parent()
-            .map(|parent| parent.join("data"))
-            .unwrap_or_else(|| program_dir.join("data"));
-        Self {
-            config_dir,
-            program_dir,
-            default_library_dir,
-        }
+        Self::new(config_dir, program_dir)
     }
 }
 
@@ -260,19 +253,19 @@ mod tests {
     }
 
     #[test]
-    fn portable_package_defaults_library_beside_package_folder() {
-        let root = tempfile::tempdir().unwrap();
+    fn portable_package_defaults_library_next_to_exe() {
         let config = tempfile::tempdir().unwrap();
-        let package = root.path().join("AgentTools");
-        fs::create_dir_all(&package).unwrap();
-        let paths = OpenPaths::portable_package(config.path().to_path_buf(), package.clone());
+        let package = tempfile::tempdir().unwrap();
+        let paths = OpenPaths::portable_package(
+            config.path().to_path_buf(),
+            package.path().to_path_buf(),
+        );
 
         let opened = open_app(&paths).unwrap();
-        let expected = root.path().join("data");
+        let expected = package.path().join("data");
         assert!(expected.is_dir());
         let expected_abs = canonicalize_or_absolute(&expected).unwrap();
         assert_eq!(opened.library_path, expected_abs.to_string_lossy());
-        assert!(!package.join("data").exists());
     }
 
     #[test]
