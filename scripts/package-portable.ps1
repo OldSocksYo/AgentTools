@@ -1,9 +1,9 @@
 ﻿# Build a zip-ready portable folder: dist/AgentTools-portable/
-# Suggested layout after you place it next to a synced data folder:
+# After first run (and with Jianguoyun):
 #
-#   <Jianguoyun>/MyBox/
-#     AgentTools-portable/    ← this folder (exe)
-#     data/                   ← created on first run (sibling of the package)
+#   AgentTools-portable/
+#     agenttools.exe
+#     data/                 ← library, synced with this folder
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,20 +32,18 @@ $readme = @"
 AgentTools 便携版
 ================
 
-推荐（坚果云等网盘，程序内同步选「不同步」）：
+把整个文件夹放进坚果云（或任意目录），双击 agenttools.exe 即可，无需安装。
+程序内同步可选「不同步」，靠坚果云同步本文件夹。
 
-  坚果云/某文件夹/
-    AgentTools-portable/     ← 本文件夹（可同步）
-      agenttools.exe
-    data/                    ← 首次运行自动创建在程序包同级（请同步这个）
+  AgentTools-portable/
+    agenttools.exe
+    data/                 ← 首次运行自动创建（库；随本文件夹同步）
 
 本机档案在 %APPDATA%\AgentTools\（各电脑自己的 Agent/MCP 路径），不要放进网盘。
+换电脑后：等 data 同步完再打开，并在设置里登记本机 Agent/MCP。
 
-1. 把本文件夹放到坚果云目录（或任意位置）。
-2. 双击 agenttools.exe，无需安装。
-3. 要求：Windows 10/11 + WebView2 运行时（Win11 一般自带）。
+要求：Windows 10/11 + WebView2 运行时（Win11 一般自带）。
 "@
 Set-Content -Path (Join-Path $out "使用说明.txt") -Value $readme -Encoding UTF8
 
 Write-Host "Portable package ready: $out"
-Write-Host "Place this folder beside a synced 'data' parent, e.g. Jianguoyun/MyBox/AgentTools-portable/"
