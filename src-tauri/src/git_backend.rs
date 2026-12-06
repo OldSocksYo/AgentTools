@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+/// Hide the console window that Windows otherwise opens for each `git.exe`.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct SystemGit {
@@ -31,6 +38,10 @@ impl SystemGit {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
 
         let mut child = cmd
             .spawn()
@@ -88,9 +99,14 @@ impl SystemGit {
         }
     }
 
-    /// Origin URL, or empty when the library is not a repo or has no origin.
+    /// Origin URL when this directory is its own repository root. Empty otherwise,
+    /// including when the path only sits inside a parent work tree.
     pub fn read_origin(library: &Path) -> Result<String, String> {
         if !library.is_dir() {
+            return Ok(String::new());
+        }
+        let git = Self::new();
+        if !git.is_repository(library)? {
             return Ok(String::new());
         }
         let output = Self::git(library, &["remote", "get-url", "origin"])?;
@@ -101,14 +117,23 @@ impl SystemGit {
         }
     }
 
-    /// Point `origin` at `url`. Initializes the repo when needed. Does not write user.name or user.email.
+    /// Point this library's own `origin` at `url`.
+    /// Initializes only when the directory is not inside any repository.
+    /// Refuses when it sits inside a parent work tree, so the parent `origin` is left alone.
     pub fn set_origin(library: &Path, url: &str) -> Result<(), String> {
         if !library.is_dir() {
             std::fs::create_dir_all(library).map_err(|e| format!("无法创建库目录：{e}"))?;
         }
         let mut git = Self::new();
-        if !git.is_repository(library)? {
-            git.init_repository(library)?;
+        match git.work_tree_root(library)? {
+            Some(root) if !same_directory(&root, library) => {
+                return Err(format!(
+                    "库目录位于另一个 Git 仓库内（{}），不能把远端绑到那个仓库。请先在设置里把库改到该仓库外面的文件夹。",
+                    root.display()
+                ));
+            }
+            None => git.init_repository(library)?,
+            Some(_) => {}
         }
         let current = Self::git(library, &["remote", "get-url", "origin"])?;
         if current.status.success() {
@@ -133,9 +158,27 @@ impl Default for SystemGit {
 
 impl GitBackend for SystemGit {
     fn is_repository(&self, library: &Path) -> Result<bool, String> {
-        let output = Self::git(library, &["rev-parse", "--is-inside-work-tree"])?;
-        Ok(output.status.success()
-            && String::from_utf8_lossy(&output.stdout).trim() == "true")
+        match self.work_tree_root(library)? {
+            Some(root) => Ok(same_directory(&root, library)),
+            None => Ok(false),
+        }
+    }
+
+    fn work_tree_root(&self, library: &Path) -> Result<Option<PathBuf>, String> {
+        let output = Self::git(library, &["rev-parse", "--show-toplevel"])?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if text.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(PathBuf::from(text)))
+        }
+    }
+
+    fn has_origin(&self, library: &Path) -> Result<bool, String> {
+        Ok(!Self::remotes_empty(library)?)
     }
 
     fn init_repository(&mut self, library: &Path) -> Result<(), String> {
@@ -285,4 +328,14 @@ impl GitBackend for SystemGit {
         // Auth or other remote errors still mean the network path was attempted.
         Ok(true)
     }
+}
+
+fn same_directory(a: &Path, b: &Path) -> bool {
+    fn norm(path: &Path) -> String {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    }
+    norm(a) == norm(b)
 }

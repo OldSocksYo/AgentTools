@@ -58,7 +58,7 @@ export default function McpPage({
 }: {
   onError: (message: string | null) => void;
   onProgress?: (label: string | null) => void;
-  /** Increments after open and after the library folder changes. 0 waits for open. */
+  /** Increments when the catalog changes. 0 waits for the first open. */
   scanEpoch?: number;
 }) {
   const [page, setPage] = useState<McpPageData | null>(null);
@@ -86,6 +86,11 @@ export default function McpPage({
   const pendingOpenRef = useRef<{ clientId: string; name: string } | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
+  const nameQueryRef = useRef(nameQuery);
+  nameQueryRef.current = nameQuery;
+  const refreshRef = useRef<
+    ((query: string) => Promise<McpPageData | undefined>) | null
+  >(null);
 
   const refresh = useCallback(
     async (query: string) => {
@@ -100,6 +105,7 @@ export default function McpPage({
     },
     [onError],
   );
+  refreshRef.current = refresh;
 
   function beginBusy(label = "处理中…"): boolean {
     if (busyRef.current) {
@@ -147,11 +153,7 @@ export default function McpPage({
     let cancelled = false;
     (async () => {
       try {
-        const result = await invoke<McpPageData>("scan_mcp", { nameQuery: "" });
-        if (!cancelled) {
-          setPage(result);
-          onError(null);
-        }
+        await refreshRef.current?.(nameQueryRef.current);
       } catch (e) {
         if (!cancelled) {
           onError(e instanceof Error ? e.message : String(e));

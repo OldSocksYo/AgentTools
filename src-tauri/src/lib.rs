@@ -23,11 +23,11 @@ use agenttools_core::{
     install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
     list_skill_diff_files as core_list_skill_diff_files,
-    keep_current_library as core_keep_current_library,
-    library_path as core_library_path, note_library_saved as core_note_library_saved,
+    catalog_stamp as core_catalog_stamp, library_path as core_library_path,
+    note_library_saved as core_note_library_saved,
     open_app as core_open_app,
     seed_existing_agent_presets as core_seed_existing_agent_presets,
-    use_portable_library as core_use_portable_library,
+    set_library_path as core_set_library_path,
     overwrite_from_library as core_overwrite_from_library,
     overwrite_mcp_from_library as core_overwrite_mcp_from_library,
     preview_dedupe_cleanup as core_preview_dedupe_cleanup,
@@ -209,13 +209,8 @@ fn open_app(state: State<'_, AppSyncState>) -> Result<OpenedApp, String> {
 }
 
 #[tauri::command]
-fn keep_current_library() -> Result<OpenedLibraryPlace, String> {
-    core_keep_current_library(&open_paths()?).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn use_portable_library() -> Result<OpenedLibraryPlace, String> {
-    core_use_portable_library(&open_paths()?).map_err(|e| e.to_string())
+fn set_library_path(path: String) -> Result<OpenedLibraryPlace, String> {
+    core_set_library_path(&open_paths()?, &path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -231,6 +226,11 @@ fn unregister_agent(agent_id: String) -> Result<(), String> {
 #[tauri::command]
 fn scan_skills(name_query: String) -> Result<SkillPage, String> {
     core_scan_skills(&open_paths()?, &home_dir()?, &name_query).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn catalog_stamp() -> Result<String, String> {
+    core_catalog_stamp(&open_paths()?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1010,11 +1010,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_app,
-            keep_current_library,
-            use_portable_library,
+            set_library_path,
             register_agent,
             unregister_agent,
             scan_skills,
+            catalog_stamp,
             import_skills,
             preview_import_all_local_skills,
             import_all_local_skills,

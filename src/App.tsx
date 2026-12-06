@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import AppStatus, { type StatusNotice, type StatusTone } from "./AppStatus";
 import { formatInvokeError } from "./formatError";
-import LibraryPlace, { type LibraryPlaceInfo } from "./LibraryPlace";
 import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
-import SyncSettings, { type SyncMode } from "./SyncSettings";
+import SyncSettings, { type LibraryPlaceInfo, type SyncMode } from "./SyncSettings";
 
 type AppPage = "skills" | "mcp";
 
@@ -85,6 +85,8 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [focusSearchNonce, setFocusSearchNonce] = useState(0);
   const [scanEpoch, setScanEpoch] = useState(0);
+  const [watchCatalog, setWatchCatalog] = useState(false);
+  const stampRef = useRef<string | null>(null);
 
   const pushNotice = useCallback((message: string, tone: StatusTone) => {
     const id = ++noticeIdRef.current;
@@ -134,6 +136,12 @@ export default function App() {
         }
         setOpened(result);
         setScanEpoch((n) => n + 1);
+        try {
+          stampRef.current = await invoke<string>("catalog_stamp");
+        } catch {
+          stampRef.current = null;
+        }
+        setWatchCatalog(true);
         setSyncStatus(result.syncStatus);
         setSyncMode(settings.mode);
         setWebdavUrl(settings.webdavUrl ?? "");
@@ -160,6 +168,51 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  const noteStamp = useCallback(async () => {
+    try {
+      const stamp = await invoke<string>("catalog_stamp");
+      if (stampRef.current === stamp) {
+        return;
+      }
+      stampRef.current = stamp;
+      setScanEpoch((n) => n + 1);
+    } catch {
+      // Profile or library may be mid-write. The next pass retries.
+    }
+  }, []);
+
+  // Library files and agent/MCP registration change without a restart.
+  useEffect(() => {
+    if (!watchCatalog) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      if (!cancelled) {
+        void noteStamp();
+      }
+    }, 2000);
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onFocusChanged(({ payload: focused }) => {
+        if (focused && !cancelled) {
+          void noteStamp();
+        }
+      })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      unlisten?.();
+    };
+  }, [noteStamp, watchCatalog]);
 
   // Hotkey / second-launch / tray open: shell focuses the window and asks for skills.
   useEffect(() => {
@@ -250,6 +303,9 @@ export default function App() {
             className={page === "skills" ? "page-tab current" : "page-tab"}
             aria-current={page === "skills" ? "page" : undefined}
             onClick={() => {
+              if (showSyncSettings) {
+                void noteStamp();
+              }
               setShowSyncSettings(false);
               setPage("skills");
             }}
@@ -261,6 +317,9 @@ export default function App() {
             className={page === "mcp" ? "page-tab current" : "page-tab"}
             aria-current={page === "mcp" ? "page" : undefined}
             onClick={() => {
+              if (showSyncSettings) {
+                void noteStamp();
+              }
               setShowSyncSettings(false);
               setPage("mcp");
             }}
@@ -295,7 +354,12 @@ export default function App() {
             aria-label="设置"
             aria-pressed={showSyncSettings}
             title="设置"
-            onClick={() => setShowSyncSettings((open) => !open)}
+            onClick={() => {
+              if (showSyncSettings) {
+                void noteStamp();
+              }
+              setShowSyncSettings((open) => !open);
+            }}
           >
             <SettingsGlyph />
           </button>
@@ -308,17 +372,6 @@ export default function App() {
         onDismiss={(id) => setNotices((prev) => prev.filter((n) => n.id !== id))}
         onDismissAll={() => setNotices([])}
       />
-
-      {opened && !showSyncSettings ? (
-        <LibraryPlace
-          place={opened}
-          onUpdated={(place) => {
-            setOpened((prev) => (prev ? { ...prev, ...place } : prev));
-            setScanEpoch((n) => n + 1);
-          }}
-          onError={(message) => reportError(message)}
-        />
-      ) : null}
 
       <main
         className="skills-workspace"
@@ -342,8 +395,15 @@ export default function App() {
         <main className="sync-settings-workspace">
           <SyncSettings
             libraryPath={opened?.libraryPath ?? ""}
+            portableLibraryPath={opened?.portableLibraryPath ?? ""}
             machineName={opened?.machineName ?? ""}
             onStatusChange={onSyncStatusChange}
+            onLibraryChange={(place) => {
+              setOpened((prev) => (prev ? { ...prev, ...place } : prev));
+              stampRef.current = null;
+              void noteStamp();
+            }}
+            onListsChanged={() => void noteStamp()}
             onError={reportError}
             onGitRemoteChange={setGitRemoteUrl}
           />

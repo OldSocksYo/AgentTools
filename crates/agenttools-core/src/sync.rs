@@ -164,6 +164,24 @@ pub enum PullOutcome {
 /// Implementations must never write `user.name` / `user.email`.
 pub trait GitBackend {
     fn is_repository(&self, library: &Path) -> Result<bool, String>;
+    /// Top-level of the work tree that contains `library`, if any.
+    /// `Some(library)` means this directory is its own repository root.
+    /// `Some(other)` means it only sits inside a parent repository.
+    /// `None` means it is not inside a repository.
+    ///
+    /// Default treats `is_repository` as "this directory is the root".
+    fn work_tree_root(&self, library: &Path) -> Result<Option<PathBuf>, String> {
+        if self.is_repository(library)? {
+            Ok(Some(library.to_path_buf()))
+        } else {
+            Ok(None)
+        }
+    }
+    /// Whether this library repository has a remote. Default is yes so fakes
+    /// that only model a configured repo keep the previous sync path.
+    fn has_origin(&self, _library: &Path) -> Result<bool, String> {
+        Ok(true)
+    }
     fn init_repository(&mut self, library: &Path) -> Result<(), String>;
     /// Read-only check. Must not invent or write committer identity.
     fn has_committer_identity(&self) -> Result<bool, String>;
@@ -197,6 +215,53 @@ impl GitSyncOutcome {
 
 fn agenttools_commit_message(local_time_label: &str) -> String {
     format!("AgentTools {}", local_time_label)
+}
+
+/// Make sure Git commands will target `library` itself.
+///
+/// A directory inside another work tree is not initialized and is not committed.
+/// A directory outside any repository is `git init`'d. No remote means stop
+/// before `add` / `commit` / `pull` / `push`.
+fn library_repo_gate(
+    library: &Path,
+    git: &mut dyn GitBackend,
+) -> Result<Option<GitSyncOutcome>, OpenError> {
+    match git.work_tree_root(library).map_err(OpenError::Git)? {
+        None => {
+            git.init_repository(library).map_err(OpenError::Git)?;
+        }
+        Some(root) if same_dir(&root, library) => {}
+        Some(root) => {
+            return Ok(Some(GitSyncOutcome {
+                status: SyncStatus::Offline,
+                explanation: Some(format!(
+                    "库目录位于另一个 Git 仓库内（{}）。同步已停止，没有改动那个仓库。请在设置里把库改到该仓库外面的文件夹。",
+                    root.display()
+                )),
+                conflict_paths: Vec::new(),
+            }));
+        }
+    }
+    if !git.has_origin(library).map_err(OpenError::Git)? {
+        return Ok(Some(GitSyncOutcome {
+            status: SyncStatus::Offline,
+            explanation: Some(
+                "Git 同步需要先在设置里填写远端 URL。未配置前不会提交或推送。".to_string(),
+            ),
+            conflict_paths: Vec::new(),
+        }));
+    }
+    Ok(None)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    fn norm(path: &Path) -> String {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    }
+    norm(a) == norm(b)
 }
 
 fn missing_identity_message() -> String {
@@ -343,8 +408,8 @@ fn run_open_reconcile(
     git: &mut dyn GitBackend,
     local_time_label: &str,
 ) -> Result<GitSyncOutcome, OpenError> {
-    if !git.is_repository(library).map_err(OpenError::Git)? {
-        git.init_repository(library).map_err(OpenError::Git)?;
+    if let Some(stopped) = library_repo_gate(library, git)? {
+        return Ok(stopped);
     }
 
     if !git.has_committer_identity().map_err(OpenError::Git)? {
@@ -395,6 +460,10 @@ pub fn run_git_idle_sync(
 ) -> Result<GitSyncOutcome, OpenError> {
     let prepared = prepare(paths)?;
     let library = PathBuf::from(&prepared.library_path);
+
+    if let Some(stopped) = library_repo_gate(&library, git)? {
+        return Ok(stopped);
+    }
 
     if !git.has_committer_identity().map_err(OpenError::Git)? {
         return Ok(GitSyncOutcome {
@@ -524,6 +593,9 @@ mod tests {
         ahead: u32,
         online: bool,
         conflict_paths: Vec<PathBuf>,
+        /// When set, the library sits inside this other work tree and is not its own repo.
+        foreign_root: Option<PathBuf>,
+        has_origin: bool,
         init_count: usize,
         commits: Vec<String>,
         pull_count: usize,
@@ -544,6 +616,8 @@ mod tests {
                     ahead: 0,
                     online: true,
                     conflict_paths: Vec::new(),
+                    foreign_root: None,
+                    has_origin: true,
                     init_count: 0,
                     commits: Vec::new(),
                     pull_count: 0,
@@ -567,6 +641,22 @@ mod tests {
     impl GitBackend for FakeGit {
         fn is_repository(&self, _library: &Path) -> Result<bool, String> {
             Ok(self.lock().is_repo)
+        }
+
+        fn work_tree_root(&self, library: &Path) -> Result<Option<PathBuf>, String> {
+            let g = self.lock();
+            if let Some(root) = &g.foreign_root {
+                return Ok(Some(root.clone()));
+            }
+            if g.is_repo {
+                Ok(Some(library.to_path_buf()))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn has_origin(&self, _library: &Path) -> Result<bool, String> {
+            Ok(self.lock().has_origin)
         }
 
         fn init_repository(&mut self, _library: &Path) -> Result<(), String> {
@@ -1060,6 +1150,48 @@ mod tests {
             reconcile_git_on_open(&paths, &mut pending_git, "2026-11-28 12:00:00").unwrap();
         assert_eq!(pending_outcome.status, SyncStatus::Pending(2));
         assert_eq!(pending_outcome.status_label(), "待传 2");
+    }
+
+    #[test]
+    fn library_inside_another_repo_does_not_commit_or_init() {
+        let (_c, _p, paths) = temp_paths();
+        let _ = crate::open_app(&paths).unwrap();
+        set_sync_mode(&paths, SyncMode::Git).unwrap();
+        let mut git = FakeGit::new().with(|g| {
+            g.dirty = true;
+            g.foreign_root = Some(PathBuf::from(r"D:\CodeSpace\AgentTools"));
+        });
+        let outcome = reconcile_git_on_open(&paths, &mut git, "2026-12-06 22:00:00").unwrap();
+        {
+            let g = git.lock();
+            assert_eq!(g.init_count, 0);
+            assert!(g.commits.is_empty());
+            assert_eq!(g.pull_count, 0);
+            assert_eq!(g.push_count, 0);
+        }
+        assert_eq!(outcome.status, SyncStatus::Offline);
+        assert!(outcome.explanation.unwrap().contains("另一个 Git 仓库"));
+
+        let idle = run_git_idle_sync(&paths, &mut git, "2026-12-06 22:01:00").unwrap();
+        assert_eq!(git.lock().commits.len(), 0);
+        assert!(idle.explanation.unwrap().contains("另一个 Git 仓库"));
+    }
+
+    #[test]
+    fn git_without_origin_does_not_commit_or_push() {
+        let (_c, _p, paths) = temp_paths();
+        let _ = crate::open_app(&paths).unwrap();
+        set_sync_mode(&paths, SyncMode::Git).unwrap();
+        let mut git = FakeGit::new().with(|g| {
+            g.dirty = true;
+            g.has_origin = false;
+        });
+        let outcome = reconcile_git_on_open(&paths, &mut git, "2026-12-06 22:00:00").unwrap();
+        let g = git.lock();
+        assert!(g.commits.is_empty());
+        assert_eq!(g.pull_count, 0);
+        assert_eq!(g.push_count, 0);
+        assert!(outcome.explanation.unwrap().contains("远端 URL"));
     }
 
 }

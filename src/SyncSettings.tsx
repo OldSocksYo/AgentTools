@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import McpClientRegister from "./mcp/McpClientRegister";
+import { pickDirectory } from "./pickPath";
 import type { McpPage } from "./mcp/types";
 import AgentRegister from "./skills/AgentRegister";
 import type { SkillPage } from "./skills/types";
 
 export type SyncMode = "off" | "git" | "webdav";
+
+export type LibraryPlaceInfo = {
+  libraryPath: string;
+  librarySkillCount: number;
+  portableLibraryPath: string;
+};
 type WebDavTier = "free" | "paid";
 
 type SyncSettingsView = {
@@ -19,7 +26,10 @@ type SyncSettingsView = {
 
 type Props = {
   libraryPath: string;
+  portableLibraryPath: string;
   machineName: string;
+  onLibraryChange: (place: LibraryPlaceInfo) => void;
+  onListsChanged: () => void;
   onStatusChange: (
     statusLabel: string,
     mode: SyncMode,
@@ -100,6 +110,11 @@ function codeToAcceleratorKey(code: string): string | null {
   return named[code] ?? null;
 }
 
+function pathsEqual(a: string, b: string): boolean {
+  const norm = (value: string) => value.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
 const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
   {
     mode: "off",
@@ -109,7 +124,7 @@ const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
   {
     mode: "git",
     title: "Git",
-    description: "用本机 Git 同步库。远端与提交细节在选中后配置。",
+    description: "用本机 Git 同步这个库目录。库需要是自己的仓库，不能落在别的仓库里面。",
   },
   {
     mode: "webdav",
@@ -120,7 +135,10 @@ const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
 
 export default function SyncSettings({
   libraryPath,
+  portableLibraryPath,
   machineName,
+  onLibraryChange,
+  onListsChanged,
   onStatusChange,
   onError,
   onGitRemoteChange,
@@ -136,6 +154,7 @@ export default function SyncSettings({
   const [gitRemoteUrl, setGitRemoteUrl] = useState("");
   const [gitRemoteDraft, setGitRemoteDraft] = useState("");
   const [gitRemoteSaving, setGitRemoteSaving] = useState(false);
+  const [pathSaving, setPathSaving] = useState(false);
   const [hotkey, setHotkey] = useState("");
   const [recording, setRecording] = useState(false);
   const [hotkeySaving, setHotkeySaving] = useState(false);
@@ -182,6 +201,27 @@ export default function SyncSettings({
       cancelled = true;
     };
   }, [onError, onGitRemoteChange, onStatusChange]);
+
+  async function changeLibrary(nextPath: string) {
+    const path = nextPath.trim();
+    if (pathSaving || !path || pathsEqual(path, libraryPath)) {
+      return;
+    }
+    setPathSaving(true);
+    try {
+      const place = await invoke<LibraryPlaceInfo>("set_library_path", { path });
+      onLibraryChange(place);
+      const remote = await invoke<string>("read_git_remote");
+      setGitRemoteUrl(remote);
+      setGitRemoteDraft(remote);
+      onGitRemoteChange(remote);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPathSaving(false);
+    }
+  }
 
   async function selectMode(next: SyncMode) {
     if (saving || next === mode) {
@@ -305,11 +345,12 @@ export default function SyncSettings({
         <p className="empty">读取中…</p>
       ) : (
         <div className="settings-cards">
+          <div className="settings-col">
           <section className="settings-card">
             <h3 className="settings-section-title">本机</h3>
             <p className="sync-settings-lead">
               本机档案在 %APPDATA%\AgentTools\（每台电脑各自一份）。库默认在 exe 同级的
-              data\，可随程序文件夹一起用坚果云同步。档案里若已是另一个文件夹，主界面会请你选择，不会自动改。程序内同步可保持「不同步」。
+              data\，可随程序文件夹一起用坚果云同步。更换库路径只改本机指向，不移动、不复制文件。
             </p>
             <dl className="settings-readonly">
               <div>
@@ -318,31 +359,39 @@ export default function SyncSettings({
               </div>
               <div>
                 <dt>库路径</dt>
-                <dd className="settings-path">{libraryPath || "—"}</dd>
+                <dd className="settings-path" title={libraryPath}>
+                  {libraryPath || "—"}
+                </dd>
               </div>
             </dl>
-          </section>
-
-          <section className="settings-card">
-            <h3 className="settings-section-title">已登记 Agent</h3>
-            <p className="sync-settings-lead">预置或自定义槽位；工作台「Agent」页只看这里登记的项。</p>
-            <AgentRegister
-              page={skillPage}
-              onRegistered={setSkillPage}
-              onError={onError}
-            />
-          </section>
-
-          <section className="settings-card">
-            <h3 className="settings-section-title">已登记 MCP 客户端</h3>
-            <p className="sync-settings-lead">
-              Cursor / Claude / Qoder / Codex；密钥留在本机凭据，不进库。
-            </p>
-            <McpClientRegister
-              page={mcpPage}
-              onRegistered={setMcpPage}
-              onError={onError}
-            />
+            <div className="library-path-actions">
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={pathSaving}
+                onClick={() =>
+                  void pickDirectory("选择库文件夹").then((path) => {
+                    if (path) {
+                      void changeLibrary(path);
+                    }
+                  })
+                }
+              >
+                选择文件夹
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={
+                  pathSaving ||
+                  !portableLibraryPath ||
+                  pathsEqual(portableLibraryPath, libraryPath)
+                }
+                onClick={() => void changeLibrary(portableLibraryPath)}
+              >
+                恢复为程序旁边的 data
+              </button>
+            </div>
           </section>
 
           <section className="settings-card">
@@ -384,7 +433,8 @@ export default function SyncSettings({
                   />
                 </label>
                 <p className="sync-settings-lead">
-                  提交身份使用本机 Git 配置（user.name / user.email），此处不设置。
+                  远端绑在库目录自己的仓库上。库若落在别的仓库里面，保存会被拒绝，也不会改那个仓库。提交身份使用本机
+                  Git 配置（user.name / user.email），此处不设置。
                 </p>
                 <button type="submit" className="webdav-save" disabled={gitRemoteSaving}>
                   {gitRemoteSaving ? "保存中…" : "保存远端"}
@@ -479,6 +529,37 @@ export default function SyncSettings({
               </button>
             </div>
           </section>
+          </div>
+
+          <div className="settings-col">
+          <section className="settings-card">
+            <h3 className="settings-section-title">已登记 Agent</h3>
+            <p className="sync-settings-lead">预置或自定义槽位；工作台「Agent」页只看这里登记的项。</p>
+            <AgentRegister
+              page={skillPage}
+              onRegistered={(result) => {
+                setSkillPage(result);
+                onListsChanged();
+              }}
+              onError={onError}
+            />
+          </section>
+
+          <section className="settings-card">
+            <h3 className="settings-section-title">已登记 MCP 客户端</h3>
+            <p className="sync-settings-lead">
+              Cursor / Claude / Qoder / Codex；密钥留在本机凭据，不进库。
+            </p>
+            <McpClientRegister
+              page={mcpPage}
+              onRegistered={(result) => {
+                setMcpPage(result);
+                onListsChanged();
+              }}
+              onError={onError}
+            />
+          </section>
+          </div>
         </div>
       )}
     </section>

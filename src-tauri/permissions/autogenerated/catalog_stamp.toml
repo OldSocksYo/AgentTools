@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-catalog-stamp"
+description = "Enables the catalog_stamp command without any pre-configured scope."
+commands.allow = ["catalog_stamp"]
+
+[[permission]]
+identifier = "deny-catalog-stamp"
+description = "Denies the catalog_stamp command without any pre-configured scope."
+commands.deny = ["catalog_stamp"]

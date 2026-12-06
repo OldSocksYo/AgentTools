@@ -3,11 +3,11 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "open_app",
-                "keep_current_library",
-                "use_portable_library",
+                "set_library_path",
                 "register_agent",
                 "unregister_agent",
                 "scan_skills",
+                "catalog_stamp",
                 "import_skills",
                 "preview_import_all_local_skills",
                 "import_all_local_skills",

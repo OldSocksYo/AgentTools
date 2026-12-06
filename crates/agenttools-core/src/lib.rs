@@ -56,8 +56,8 @@ pub use mcp::{
     McpPresetOffer, McpServerBody,
 };
 pub use open::{
-    keep_current_library, library_path, library_place, open_app, use_portable_library, OpenError,
-    OpenPaths, OpenedApp, OpenedLibraryPlace,
+    catalog_stamp, library_path, library_place, open_app, set_library_path, OpenError, OpenPaths,
+    OpenedApp, OpenedLibraryPlace,
 };
 pub use profile::{
     MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot, SyncMode, WebDavTier,

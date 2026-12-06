@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 use thiserror::Error;
@@ -54,11 +55,6 @@ pub struct OpenedApp {
     pub library_skill_count: u32,
     /// `<exe_dir>/data`, whether or not it is the profile library.
     pub portable_library_path: String,
-    pub portable_skill_count: u32,
-    /// Profile library and `<exe_dir>/data` are different directories.
-    pub library_places_differ: bool,
-    /// User already chose to keep the profile library for this portable path.
-    pub library_choice_settled: bool,
     /// Top-bar sync label from the use case (e.g. 「不同步」). Window must not invent it.
     pub sync_status: String,
     /// Optional sync notice (e.g. missing Git committer identity). Not a top-bar label.
@@ -157,19 +153,13 @@ pub fn open_app(paths: &OpenPaths) -> Result<OpenedApp, OpenError> {
         library_path: place.library_path,
         library_skill_count: place.library_skill_count,
         portable_library_path: place.portable_library_path,
-        portable_skill_count: place.portable_skill_count,
-        library_places_differ: place.library_places_differ,
-        library_choice_settled: place.library_choice_settled,
         sync_status,
         sync_message: None,
     })
 }
 
-/// Where the profile library sits relative to `<exe_dir>/data`.
-///
+/// Current library and the default folder next to the executable.
 /// Does not create the portable directory and does not move skill files.
-/// A mismatch stays a choice: auto-switching would hide the library the profile
-/// already points at (for example a debug `data` with skills, next to an empty folder).
 pub fn library_place(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let library_raw = if profile.library_path.trim().is_empty() {
@@ -179,41 +169,25 @@ pub fn library_place(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError>
     };
     let library_path = canonical_display(&library_raw)?;
     let portable_path = canonical_display(&paths.default_library_dir)?;
-    let places_differ = !same_dir(Path::new(&library_path), Path::new(&portable_path));
-    let ignored = if profile.ignored_portable_library.trim().is_empty() {
-        String::new()
-    } else {
-        canonical_display(Path::new(profile.ignored_portable_library.trim()))?
-    };
-    let choice_settled =
-        places_differ && same_dir(Path::new(&ignored), Path::new(&portable_path));
     Ok(OpenedLibraryPlace {
         library_path: library_path.clone(),
         library_skill_count: library_skill_count(Path::new(&library_path))?,
         portable_library_path: portable_path,
-        portable_skill_count: library_skill_count(&paths.default_library_dir)?,
-        library_places_differ: places_differ,
-        library_choice_settled: choice_settled,
     })
 }
 
-/// Remember that this portable `data` folder should not replace the current library.
-pub fn keep_current_library(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError> {
-    let portable_path = canonical_display(&paths.default_library_dir)?;
-    let mut profile = load_profile(&paths.config_dir)?;
-    profile.ignored_portable_library = portable_path;
-    save_profile(&paths.config_dir, &profile)?;
-    library_place(paths)
-}
-
-/// Point the machine profile at `<exe_dir>/data`. Creates that directory if needed.
+/// Point the machine profile at `raw`. Creates the directory when missing.
 /// Does not copy or delete the previous library.
-pub fn use_portable_library(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError> {
-    fs::create_dir_all(&paths.default_library_dir)?;
-    let portable_path = canonical_display(&paths.default_library_dir)?;
+pub fn set_library_path(paths: &OpenPaths, raw: &str) -> Result<OpenedLibraryPlace, OpenError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(OpenError::ProfileWrite("请选择库文件夹".into()));
+    }
+    let directory = PathBuf::from(trimmed);
+    fs::create_dir_all(&directory)?;
+    let absolute = canonical_display(&directory)?;
     let mut profile = load_profile(&paths.config_dir)?;
-    profile.library_path = portable_path;
-    profile.ignored_portable_library.clear();
+    profile.library_path = absolute;
     save_profile(&paths.config_dir, &profile)?;
     library_place(paths)
 }
@@ -225,23 +199,154 @@ pub struct OpenedLibraryPlace {
     pub library_path: String,
     pub library_skill_count: u32,
     pub portable_library_path: String,
-    pub portable_skill_count: u32,
-    pub library_places_differ: bool,
-    pub library_choice_settled: bool,
 }
 
 fn library_skill_count(library: &Path) -> Result<u32, OpenError> {
     Ok(crate::skill::list_library_skill_names(library)?.len() as u32)
 }
 
-fn canonical_display(path: &Path) -> Result<String, OpenError> {
-    Ok(canonicalize_or_absolute(path)?.to_string_lossy().into_owned())
+/// Cheap fingerprint of what the Skill and MCP lists are built from.
+///
+/// Changes when a library skill appears or disappears, an Agent or MCP client is
+/// registered, or a slot / client config changes. It does not hash skill bodies.
+pub fn catalog_stamp(paths: &OpenPaths) -> Result<String, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let library = if profile.library_path.trim().is_empty() {
+        paths.default_library_dir.clone()
+    } else {
+        PathBuf::from(&profile.library_path)
+    };
+    let mut out = String::new();
+    out.push_str("library ");
+    out.push_str(&library.to_string_lossy());
+    out.push('\n');
+    stamp_skill_dirs(&mut out, &library.join("skills"));
+    stamp_file(&mut out, &library.join("expected-install.toml"));
+    stamp_file(&mut out, &library.join("skill-meta.toml"));
+    stamp_mcp_files(&mut out, &library.join("mcp"));
+    for agent in &profile.agents {
+        out.push_str("agent ");
+        out.push_str(&agent.id);
+        out.push(' ');
+        out.push_str(&agent.display_name);
+        out.push('\n');
+        for slot in &agent.slots {
+            out.push_str("slot ");
+            out.push_str(&slot.path);
+            out.push(' ');
+            out.push_str(if slot.writable { "rw" } else { "ro" });
+            out.push('\n');
+            stamp_skill_dirs(&mut out, Path::new(&slot.path));
+        }
+    }
+    for client in &profile.mcp_clients {
+        out.push_str("mcp ");
+        out.push_str(&client.id);
+        out.push(' ');
+        out.push_str(&client.display_name);
+        out.push(' ');
+        out.push_str(&client.config_path);
+        out.push(' ');
+        out.push_str(&client.format);
+        out.push('\n');
+        stamp_file(&mut out, Path::new(&client.config_path));
+    }
+    Ok(out)
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
-    let left = a.to_string_lossy().replace('/', "\\");
-    let right = b.to_string_lossy().replace('/', "\\");
-    left.eq_ignore_ascii_case(&right)
+fn stamp_skill_dirs(out: &mut String, dir: &Path) {
+    out.push_str("skills ");
+    out.push_str(&dir.to_string_lossy());
+    out.push('\n');
+    let mut rows = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let skill_md = path.join("SKILL.md");
+        if !skill_md.is_file() {
+            continue;
+        }
+        let (modified, len) = file_mtime_len(&skill_md);
+        let (dir_modified, _) = file_mtime_len(&path);
+        rows.push(format!("{name}\t{modified}\t{len}\t{dir_modified}"));
+    }
+    rows.sort();
+    for row in rows {
+        out.push_str(&row);
+        out.push('\n');
+    }
+}
+
+fn stamp_mcp_files(out: &mut String, dir: &Path) {
+    out.push_str("mcpdir ");
+    out.push_str(&dir.to_string_lossy());
+    out.push('\n');
+    let mut rows = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let (modified, len) = file_mtime_len(&path);
+        rows.push(format!("{name}\t{modified}\t{len}"));
+    }
+    rows.sort();
+    for row in rows {
+        out.push_str(&row);
+        out.push('\n');
+    }
+}
+
+fn stamp_file(out: &mut String, path: &Path) {
+    out.push_str("file ");
+    out.push_str(&path.to_string_lossy());
+    out.push(' ');
+    if path.is_file() {
+        let (modified, len) = file_mtime_len(path);
+        out.push_str(&modified.to_string());
+        out.push(' ');
+        out.push_str(&len.to_string());
+    } else {
+        out.push_str("missing");
+    }
+    out.push('\n');
+}
+
+fn file_mtime_len(path: &Path) -> (u64, u64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    (modified, meta.len())
+}
+
+fn canonical_display(path: &Path) -> Result<String, OpenError> {
+    Ok(canonicalize_or_absolute(path)?.to_string_lossy().into_owned())
 }
 
 pub(crate) fn read_or_default_profile(path: &Path) -> Result<(MachineProfile, bool), OpenError> {
@@ -450,15 +555,13 @@ mod tests {
         assert_eq!(opened.machine_name, "custom-box");
         let expected = canonicalize_or_absolute(custom_library.path()).unwrap();
         assert_eq!(opened.library_path, expected.to_string_lossy());
-        assert!(opened.library_places_differ);
-        assert!(!opened.library_choice_settled);
         assert_eq!(opened.library_skill_count, 0);
         assert!(!program.path().join("data").exists());
         assert_no_network_or_git_or_counts(custom_library.path(), program.path());
     }
 
     #[test]
-    fn keep_or_use_portable_library_does_not_move_skills() {
+    fn set_library_path_points_at_the_new_folder_without_moving_skills() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
         let current = tempfile::tempdir().unwrap();
@@ -476,24 +579,50 @@ mod tests {
 
         let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
         let opened = open_app(&paths).unwrap();
-        assert!(opened.library_places_differ);
         assert_eq!(opened.library_skill_count, 1);
-        assert_eq!(opened.portable_skill_count, 0);
         assert!(!program.path().join("data").exists());
 
-        let kept = keep_current_library(&paths).unwrap();
-        assert!(kept.library_places_differ);
-        assert!(kept.library_choice_settled);
-        assert_eq!(kept.library_skill_count, 1);
-        assert!(skill.join("SKILL.md").is_file());
-        assert!(!program.path().join("data").exists());
-
-        let switched = use_portable_library(&paths).unwrap();
-        assert!(!switched.library_places_differ);
+        let switched = set_library_path(&paths, &program.path().join("data").to_string_lossy()).unwrap();
         assert_eq!(switched.library_skill_count, 0);
         assert!(program.path().join("data").is_dir());
         assert!(!program.path().join("data").join("skills").exists());
         assert!(skill.join("SKILL.md").is_file());
+
+        let empty = tempfile::tempdir().unwrap();
+        let moved = set_library_path(&paths, &empty.path().to_string_lossy()).unwrap();
+        assert_eq!(moved.library_skill_count, 0);
+        assert!(skill.join("SKILL.md").is_file());
+        assert!(!empty.path().join("skills").exists());
+    }
+
+    #[test]
+    fn catalog_stamp_changes_when_a_skill_or_agent_appears() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        open_app(&paths).unwrap();
+        let before = catalog_stamp(&paths).unwrap();
+
+        let skill = program.path().join("data").join("skills").join("later");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "# later\n").unwrap();
+        let with_skill = catalog_stamp(&paths).unwrap();
+        assert_ne!(before, with_skill);
+
+        let mut profile = read_or_default_profile(&config.path().join("profile.toml"))
+            .unwrap()
+            .0;
+        profile.agents.push(crate::profile::RegisteredAgent {
+            id: "general".into(),
+            display_name: "通用 Agent".into(),
+            slots: vec![crate::profile::RegisteredSlot {
+                path: program.path().join("slot").to_string_lossy().into_owned(),
+                writable: true,
+            }],
+        });
+        write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let with_agent = catalog_stamp(&paths).unwrap();
+        assert_ne!(with_skill, with_agent);
     }
 
     #[test]

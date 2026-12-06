@@ -151,6 +151,11 @@ export default function SkillsPage({
   } | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
+  const nameQueryRef = useRef(nameQuery);
+  nameQueryRef.current = nameQuery;
+  const refreshRef = useRef<
+    ((query: string) => Promise<SkillPage | undefined>) | null
+  >(null);
 
   const refresh = useCallback(
     async (query: string, upgradable: string[] = upgradableNames) => {
@@ -171,6 +176,7 @@ export default function SkillsPage({
     },
     [onError, upgradableNames],
   );
+  refreshRef.current = refresh;
 
   function beginBusy(label = "处理中…"): boolean {
     if (busyRef.current) {
@@ -229,10 +235,8 @@ export default function SkillsPage({
     let cancelled = false;
     (async () => {
       try {
-        const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
+        await refreshRef.current?.(nameQueryRef.current);
         if (!cancelled) {
-          setPage(result);
-          onError(null);
           await refreshDuplicates();
         }
       } catch (e) {
