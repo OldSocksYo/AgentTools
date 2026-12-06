@@ -418,18 +418,6 @@ export default function McpPage({
     });
   }
 
-  function selectClientTab() {
-    if (view !== "library") {
-      return;
-    }
-    const first = page?.clients[0];
-    if (first) {
-      setView({ clientId: first.id });
-      return;
-    }
-    setView({ clientId: "" });
-  }
-
   function closeDrawer() {
     setSelected(null);
     setLibraryRow(null);
@@ -531,7 +519,6 @@ export default function McpPage({
           ).length
         }
         onSelectLibrary={() => setView("library")}
-        onSelectClientTab={selectClientTab}
         onSelectClient={(client: McpClientScan) =>
           setView({ clientId: client.id })
         }

@@ -110,7 +110,7 @@ export const SCOPE_FILTER_OPTIONS: { id: ScopeFilter; label: string }[] = [
   { id: "temp", label: "临时" },
 ];
 
-export function normalizeScope(scope: string | undefined | null): SkillScope {
+function normalizeScope(scope: string | undefined | null): SkillScope {
   if (scope === "project" || scope === "temp") {
     return scope;
   }

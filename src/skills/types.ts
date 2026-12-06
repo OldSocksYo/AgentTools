@@ -14,7 +14,6 @@ export type SkillEntry = {
 
 export type SkillGroup = {
   source: string;
-  foldedByDefault: boolean;
   skills: SkillEntry[];
 };
 

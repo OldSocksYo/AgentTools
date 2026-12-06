@@ -8,7 +8,6 @@ export type McpEntry = {
 
 export type McpGroup = {
   source: string;
-  foldedByDefault: boolean;
   servers: McpEntry[];
 };
 

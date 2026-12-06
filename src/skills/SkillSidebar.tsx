@@ -6,7 +6,6 @@ type Props = {
   libraryCount: number;
   libraryNotInstalled: number;
   onSelectLibrary: () => void;
-  onSelectAgentTab: () => void;
   onSelectAgent: (agent: AgentScan, slotPath?: string) => void;
 };
 

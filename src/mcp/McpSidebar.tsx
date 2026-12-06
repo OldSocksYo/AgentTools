@@ -6,7 +6,6 @@ type Props = {
   libraryCount: number;
   libraryNotInstalled: number;
   onSelectLibrary: () => void;
-  onSelectClientTab: () => void;
   onSelectClient: (client: McpClientScan) => void;
 };
 

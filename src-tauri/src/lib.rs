@@ -15,20 +15,19 @@ use agenttools_core::{
     delete_mcp_from_client_with_credentials as core_delete_mcp_from_client_with_credentials,
     delete_slot_skills as core_delete_slot_skills,
     find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
-    import_mcp as core_import_mcp, import_mcp_many as core_import_mcp_many,
+    import_mcp_many as core_import_mcp_many,
     import_all_local_skills as core_import_all_local_skills,
-    import_skill as core_import_skill, import_skills as core_import_skills,
+    import_skills as core_import_skills,
     preview_import_all_local_skills as core_preview_import_all_local_skills,
     install_mcp as core_install_mcp, install_mcp_many as core_install_mcp_many,
     install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
     list_skill_diff_files as core_list_skill_diff_files,
-    migrate_mcp as core_migrate_mcp, migrate_skills as core_migrate_skills,
     library_path as core_library_path, note_library_saved as core_note_library_saved,
     open_app as core_open_app,
     overwrite_from_library as core_overwrite_from_library,
     overwrite_mcp_from_library as core_overwrite_mcp_from_library,
-    preset_offers as core_preset_offers, preview_dedupe_cleanup as core_preview_dedupe_cleanup,
+    preview_dedupe_cleanup as core_preview_dedupe_cleanup,
     preview_delete_mcp as core_preview_delete_mcp,
     preview_delete_slot_skills as core_preview_delete_slot_skills,
     read_hotkey as core_read_hotkey, read_mcp_diff as core_read_mcp_diff,
@@ -52,7 +51,7 @@ use agenttools_core::{
     webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
     DedupeCleanupPreview, DedupeKeepChoice, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
     MachineProfile,
-    McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, PresetOffer,
+    McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp,
     ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillLockRepairResult, SkillPage,
     SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
     SyncMode,
@@ -63,7 +62,8 @@ use git_backend::SystemGit;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::thread;
+use std::time::{Duration, SystemTime};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};

@@ -455,19 +455,6 @@ export default function SkillsPage({
     });
   }
 
-  function selectAgentTab() {
-    if (view !== "library") {
-      return;
-    }
-    const first = page?.agents[0];
-    if (first) {
-      selectAgent(first);
-      return;
-    }
-    // Stay on empty Agent tab surface: use a placeholder view so sidebar shows Agent.
-    setView({ agentId: "", slotPath: null });
-  }
-
   function closeDrawer() {
     setSelectedSkill(null);
     setSelectedDiffPath(null);
@@ -1365,7 +1352,6 @@ export default function SkillsPage({
           libraryRows.filter((row) => row.summarySource === "notInstalled").length
         }
         onSelectLibrary={() => setView("library")}
-        onSelectAgentTab={selectAgentTab}
         onSelectAgent={selectAgent}
       />
 
