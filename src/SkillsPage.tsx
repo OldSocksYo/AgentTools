@@ -631,6 +631,18 @@ export default function SkillsPage({
     setPendingDelete(null);
   }
 
+  function toggleAllChecked(names: string[], checked: boolean) {
+    setCheckedSkills((prev) => {
+      const next = { ...prev };
+      for (const name of names) {
+        next[name] = checked;
+      }
+      return next;
+    });
+    setCliMessage(null);
+    setPendingDelete(null);
+  }
+
   function openTransferPick(mode: "copy" | "migrate", skillNames: string[]) {
     if (skillNames.length === 0) {
       return;
@@ -914,13 +926,11 @@ export default function SkillsPage({
   const checkedUpgradable = checkedNames.filter(
     (name) => sourceOfChecked(name) === "upgradable",
   );
-  const canCheckAllUpdates =
-    selectedSlot?.groups.some(
-      (group) =>
-        (group.source === "external" || group.source === "upgradable") &&
-        group.skills.length > 0,
-    ) ?? false;
-  const canRepairLock = (page?.lockRepair?.skillNames.length ?? 0) > 0;
+  const missingLockNames = useMemo(
+    () => new Set(page?.lockRepair?.skillNames ?? []),
+    [page?.lockRepair?.skillNames],
+  );
+  const canRepairLock = missingLockNames.size > 0;
   const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
   const checkedLocalOnly = checkedNames.filter(
     (name) => sourceOfChecked(name) === "localOnly",
@@ -1049,16 +1059,25 @@ export default function SkillsPage({
     }
   }
 
-  async function runRepairLock() {
+  async function runRepairLock(skillNames?: string[]) {
     const plan = page?.lockRepair;
     if (!plan || plan.skillNames.length === 0) {
       return;
     }
-    // Confirm before busy, and snapshot the plan so a second click can't reuse stale counts.
-    const count = plan.skillNames.length;
+    const targets =
+      skillNames && skillNames.length > 0
+        ? skillNames.filter((name) => plan.skillNames.includes(name))
+        : [...plan.skillNames];
+    if (targets.length === 0) {
+      return;
+    }
+    // Confirm before busy, and snapshot so a second click can't reuse stale counts.
+    const count = targets.length;
     const source = plan.source;
+    const nameHint =
+      count === 1 ? `「${targets[0]}」` : `${count} 个未入锁的工具安装 skill`;
     const ok = window.confirm(
-      `将调用 npx skills add ${source}，补全 ${count} 个未入锁的工具安装 skill。\n可能从上游刷新本地目录。继续？`,
+      `将调用 npx skills add ${source}，补全 ${nameHint}。\n可能从上游刷新本地目录。继续？`,
     );
     if (!ok) {
       return;
@@ -1067,7 +1086,9 @@ export default function SkillsPage({
       return;
     }
     try {
-      const result = await invoke<SkillLockRepairResult>("repair_skill_lock");
+      const result = await invoke<SkillLockRepairResult>("repair_skill_lock", {
+        skillNames: targets,
+      });
       setCliWarnings(result.warnings);
       setCliMessage(result.message);
       const next = await refresh(nameQuery);
@@ -1075,7 +1096,9 @@ export default function SkillsPage({
       const stillMissing =
         result.stillMissing.length > 0
           ? result.stillMissing
-          : (next.lockRepair?.skillNames ?? []);
+          : (next.lockRepair?.skillNames ?? []).filter((name) =>
+              targets.includes(name),
+            );
       if (stillMissing.length > 0) {
         onError(
           `已补全 ${result.repaired.length} 个；仍有 ${stillMissing.length} 个未入锁：${stillMissing.join("、")}。它们可能不属于 ${source}，需换来源再补。`,
@@ -1187,6 +1210,7 @@ export default function SkillsPage({
           selectedSkill={selectedSkill}
           checkedSkills={checkedSkills}
           onToggleChecked={toggleChecked}
+          onToggleAllChecked={toggleAllChecked}
           onOpenSkill={openSkill}
           busy={busy}
           canTransfer={otherTargets.length > 0}
@@ -1204,10 +1228,11 @@ export default function SkillsPage({
           duplicateNames={duplicateNames}
           canDedupe={checkedDuplicates.length > 0}
           onDedupe={() => void beginDedupe()}
-          canCheckAllUpdates={canCheckAllUpdates}
           onCheckAllUpdates={() => void runCheckUpdates()}
           canRepairLock={canRepairLock}
           onRepairLock={() => void runRepairLock()}
+          missingLockNames={missingLockNames}
+          onRepairLockNames={(names) => void runRepairLock(names)}
           canCheckUpdates={checkedExternalOrUpgradable.length > 0}
           onCheckUpdates={() => void runCheckUpdates(checkedNames)}
           canUpgrade={checkedUpgradable.length > 0}

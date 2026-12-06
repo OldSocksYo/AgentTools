@@ -17,9 +17,9 @@ mod sync;
 mod webdav;
 
 pub use agent::{
-    apply_upgradable, preset_offers, register_agent, scan_skills, unregister_agent,
-    AgentRegistration, AgentScan,
-    PresetOffer, SkillEntry, SkillGroup, SkillPage, SlotScan,
+    apply_upgradable, preset_offers, primary_slot_path, register_agent, scan_skills,
+    unregister_agent, AgentRegistration, AgentScan, PresetOffer, SkillEntry, SkillGroup,
+    SkillPage, SlotScan,
 };
 pub use dedupe::{
     cleanup_duplicates, duplicate_skill_names, find_skill_duplicates, preview_dedupe_cleanup,

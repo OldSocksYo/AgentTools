@@ -90,8 +90,6 @@ pub struct AgentRegistration {
 pub struct SkillPage {
     pub agents: Vec<AgentScan>,
     pub preset_offers: Vec<PresetOffer>,
-    /// When set, the global skill lock is missing kin-expanded tool installs.
-    pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -102,6 +100,8 @@ pub struct AgentScan {
     pub slots: Vec<SlotScan>,
     /// e.g. "还会读取通用 Agent" for Cursor.
     pub also_reads_note: Option<String>,
+    /// Missing lock entries scanned for this agent's primary slot only.
+    pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -322,19 +322,41 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
             });
         }
 
+        let lock_repair = slots.first().and_then(|slot| {
+            crate::skills_cli::plan_skill_lock_repair(
+                home,
+                &agent.id,
+                Path::new(&slot.path),
+            )
+        });
+
         agents.push(AgentScan {
             id: agent.id.clone(),
             display_name: agent.display_name.clone(),
             slots,
             also_reads_note,
+            lock_repair,
         });
     }
 
     Ok(SkillPage {
         agents,
         preset_offers: preset_offers(home),
-        lock_repair: crate::skills_cli::plan_skill_lock_repair(home),
     })
+}
+
+/// Resolve the primary skill slot path for a registered agent.
+pub fn primary_slot_path(paths: &OpenPaths, agent_id: &str) -> Result<std::path::PathBuf, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let agent = profile
+        .agents
+        .iter()
+        .find(|a| a.id == agent_id)
+        .ok_or_else(|| OpenError::Skill(format!("未登记 Agent「{agent_id}」")))?;
+    let slot = agent.slots.first().ok_or_else(|| {
+        OpenError::Skill(format!("Agent「{agent_id}」没有技能槽位"))
+    })?;
+    Ok(std::path::PathBuf::from(&slot.path))
 }
 
 fn paths_equal(a: &str, b: &str) -> bool {

@@ -443,13 +443,17 @@ pub fn global_skills_dir(home: &Path) -> PathBuf {
     home.join(".agents").join("skills")
 }
 
-/// Candidates for repairing a incomplete global skill lock.
+/// Candidates for repairing an incomplete skill lock for one Agent slot.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillLockRepairPlan {
+    /// AgentTools agent id this plan was scanned for (`general`, `cursor`, …).
+    pub agent_id: String,
+    /// `npx skills add -a` value that writes only to this agent's global skills dir.
+    pub cli_agent: String,
     /// Package/source to pass to `npx skills add` (from lock-tracked kin).
     pub source: String,
-    /// Skill dirs present locally with the install marker but missing from the lock.
+    /// Skill dirs present in this slot with the install marker but missing from the lock.
     pub skill_names: Vec<String>,
 }
 
@@ -457,6 +461,8 @@ pub struct SkillLockRepairPlan {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillLockRepairResult {
+    pub agent_id: String,
+    pub cli_agent: String,
     pub source: String,
     /// Names now present in the lock after repair.
     pub repaired: Vec<String>,
@@ -464,6 +470,23 @@ pub struct SkillLockRepairResult {
     pub still_missing: Vec<String>,
     pub warnings: Vec<String>,
     pub message: String,
+}
+
+/// Map AgentTools preset / registered agent id → `npx skills --agent` value.
+///
+/// Only ids with a known 1:1 global skills directory mapping are returned, so
+/// repair never fans out to every detected agent (e.g. Cursor).
+pub fn skills_cli_agent_for(agent_id: &str) -> Option<&'static str> {
+    match agent_id.trim() {
+        // skills CLI `codex`/`cline`/… global path is `~/.agents/skills` (= 通用 Agent).
+        "general" => Some("codex"),
+        "cursor" => Some("cursor"),
+        "claude" => Some("claude-code"),
+        "qoder" => Some("qoder"),
+        // AgentTools `codex` preset uses `~/.codex/skills`, which is not the skills
+        // CLI Codex global path — skip CLI repair rather than writing the wrong tree.
+        _ => None,
+    }
 }
 
 /// Prefer the lock source that already tracks the most marker-bearing skills.
@@ -494,36 +517,48 @@ fn primary_marker_source(lock_text: &str, slot: &Path, locked: &HashSet<String>)
     counts.into_iter().max_by_key(|(_, n)| *n).map(|(source, _)| source)
 }
 
-/// Plan a global lock repair when kin-expanded skills are missing from the lock.
-pub fn plan_skill_lock_repair(home: &Path) -> Option<SkillLockRepairPlan> {
-    let slot = global_skills_dir(home);
+/// Plan lock repair for one Agent slot when kin-expanded skills are missing from the lock.
+///
+/// Scans `slot` only (the currently selected Agent). Uses the global
+/// `~/.agents/.skill-lock.json` as the lock source of truth for tool installs.
+pub fn plan_skill_lock_repair(home: &Path, agent_id: &str, slot: &Path) -> Option<SkillLockRepairPlan> {
+    let cli_agent = skills_cli_agent_for(agent_id)?.to_string();
     let lock_path = global_skill_lock_path(home);
     let lock_text = std::fs::read_to_string(&lock_path).ok()?;
     let locked = parse_lock_skill_names(&lock_text);
-    let mut missing: Vec<String> = expand_tool_installed_by_lock_kin(&slot, &locked, &lock_text)
+    let mut missing: Vec<String> = expand_tool_installed_by_lock_kin(slot, &locked, &lock_text)
         .into_iter()
         .collect();
     if missing.is_empty() {
         return None;
     }
     missing.sort();
-    let source = primary_marker_source(&lock_text, &slot, &locked)?;
+    // Prefer sources evidenced by markers in the canonical global dir, then this slot.
+    let source = primary_marker_source(&lock_text, &global_skills_dir(home), &locked)
+        .or_else(|| primary_marker_source(&lock_text, slot, &locked))?;
     Some(SkillLockRepairPlan {
+        agent_id: agent_id.to_string(),
+        cli_agent,
         source,
         skill_names: missing,
     })
 }
 
-/// Repair the global skill lock by re-adding missing kin skills through `npx skills add`.
+/// Repair the skill lock for one Agent by re-adding missing kin skills through `npx skills add`.
+///
+/// Always passes `-a <cli_agent>` so the CLI only writes that agent's directory
+/// (e.g. 通用 → `~/.agents/skills`, Cursor → `~/.cursor/skills`), never every detected agent.
 ///
 /// When `skill_names` is empty, repairs the full plan. Otherwise only the requested
 /// names that are still missing from the lock. May refresh local files from the source.
 pub fn repair_skill_lock(
     home: &Path,
     cli: &mut dyn SkillsCli,
+    agent_id: &str,
+    slot: &Path,
     skill_names: &[String],
 ) -> Result<SkillLockRepairResult, OpenError> {
-    let Some(plan) = plan_skill_lock_repair(home) else {
+    let Some(plan) = plan_skill_lock_repair(home, agent_id, slot) else {
         return Err(OpenError::Skill("没有需要补全的锁项".into()));
     };
     if plan.source.trim().is_empty()
@@ -533,6 +568,15 @@ pub fn repair_skill_lock(
         return Err(OpenError::Skill(format!(
             "invalid skill source `{}`",
             plan.source
+        )));
+    }
+    if plan.cli_agent.trim().is_empty()
+        || plan.cli_agent.contains(['\\', '\n', '\r', ' '])
+        || plan.cli_agent.starts_with('-')
+    {
+        return Err(OpenError::Skill(format!(
+            "invalid skills CLI agent `{}`",
+            plan.cli_agent
         )));
     }
 
@@ -574,6 +618,8 @@ pub fn repair_skill_lock(
         "add".into(),
         plan.source.clone(),
         "-g".into(),
+        "-a".into(),
+        plan.cli_agent.clone(),
         "-y".into(),
     ];
     for name in &selected {
@@ -618,6 +664,8 @@ pub fn repair_skill_lock(
     }
 
     Ok(SkillLockRepairResult {
+        agent_id: plan.agent_id,
+        cli_agent: plan.cli_agent,
         source: plan.source,
         repaired,
         still_missing,
@@ -849,9 +897,38 @@ mod tests {
         )
         .unwrap();
 
-        let plan = plan_skill_lock_repair(home.path()).unwrap();
+        let plan = plan_skill_lock_repair(home.path(), "general", &slot).unwrap();
         assert_eq!(plan.source, "owner/repo");
+        assert_eq!(plan.cli_agent, "codex");
+        assert_eq!(plan.agent_id, "general");
         assert_eq!(plan.skill_names, vec!["kin".to_string()]);
+    }
+
+    #[test]
+    fn plan_skill_lock_repair_scopes_to_selected_slot() {
+        let home = tempfile::tempdir().unwrap();
+        let general = home.path().join(".agents/skills");
+        let cursor = home.path().join(".cursor/skills");
+        fs::create_dir_all(general.join("locked/agents")).unwrap();
+        fs::write(general.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(general.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(general.join("kin/agents")).unwrap();
+        fs::write(general.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(general.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(cursor.join("locked/agents")).unwrap();
+        fs::write(cursor.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(cursor.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        // Cursor has no kin → no repair plan for cursor even though general does.
+        let lock_path = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#,
+        )
+        .unwrap();
+
+        let general_plan = plan_skill_lock_repair(home.path(), "general", &general).unwrap();
+        assert_eq!(general_plan.skill_names, vec!["kin".to_string()]);
+        assert!(plan_skill_lock_repair(home.path(), "cursor", &cursor).is_none());
     }
 
     #[test]
@@ -891,8 +968,9 @@ mod tests {
             lock_path: lock_path.clone(),
             inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
         };
-        let result = repair_skill_lock(home.path(), &mut cli, &[]).unwrap();
+        let result = repair_skill_lock(home.path(), &mut cli, "general", &slot, &[]).unwrap();
         assert_eq!(result.source, "owner/repo");
+        assert_eq!(result.cli_agent, "codex");
         assert_eq!(result.repaired, vec!["kin".to_string()]);
         assert!(result.still_missing.is_empty());
         assert_eq!(
@@ -901,6 +979,8 @@ mod tests {
                 "add".to_string(),
                 "owner/repo".to_string(),
                 "-g".to_string(),
+                "-a".to_string(),
+                "codex".to_string(),
                 "-y".to_string(),
                 "-s".to_string(),
                 "kin".to_string(),
@@ -949,9 +1029,11 @@ mod tests {
             inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
         };
         let result =
-            repair_skill_lock(home.path(), &mut cli, &["kin".into()]).unwrap();
+            repair_skill_lock(home.path(), &mut cli, "cursor", &slot, &["kin".into()]).unwrap();
         assert_eq!(result.repaired, vec!["kin".to_string()]);
+        assert_eq!(result.cli_agent, "cursor");
         assert!(cli.inner.calls[0].iter().any(|a| a == "kin"));
+        assert!(cli.inner.calls[0].windows(2).any(|w| w == ["-a", "cursor"]));
         assert!(!cli.inner.calls[0].iter().any(|a| a == "other"));
     }
 }
