@@ -72,6 +72,8 @@ export type PendingMcpTransfer = {
   targetLabel: string;
   serverNames: string[];
   needsConfirm: string[];
+  /** Target client ids not yet copied (after the current confirm target). Migrate only. */
+  remainingTargetIds: string[];
 };
 
 export type PendingMcpDelete = {

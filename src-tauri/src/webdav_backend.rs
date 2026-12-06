@@ -5,24 +5,37 @@ use agenttools_core::{
 };
 use std::collections::VecDeque;
 
+const LISTING_INCOMPLETE_MSG: &str = "WebDAV directory listing incomplete";
+
 pub struct HttpWebDav {
     base_url: String,
     username: String,
     password: String,
+    agent: ureq::Agent,
     /// Flattened file pages produced by the first listing walk.
     cached_pages: Option<VecDeque<Vec<RemoteEntry>>>,
     listing_incomplete: bool,
+    last_budget_cost: u32,
+    walk_http_cost: u32,
 }
 
 impl HttpWebDav {
     pub fn new(base_url: String, username: String, password: String) -> Self {
         let base_url = base_url.trim_end_matches('/').to_string();
+        // Refuse redirects (including scheme/host changes) and stay on https.
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .https_only(true)
+            .build();
         Self {
             base_url,
             username,
             password,
+            agent,
             cached_pages: None,
             listing_incomplete: false,
+            last_budget_cost: 0,
+            walk_http_cost: 0,
         }
     }
 
@@ -48,11 +61,23 @@ impl HttpWebDav {
         }
     }
 
-    fn propfind_depth1(&self, relative_dir: &str) -> Result<Vec<PropItem>, WebDavRemoteError> {
+    fn note_http(&mut self) {
+        self.last_budget_cost = self.last_budget_cost.saturating_add(1);
+        self.walk_http_cost = self.walk_http_cost.saturating_add(1);
+    }
+
+    fn begin_call(&mut self) {
+        self.last_budget_cost = 0;
+    }
+
+    fn propfind_depth1(&mut self, relative_dir: &str) -> Result<Vec<PropItem>, WebDavRemoteError> {
         let url = self.url_for(relative_dir);
         let body = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:resourcetype/></d:prop></d:propfind>"#;
-        let response = ureq::request("PROPFIND", &url)
+        self.note_http();
+        let response = self
+            .agent
+            .request("PROPFIND", &url)
             .set("Authorization", &self.auth())
             .set("Depth", "1")
             .set("Content-Type", "application/xml")
@@ -75,7 +100,7 @@ impl HttpWebDav {
         if !(200..300).contains(&status) && status != 207 {
             return Err(Self::map_status(status, &text));
         }
-        let items = parse_propfind(&text, &self.base_url, relative_dir);
+        let items = parse_propfind(&text, &self.base_url, relative_dir)?;
         if items.len() >= WEBDAV_PAGE_SIZE {
             // Jianguoyun caps a page at 750; treat as incomplete for this folder.
             return Err(WebDavRemoteError::Other(format!(
@@ -121,6 +146,7 @@ impl HttpWebDav {
         if self.cached_pages.is_some() {
             return Ok(());
         }
+        self.walk_http_cost = 0;
         let files = self.walk_all_files()?;
         let mut pages: VecDeque<Vec<RemoteEntry>> = VecDeque::new();
         let mut i = 0;
@@ -143,7 +169,11 @@ struct PropItem {
     is_collection: bool,
 }
 
-fn parse_propfind(xml: &str, base_url: &str, request_dir: &str) -> Vec<PropItem> {
+fn parse_propfind(
+    xml: &str,
+    base_url: &str,
+    request_dir: &str,
+) -> Result<Vec<PropItem>, WebDavRemoteError> {
     let mut items = Vec::new();
     let lower = xml.to_ascii_lowercase();
     let mut search_from = 0;
@@ -163,7 +193,7 @@ fn parse_propfind(xml: &str, base_url: &str, request_dir: &str) -> Vec<PropItem>
             .to_string();
         let is_collection = chunk_lower.contains("<d:collection")
             || chunk_lower.contains("<collection");
-        let relative = href_to_relative(&href, base_url, request_dir);
+        let relative = href_to_relative(&href, base_url, request_dir)?;
         items.push(PropItem {
             relative_path: relative,
             etag,
@@ -171,7 +201,7 @@ fn parse_propfind(xml: &str, base_url: &str, request_dir: &str) -> Vec<PropItem>
         });
         search_from = end;
     }
-    items
+    Ok(items)
 }
 
 fn extract_tag(chunk: &str, chunk_lower: &str, local_name: &str) -> Option<String> {
@@ -198,27 +228,92 @@ fn extract_tag(chunk: &str, chunk_lower: &str, local_name: &str) -> Option<Strin
     None
 }
 
-fn href_to_relative(href: &str, base_url: &str, _request_dir: &str) -> String {
-    let href = href.trim();
-    let decoded = href.replace("%20", " ");
-    let base = base_url.trim_end_matches('/');
-    if let Some(rest) = decoded.strip_prefix(base) {
-        return rest.trim_start_matches('/').trim_end_matches('/').to_string();
+fn from_hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
-    // Absolute path on same host: take path after /dav/ or last segment path.
-    if let Some(idx) = decoded.find("://") {
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn validate_relative_path(path: &str) -> Result<(), WebDavRemoteError> {
+    if path.is_empty() {
+        return Ok(());
+    }
+    if path.contains('\\')
+        || path.starts_with('/')
+        || path.starts_with("//")
+        || path.starts_with("\\\\")
+    {
+        return Err(WebDavRemoteError::Other(format!(
+            "非法 WebDAV 路径，已拒绝：{path}"
+        )));
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return Err(WebDavRemoteError::Other(format!(
+            "非法 WebDAV 路径，已拒绝：{path}"
+        )));
+    }
+    for segment in path.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(WebDavRemoteError::Other(format!(
+                "非法 WebDAV 路径，已拒绝：{path}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn href_to_relative(
+    href: &str,
+    base_url: &str,
+    _request_dir: &str,
+) -> Result<String, WebDavRemoteError> {
+    let href = href.trim();
+    let decoded = percent_decode_path(href);
+    let base = base_url.trim_end_matches('/');
+    let relative = if let Some(rest) = decoded.strip_prefix(base) {
+        rest.trim_start_matches('/').trim_end_matches('/').to_string()
+    } else if let Some(idx) = decoded.find("://") {
+        // Absolute URL on same host: take path after /dav/ or last segment path.
         if let Some(path_start) = decoded[idx + 3..].find('/') {
             let path = &decoded[idx + 3 + path_start..];
             if let Some(rest) = path.strip_prefix("/dav/") {
-                return rest.trim_end_matches('/').to_string();
+                rest.trim_end_matches('/').to_string()
+            } else {
+                path.trim_start_matches('/').trim_end_matches('/').to_string()
             }
-            return path.trim_start_matches('/').trim_end_matches('/').to_string();
+        } else {
+            String::new()
         }
-    }
-    decoded
-        .trim_start_matches('/')
-        .trim_end_matches('/')
-        .to_string()
+    } else {
+        decoded
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .to_string()
+    };
+    validate_relative_path(&relative)?;
+    Ok(relative)
 }
 
 fn base64_encode(input: &[u8]) -> String {
@@ -251,12 +346,16 @@ impl WebDavRemote for HttpWebDav {
         &mut self,
         page_token: Option<&str>,
     ) -> Result<ListPage, WebDavRemoteError> {
+        self.begin_call();
         if page_token == Some("incomplete") {
-            return Err(WebDavRemoteError::Other(
-                "WebDAV directory listing incomplete".into(),
-            ));
+            return Err(WebDavRemoteError::Other(LISTING_INCOMPLETE_MSG.into()));
         }
+        let first_walk = self.cached_pages.is_none();
         self.ensure_pages()?;
+        if first_walk {
+            // Charge every PROPFIND performed while building the page cache.
+            self.last_budget_cost = self.walk_http_cost;
+        }
         let pages = self.cached_pages.as_mut().unwrap();
         let index: usize = page_token.and_then(|t| t.parse().ok()).unwrap_or(0);
         if index >= pages.len() {
@@ -281,8 +380,12 @@ impl WebDavRemote for HttpWebDav {
     }
 
     fn download(&mut self, relative_path: &str) -> Result<RemoteBytes, WebDavRemoteError> {
+        self.begin_call();
         let url = self.url_for(relative_path);
-        let response = ureq::get(&url)
+        self.note_http();
+        let response = self
+            .agent
+            .get(&url)
             .set("Authorization", &self.auth())
             .call()
             .map_err(|e| match e {
@@ -322,15 +425,19 @@ impl WebDavRemote for HttpWebDav {
         relative_path: &str,
         bytes: &[u8],
     ) -> Result<String, WebDavRemoteError> {
+        self.begin_call();
         // Ensure parent collections exist (best-effort MKCOL).
         if let Some(parent) = std::path::Path::new(relative_path).parent() {
             let parent = parent.to_string_lossy().replace('\\', "/");
             if !parent.is_empty() && parent != "." {
-                let _ = self.mkcol_recursive(&parent);
+                self.mkcol_recursive(&parent)?;
             }
         }
         let url = self.url_for(relative_path);
-        let response = ureq::request("PUT", &url)
+        self.note_http();
+        let response = self
+            .agent
+            .request("PUT", &url)
             .set("Authorization", &self.auth())
             .set("Content-Type", "application/octet-stream")
             .send_bytes(bytes)
@@ -365,8 +472,12 @@ impl WebDavRemote for HttpWebDav {
     }
 
     fn delete(&mut self, relative_path: &str) -> Result<(), WebDavRemoteError> {
+        self.begin_call();
         let url = self.url_for(relative_path);
-        let response = ureq::request("DELETE", &url)
+        self.note_http();
+        let response = self
+            .agent
+            .request("DELETE", &url)
             .set("Authorization", &self.auth())
             .call()
             .map_err(|e| match e {
@@ -387,10 +498,14 @@ impl WebDavRemote for HttpWebDav {
         }
         Ok(())
     }
+
+    fn last_budget_cost(&self) -> u32 {
+        self.last_budget_cost
+    }
 }
 
 impl HttpWebDav {
-    fn mkcol_recursive(&self, relative_dir: &str) -> Result<(), WebDavRemoteError> {
+    fn mkcol_recursive(&mut self, relative_dir: &str) -> Result<(), WebDavRemoteError> {
         let parts: Vec<&str> = relative_dir
             .split('/')
             .filter(|p| !p.is_empty())
@@ -402,10 +517,39 @@ impl HttpWebDav {
             }
             built.push_str(part);
             let url = self.url_for(&built);
-            let _ = ureq::request("MKCOL", &url)
+            self.note_http();
+            let _ = self
+                .agent
+                .request("MKCOL", &url)
                 .set("Authorization", &self.auth())
                 .call();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn href_percent_decode_and_path_fence() {
+        let base = "https://dav.example/dav";
+        assert_eq!(
+            href_to_relative("https://dav.example/dav/skills/a%20b.md", base, "").unwrap(),
+            "skills/a b.md"
+        );
+        assert_eq!(
+            href_to_relative("https://dav.example/dav/skills/%E4%B8%AD.md", base, "").unwrap(),
+            "skills/中.md"
+        );
+        assert!(href_to_relative(
+            "https://dav.example/dav/skills/%2e%2e/secret.md",
+            base,
+            ""
+        )
+        .is_err());
+        assert!(href_to_relative("/dav/../etc/passwd", base, "").is_err());
+        assert!(href_to_relative("C:/windows/x", base, "").is_err());
     }
 }

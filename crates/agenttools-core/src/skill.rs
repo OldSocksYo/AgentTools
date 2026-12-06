@@ -1,6 +1,6 @@
 //! Import a single skill into the library, set expected install, and install into slots.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -120,13 +120,7 @@ pub fn import_skill(
     skill_name: &str,
     agent_ids: &[String],
 ) -> Result<(), OpenError> {
-    let skill_name = skill_name.trim();
-    if skill_name.is_empty() {
-        return Err(OpenError::Skill("skill name is required".into()));
-    }
-    if skill_name.contains(['/', '\\']) || skill_name == "." || skill_name == ".." {
-        return Err(OpenError::Skill("invalid skill name".into()));
-    }
+    let skill_name = validate_skill_name(skill_name)?;
 
     let profile = load_profile(&paths.config_dir)?;
     let library = PathBuf::from(&profile.library_path);
@@ -134,14 +128,16 @@ pub fn import_skill(
         return Err(OpenError::Skill("library path is not set".into()));
     }
 
-    let source = Path::new(slot_path.trim()).join(skill_name);
+    require_registered_slot(&profile, slot_path)?;
+
+    let source = Path::new(slot_path.trim()).join(&skill_name);
     if !source.join("SKILL.md").is_file() {
         return Err(OpenError::Skill(format!(
             "skill `{skill_name}` not found in slot"
         )));
     }
 
-    let dest = library.join("skills").join(skill_name);
+    let dest = library.join("skills").join(&skill_name);
     if dest.exists() {
         fs::remove_dir_all(&dest)?;
     }
@@ -149,7 +145,7 @@ pub fn import_skill(
 
     upsert_expected(
         &library,
-        skill_name,
+        &skill_name,
         agent_ids,
         &[], // import: no machine filter — every PC with those Agents
     )?;
@@ -200,14 +196,11 @@ pub fn install_skill(
     slot_path: &str,
     skill_name: &str,
 ) -> Result<(), OpenError> {
-    let skill_name = skill_name.trim();
-    if skill_name.is_empty() {
-        return Err(OpenError::Skill("skill name is required".into()));
-    }
+    let skill_name = validate_skill_name(skill_name)?;
 
     let profile = load_profile(&paths.config_dir)?;
     let library = PathBuf::from(&profile.library_path);
-    let source = library.join("skills").join(skill_name);
+    let source = library.join("skills").join(&skill_name);
     if !source.join("SKILL.md").is_file() {
         return Err(OpenError::Skill(format!(
             "library has no skill `{skill_name}`"
@@ -240,7 +233,7 @@ pub fn install_skill(
     }
 
     fs::create_dir_all(&slot_abs)?;
-    let target = slot_abs.join(skill_name);
+    let target = slot_abs.join(&skill_name);
     let stamp = unique_stamp();
     let temp = slot_abs.join(format!(".agenttools-tmp-{skill_name}-{stamp}"));
 
@@ -832,27 +825,6 @@ fn install_skill_dir_into_slot(
     Ok(())
 }
 
-fn copy_skill_dir_skipping_lock(src: &Path, dst: &Path) -> Result<(), OpenError> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let from = entry.path();
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if name == "skills-lock.json" {
-            continue;
-        }
-        let to = dst.join(&name);
-        if from.is_dir() {
-            copy_skill_dir_skipping_lock(&from, &to)?;
-        } else if from.is_file() {
-            fs::copy(&from, &to)?;
-        }
-    }
-    Ok(())
-}
-
 fn require_registered_slot_abs(paths: &OpenPaths, slot_path: &str) -> Result<PathBuf, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     require_registered_slot_with_profile(&profile, slot_path)
@@ -996,6 +968,9 @@ fn should_ignore_name(name: &str) -> bool {
 }
 
 fn validate_skill_name(skill_name: &str) -> Result<String, OpenError> {
+    if skill_name.ends_with(' ') || skill_name.ends_with('.') {
+        return Err(OpenError::Skill("invalid skill name".into()));
+    }
     let skill_name = skill_name.trim();
     if skill_name.is_empty() {
         return Err(OpenError::Skill("skill name is required".into()));
@@ -1003,7 +978,25 @@ fn validate_skill_name(skill_name: &str) -> Result<String, OpenError> {
     if skill_name.contains(['/', '\\']) || skill_name == "." || skill_name == ".." {
         return Err(OpenError::Skill("invalid skill name".into()));
     }
+    if is_windows_reserved_device_name(skill_name) {
+        return Err(OpenError::Skill("invalid skill name".into()));
+    }
     Ok(skill_name.to_string())
+}
+
+/// Windows reserved device names, case-insensitive, with or without an extension.
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or(name);
+    let upper = base.to_ascii_uppercase();
+    match upper.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        other if other.len() == 4 => {
+            let prefix = &other[..3];
+            let digit = other.as_bytes()[3];
+            (prefix == "COM" || prefix == "LPT") && (b'1'..=b'9').contains(&digit)
+        }
+        _ => false,
+    }
 }
 
 fn validate_relative_path(rel: &str) -> Result<(), OpenError> {
@@ -1201,18 +1194,130 @@ fn write_canonical_json(value: &serde_json::Value, out: &mut Vec<u8>) {
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), OpenError> {
+    let root = canonicalize_or_absolute(src)?;
+    let mut on_stack = HashSet::new();
+    on_stack.insert(root.clone());
+    copy_tree(src, dst, &root, &mut on_stack, false)
+}
+
+fn copy_skill_dir_skipping_lock(src: &Path, dst: &Path) -> Result<(), OpenError> {
+    let root = canonicalize_or_absolute(src)?;
+    let mut on_stack = HashSet::new();
+    on_stack.insert(root.clone());
+    copy_tree(src, dst, &root, &mut on_stack, true)
+}
+
+fn copy_tree(
+    src: &Path,
+    dst: &Path,
+    root: &Path,
+    on_stack: &mut HashSet<PathBuf>,
+    skip_lock: bool,
+) -> Result<(), OpenError> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_all(&from, &to)?;
-        } else if from.is_file() {
-            fs::copy(&from, &to)?;
+        let name = entry.file_name();
+        if skip_lock && name.to_str() == Some("skills-lock.json") {
+            continue;
         }
+        let to = dst.join(&name);
+        copy_entry(&from, &to, root, on_stack, skip_lock)?;
     }
     Ok(())
+}
+
+fn copy_entry(
+    from: &Path,
+    to: &Path,
+    root: &Path,
+    on_stack: &mut HashSet<PathBuf>,
+    skip_lock: bool,
+) -> Result<(), OpenError> {
+    let meta = fs::symlink_metadata(from)?;
+    if is_symlink_or_junction(&meta) {
+        let target = resolve_link_target(from)?;
+        if !target.starts_with(root) {
+            return Err(OpenError::Skill(format!(
+                "symlink or junction escapes source root: {}",
+                from.display()
+            )));
+        }
+        if !on_stack.insert(target.clone()) {
+            return Err(OpenError::Skill(format!(
+                "symlink or junction cycle detected: {}",
+                from.display()
+            )));
+        }
+        let copy_result = (|| -> Result<(), OpenError> {
+            let target_meta = fs::symlink_metadata(&target)?;
+            let target_ft = target_meta.file_type();
+            if target_ft.is_dir() {
+                copy_tree(&target, to, root, on_stack, skip_lock)?;
+            } else if target_ft.is_file() {
+                if let Some(parent) = to.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(&target, to)?;
+            }
+            Ok(())
+        })();
+        on_stack.remove(&target);
+        return copy_result;
+    }
+
+    let ft = meta.file_type();
+    if ft.is_dir() {
+        let canon = canonicalize_or_absolute(from)?;
+        if !on_stack.insert(canon.clone()) {
+            return Err(OpenError::Skill(format!(
+                "symlink or junction cycle detected: {}",
+                from.display()
+            )));
+        }
+        let copy_result = copy_tree(from, to, root, on_stack, skip_lock);
+        on_stack.remove(&canon);
+        copy_result?;
+    } else if ft.is_file() {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn is_symlink_or_junction(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn resolve_link_target(path: &Path) -> Result<PathBuf, OpenError> {
+    match fs::canonicalize(path) {
+        Ok(p) => Ok(strip_verbatim_prefix(p)),
+        Err(e) => Err(OpenError::Skill(format!(
+            "could not resolve symlink or junction {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path
+    }
 }
 
 #[cfg(test)]
@@ -2296,5 +2401,197 @@ mod tests {
         .unwrap();
         assert!(!slot.path().join("alpha").exists());
         assert!(!slot.path().join("beta").exists());
+    }
+
+    #[test]
+    fn validate_skill_name_accepts_normal_and_rejects_bad() {
+        assert_eq!(validate_skill_name("my-skill").unwrap(), "my-skill");
+        assert_eq!(validate_skill_name("skill.v2").unwrap(), "skill.v2");
+        assert_eq!(validate_skill_name("  spaced").unwrap(), "spaced");
+
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "foo.",
+            "foo ",
+            "  trailing  ",
+            "CON",
+            "con",
+            "Con.txt",
+            "PRN",
+            "AUX",
+            "NUL.md",
+            "COM1",
+            "com9.skill",
+            "LPT1",
+            "lpt9.bak",
+        ] {
+            let err = validate_skill_name(bad).unwrap_err();
+            assert!(
+                err.to_string().contains("invalid") || err.to_string().contains("required"),
+                "expected reject for {bad:?}, got {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn install_skill_rejects_reserved_name() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let err = install_skill(&paths, &slot.path().to_string_lossy(), "NUL").unwrap_err();
+        assert!(err.to_string().contains("invalid"), "{err}");
+        assert!(!slot.path().join("NUL").exists());
+    }
+
+    #[test]
+    fn import_skill_rejects_unregistered_slot() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# demo\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+
+        let err = import_skill(
+            &paths,
+            &slot.path().to_string_lossy(),
+            "demo",
+            &["cursor".into()],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("not registered"), "{err}");
+        assert!(!library.join("skills/demo").exists());
+    }
+
+    #[test]
+    fn import_skill_rejects_invalid_name() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let err = import_skill(
+            &paths,
+            &slot.path().to_string_lossy(),
+            "COM1",
+            &["cursor".into()],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("invalid"), "{err}");
+    }
+
+    fn make_dir_link(target: &Path, link: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &link.to_string_lossy(),
+                    &target.to_string_lossy(),
+                ])
+                .status();
+            matches!(status, Ok(s) if s.success())
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+    }
+
+    #[test]
+    fn copy_dir_rejects_symlink_or_junction_outside_root() {
+        let src = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.txt"), "secret\n").unwrap();
+        let link = src.path().join("escape");
+        if !make_dir_link(outside.path(), &link) {
+            return;
+        }
+        let dst = tempfile::tempdir().unwrap();
+        let err = copy_dir_all(src.path(), dst.path()).unwrap_err();
+        assert!(
+            err.to_string().contains("escapes source root"),
+            "{err}"
+        );
+        assert!(!dst.path().join("escape").exists());
+    }
+
+    #[test]
+    fn copy_dir_copies_internal_symlink_or_junction_once() {
+        let src = tempfile::tempdir().unwrap();
+        let nested = src.path().join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("SKILL.md"), "# nested\n").unwrap();
+        let link = src.path().join("alias");
+        if !make_dir_link(&nested, &link) {
+            return;
+        }
+        let dst = tempfile::tempdir().unwrap();
+        copy_dir_all(src.path(), dst.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.path().join("nested/SKILL.md")).unwrap(),
+            "# nested\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dst.path().join("alias/SKILL.md")).unwrap(),
+            "# nested\n"
+        );
+        assert!(!is_symlink_or_junction(
+            &fs::symlink_metadata(dst.path().join("alias")).unwrap()
+        ));
+    }
+
+    #[test]
+    fn copy_dir_rejects_symlink_or_junction_cycle() {
+        let src = tempfile::tempdir().unwrap();
+        let a = src.path().join("a");
+        fs::create_dir_all(&a).unwrap();
+        let link = a.join("loop");
+        if !make_dir_link(src.path(), &link) {
+            return;
+        }
+        let dst = tempfile::tempdir().unwrap();
+        let err = copy_dir_all(src.path(), dst.path()).unwrap_err();
+        assert!(
+            err.to_string().contains("cycle"),
+            "{err}"
+        );
     }
 }

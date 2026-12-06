@@ -11,7 +11,7 @@ use agenttools_core::{
     cleanup_duplicates as core_cleanup_duplicates,
     copy_mcp as core_copy_mcp, copy_mcp_overwrite as core_copy_mcp_overwrite,
     copy_skills as core_copy_skills, copy_skills_overwrite as core_copy_skills_overwrite,
-    delete_mcp_from_client as core_delete_mcp_from_client,
+    delete_mcp_from_client_with_credentials as core_delete_mcp_from_client_with_credentials,
     delete_slot_skills as core_delete_slot_skills,
     find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
     import_mcp as core_import_mcp, import_skill as core_import_skill,
@@ -58,6 +58,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use webdav_backend::HttpWebDav;
 
 struct AppSyncState {
+    /// Process-wide gate so manual sync and idle sync cannot run together.
+    /// Lock order: take `sync` before `idle`.
+    sync: Mutex<()>,
     idle: Mutex<SyncIdleState>,
 }
 
@@ -110,18 +113,20 @@ fn webdav_remote_for(
 }
 
 #[tauri::command]
-fn open_app() -> Result<OpenedApp, String> {
+fn open_app(state: State<'_, AppSyncState>) -> Result<OpenedApp, String> {
     let paths = open_paths()?;
     let mut opened = core_open_app(&paths).map_err(|e| e.to_string())?;
     let creds = SystemCredentials::new();
     let settings = core_read_sync_settings(&paths, &creds).map_err(|e| e.to_string())?;
     if settings.mode == SyncMode::Git {
+        let _sync = state.sync.lock().map_err(|e| e.to_string())?;
         let mut git = SystemGit::new();
         let outcome = core_reconcile_git_on_open(&paths, &mut git, &local_time_label())
             .map_err(|e| e.to_string())?;
         opened.sync_status = outcome.status_label();
         opened.sync_message = outcome.explanation;
     } else if settings.mode == SyncMode::Webdav {
+        let _sync = state.sync.lock().map_err(|e| e.to_string())?;
         let mut remote = webdav_remote_for(&paths, &creds)?;
         let outcome = core_reconcile_webdav_on_open(
             &paths,
@@ -543,8 +548,15 @@ fn delete_mcp_from_client(
     server_names: Vec<String>,
     also_delete_library: bool,
 ) -> Result<(), String> {
-    core_delete_mcp_from_client(&open_paths()?, &client_id, &server_names, also_delete_library)
-        .map_err(|e| e.to_string())?;
+    let mut creds = SystemCredentials::new();
+    core_delete_mcp_from_client_with_credentials(
+        &open_paths()?,
+        &mut creds,
+        &client_id,
+        &server_names,
+        also_delete_library,
+    )
+    .map_err(|e| e.to_string())?;
     if also_delete_library {
         mark_library_saved(&state);
     }
@@ -601,7 +613,7 @@ struct ManualSyncResult {
 
 /// Manual sync uses the same reconcile as opening the app. Off never touches the network.
 #[tauri::command]
-fn sync_now() -> Result<ManualSyncResult, String> {
+fn sync_now(state: State<'_, AppSyncState>) -> Result<ManualSyncResult, String> {
     let paths = open_paths()?;
     let creds = SystemCredentials::new();
     let settings = core_read_sync_settings(&paths, &creds).map_err(|e| e.to_string())?;
@@ -611,6 +623,7 @@ fn sync_now() -> Result<ManualSyncResult, String> {
             message: None,
         }),
         SyncMode::Git => {
+            let _sync = state.sync.lock().map_err(|e| e.to_string())?;
             let mut git = SystemGit::new();
             let outcome = core_reconcile_git_on_open(&paths, &mut git, &local_time_label())
                 .map_err(|e| e.to_string())?;
@@ -620,6 +633,7 @@ fn sync_now() -> Result<ManualSyncResult, String> {
             })
         }
         SyncMode::Webdav => {
+            let _sync = state.sync.lock().map_err(|e| e.to_string())?;
             let mut remote = webdav_remote_for(&paths, &creds)?;
             let outcome = core_reconcile_webdav_on_open(
                 &paths,
@@ -639,6 +653,7 @@ fn sync_now() -> Result<ManualSyncResult, String> {
 
 #[tauri::command]
 fn run_due_sync(state: State<'_, AppSyncState>) -> Result<String, String> {
+    let _sync = state.sync.lock().map_err(|e| e.to_string())?;
     let mut idle = state.idle.lock().map_err(|e| e.to_string())?;
     let mut git = SystemGit::new();
     let paths = open_paths()?;
@@ -750,6 +765,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AppSyncState {
+            sync: Mutex::new(()),
             idle: Mutex::new(SyncIdleState::default()),
         })
         .setup(|app| {

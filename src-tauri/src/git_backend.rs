@@ -3,7 +3,10 @@
 
 use agenttools_core::{GitBackend, PullOutcome};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct SystemGit {
     config_write_requested: bool,
@@ -16,13 +19,46 @@ impl SystemGit {
         }
     }
 
-    fn git(library: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-        Command::new("git")
-            .args(["-C"])
-            .arg(library)
-            .args(args)
-            .output()
-            .map_err(|e| format!("failed to run git: {e}"))
+    /// Run `git` with no terminal prompt, a ~60s timeout, and no askpass interaction.
+    fn run_git(library: Option<&Path>, args: &[&str]) -> Result<Output, String> {
+        let mut cmd = Command::new("git");
+        cmd.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never");
+        if let Some(dir) = library {
+            cmd.args(["-C"]).arg(dir);
+        }
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to run git: {e}"))?;
+
+        let deadline = Instant::now() + GIT_TIMEOUT;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => {
+                    return child
+                        .wait_with_output()
+                        .map_err(|e| format!("failed to run git: {e}"));
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("git command timed out".to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(format!("failed to run git: {e}")),
+            }
+        }
+    }
+
+    fn git(library: &Path, args: &[&str]) -> Result<Output, String> {
+        Self::run_git(Some(library), args)
     }
 
     fn git_ok(library: &Path, args: &[&str]) -> Result<String, String> {
@@ -39,10 +75,7 @@ impl SystemGit {
     }
 
     fn config_get(key: &str) -> Result<Option<String>, String> {
-        let output = Command::new("git")
-            .args(["config", "--get", key])
-            .output()
-            .map_err(|e| format!("failed to run git config: {e}"))?;
+        let output = Self::run_git(None, &["config", "--get", key])?;
         if output.status.success() {
             let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
             if value.is_empty() {
@@ -55,6 +88,11 @@ impl SystemGit {
         }
     }
 
+    fn remotes_empty(library: &Path) -> Result<bool, String> {
+        let remotes = Self::git(library, &["remote"])?;
+        Ok(!remotes.status.success()
+            || String::from_utf8_lossy(&remotes.stdout).trim().is_empty())
+    }
 }
 
 impl Default for SystemGit {
@@ -109,10 +147,7 @@ impl GitBackend for SystemGit {
 
     fn pull(&mut self, library: &Path) -> Result<PullOutcome, String> {
         // No remote yet → treat as clean local-only repo.
-        let remotes = Self::git(library, &["remote"])?;
-        if !remotes.status.success()
-            || String::from_utf8_lossy(&remotes.stdout).trim().is_empty()
-        {
+        if Self::remotes_empty(library)? {
             return Ok(PullOutcome::Clean);
         }
 
@@ -159,22 +194,20 @@ impl GitBackend for SystemGit {
     }
 
     fn commits_ahead(&self, library: &Path) -> Result<u32, String> {
+        if Self::remotes_empty(library)? {
+            return Err("未配置远端".to_string());
+        }
         let output = Self::git(library, &["rev-list", "--count", "@{upstream}..HEAD"])?;
         if !output.status.success() {
-            // No upstream configured — count local commits that exist as unpushed intent.
-            // Without a remote, treat as 0 pending remote sends.
-            return Ok(0);
+            return Err("没有 upstream".to_string());
         }
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
         Ok(text.parse::<u32>().unwrap_or(0))
     }
 
     fn push(&mut self, library: &Path) -> Result<(), String> {
-        let remotes = Self::git(library, &["remote"])?;
-        if !remotes.status.success()
-            || String::from_utf8_lossy(&remotes.stdout).trim().is_empty()
-        {
-            return Err("no remote configured".to_string());
+        if Self::remotes_empty(library)? {
+            return Err("未配置远端".to_string());
         }
         let output = Self::git(library, &["push"])?;
         if output.status.success() {
@@ -203,13 +236,8 @@ impl GitBackend for SystemGit {
     }
 
     fn is_online(&self, library: &Path) -> Result<bool, String> {
-        let remotes = Self::git(library, &["remote"])?;
-        if !remotes.status.success()
-            || String::from_utf8_lossy(&remotes.stdout).trim().is_empty()
-        {
-            // No remote: local-only library is not "offline" for push purposes,
-            // but there is nothing to reach — treat as online so status can be 已对齐.
-            return Ok(true);
+        if Self::remotes_empty(library)? {
+            return Err("未配置远端".to_string());
         }
         let output = Self::git(library, &["ls-remote", "--exit-code", "--heads", "origin"])?;
         if output.status.success() {

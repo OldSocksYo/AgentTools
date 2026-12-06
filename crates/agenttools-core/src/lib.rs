@@ -40,6 +40,7 @@ pub use hotkey::{
 };
 pub use mcp::{
     adopt_mcp_from_client, copy_mcp, copy_mcp_overwrite, delete_mcp_from_client,
+    delete_mcp_from_client_with_credentials,
     import_mcp, install_mcp, list_mcp_diff, mcp_preset_offers, mcp_secret_account_key,
     migrate_mcp, overwrite_mcp_from_library, preview_delete_mcp, read_mcp_diff,
     register_mcp_client, scan_mcp, set_mcp_expected_install, CopyMcpResult, DeleteMcpPreview,

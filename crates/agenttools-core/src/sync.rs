@@ -191,7 +191,7 @@ pub trait GitBackend {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitSyncOutcome {
     pub status: SyncStatus,
-    /// Set when sync stops because committer identity is missing.
+    /// User-facing reason when sync stops (missing identity, push failure, no remote/upstream).
     pub explanation: Option<String>,
     /// Ordinary conflict paths left in the library (openable in the editor).
     pub conflict_paths: Vec<PathBuf>,
@@ -211,19 +211,120 @@ fn missing_identity_message() -> String {
     "未配置 Git 提交者身份（user.name / user.email）。请在本机自行设置后再同步；AgentTools 不会改写 git config。".to_string()
 }
 
+fn is_remote_config_error(err: &str) -> bool {
+    err.contains("未配置远端") || err.contains("没有 upstream")
+}
+
+fn remote_config_outcome(err: String) -> GitSyncOutcome {
+    GitSyncOutcome {
+        status: SyncStatus::Offline,
+        explanation: Some(err),
+        conflict_paths: Vec::new(),
+    }
+}
+
 fn status_after_push_attempt(
     library: &Path,
     git: &dyn GitBackend,
-) -> Result<SyncStatus, OpenError> {
-    if !git.is_online(library).map_err(OpenError::Git)? {
-        return Ok(SyncStatus::Offline);
+) -> Result<GitSyncOutcome, OpenError> {
+    match git.is_online(library) {
+        Err(e) if is_remote_config_error(&e) => return Ok(remote_config_outcome(e)),
+        Err(e) => return Err(OpenError::Git(e)),
+        Ok(false) => {
+            return Ok(GitSyncOutcome {
+                status: SyncStatus::Offline,
+                explanation: None,
+                conflict_paths: Vec::new(),
+            });
+        }
+        Ok(true) => {}
     }
-    let ahead = git.commits_ahead(library).map_err(OpenError::Git)?;
+    let ahead = match git.commits_ahead(library) {
+        Err(e) if is_remote_config_error(&e) => return Ok(remote_config_outcome(e)),
+        Err(e) => return Err(OpenError::Git(e)),
+        Ok(n) => n,
+    };
+    Ok(GitSyncOutcome {
+        status: if ahead == 0 {
+            SyncStatus::Aligned
+        } else {
+            SyncStatus::Pending(ahead)
+        },
+        explanation: None,
+        conflict_paths: Vec::new(),
+    })
+}
+
+/// Push when ahead. Failed pushes keep Offline with an explanation the UI surfaces
+/// (never quiet offline with `explanation: None`).
+fn push_while_ahead(
+    library: &Path,
+    git: &mut dyn GitBackend,
+) -> Result<Option<GitSyncOutcome>, OpenError> {
+    let ahead = match git.commits_ahead(library) {
+        Err(e) if is_remote_config_error(&e) => return Ok(Some(remote_config_outcome(e))),
+        Err(e) => return Err(OpenError::Git(e)),
+        Ok(n) => n,
+    };
     if ahead == 0 {
-        Ok(SyncStatus::Aligned)
-    } else {
-        Ok(SyncStatus::Pending(ahead))
+        return Ok(None);
     }
+    match git.is_online(library) {
+        Err(e) if is_remote_config_error(&e) => return Ok(Some(remote_config_outcome(e))),
+        Err(e) => return Err(OpenError::Git(e)),
+        Ok(false) => {
+            return Ok(Some(GitSyncOutcome {
+                status: SyncStatus::Offline,
+                explanation: None,
+                conflict_paths: Vec::new(),
+            }));
+        }
+        Ok(true) => {}
+    }
+    match git.push(library) {
+        Ok(()) => Ok(None),
+        Err(e) => Ok(Some(GitSyncOutcome {
+            status: SyncStatus::Offline,
+            explanation: Some(e),
+            conflict_paths: Vec::new(),
+        })),
+    }
+}
+
+/// Shared pull → conflict gate used by open reconcile and idle sync.
+/// `Some` means stop with that outcome; `None` means continue.
+fn pull_and_collect_conflicts(
+    library: &Path,
+    git: &mut dyn GitBackend,
+) -> Result<Option<GitSyncOutcome>, OpenError> {
+    let pull = git.pull(library).map_err(OpenError::Git)?;
+    if matches!(pull, PullOutcome::Offline) {
+        return Ok(Some(GitSyncOutcome {
+            status: SyncStatus::Offline,
+            explanation: None,
+            conflict_paths: Vec::new(),
+        }));
+    }
+
+    let conflict_paths = match pull {
+        PullOutcome::Conflict { paths } => paths,
+        PullOutcome::Clean | PullOutcome::Offline => {
+            if git.has_conflicts(library).map_err(OpenError::Git)? {
+                git.conflict_paths(library).map_err(OpenError::Git)?
+            } else {
+                Vec::new()
+            }
+        }
+    };
+
+    if !conflict_paths.is_empty() {
+        return Ok(Some(GitSyncOutcome {
+            status: SyncStatus::Conflict,
+            explanation: None,
+            conflict_paths,
+        }));
+    }
+    Ok(None)
 }
 
 /// Open reconcile for Git mode: init if needed, commit → pull → push if ahead.
@@ -274,32 +375,8 @@ fn run_open_reconcile(
         git.commit_all(library, &message).map_err(OpenError::Git)?;
     }
 
-    let pull = git.pull(library).map_err(OpenError::Git)?;
-    if matches!(pull, PullOutcome::Offline) {
-        return Ok(GitSyncOutcome {
-            status: SyncStatus::Offline,
-            explanation: None,
-            conflict_paths: Vec::new(),
-        });
-    }
-
-    let conflict_paths = match pull {
-        PullOutcome::Conflict { paths } => paths,
-        PullOutcome::Clean | PullOutcome::Offline => {
-            if git.has_conflicts(library).map_err(OpenError::Git)? {
-                git.conflict_paths(library).map_err(OpenError::Git)?
-            } else {
-                Vec::new()
-            }
-        }
-    };
-
-    if !conflict_paths.is_empty() {
-        return Ok(GitSyncOutcome {
-            status: SyncStatus::Conflict,
-            explanation: None,
-            conflict_paths,
-        });
+    if let Some(stopped) = pull_and_collect_conflicts(library, git)? {
+        return Ok(stopped);
     }
 
     // Finishing a merge commit may leave the tree dirty.
@@ -310,35 +387,14 @@ fn run_open_reconcile(
         git.commit_all(library, &message).map_err(OpenError::Git)?;
     }
 
-    let ahead = git.commits_ahead(library).map_err(OpenError::Git)?;
-    if ahead > 0 {
-        if !git.is_online(library).map_err(OpenError::Git)? {
-            return Ok(GitSyncOutcome {
-                status: SyncStatus::Offline,
-                explanation: None,
-                conflict_paths: Vec::new(),
-            });
-        }
-        match git.push(library) {
-            Ok(()) => {}
-            Err(_) => {
-                return Ok(GitSyncOutcome {
-                    status: SyncStatus::Offline,
-                    explanation: None,
-                    conflict_paths: Vec::new(),
-                });
-            }
-        }
+    if let Some(stopped) = push_while_ahead(library, git)? {
+        return Ok(stopped);
     }
 
-    Ok(GitSyncOutcome {
-        status: status_after_push_attempt(library, git)?,
-        explanation: None,
-        conflict_paths: Vec::new(),
-    })
+    status_after_push_attempt(library, git)
 }
 
-/// Idle Git sync after the ~30s delay: commit local edits and push.
+/// Idle Git sync after the ~30s delay: commit → pull → push (same pull path as open).
 /// Does not push while ordinary conflicts remain.
 pub fn run_git_idle_sync(
     paths: &OpenPaths,
@@ -376,40 +432,29 @@ pub fn run_git_idle_sync(
             .map_err(OpenError::Git)?;
     }
 
-    if !git.is_online(library.as_path()).map_err(OpenError::Git)? {
-        return Ok(GitSyncOutcome {
-            status: SyncStatus::Offline,
-            explanation: None,
-            conflict_paths: Vec::new(),
-        });
+    if let Some(stopped) = pull_and_collect_conflicts(library.as_path(), git)? {
+        return Ok(stopped);
     }
 
-    let ahead = git
-        .commits_ahead(library.as_path())
-        .map_err(OpenError::Git)?;
-    if ahead > 0 {
-        match git.push(library.as_path()) {
-            Ok(()) => {}
-            Err(_) => {
-                return Ok(GitSyncOutcome {
-                    status: SyncStatus::Offline,
-                    explanation: None,
-                    conflict_paths: Vec::new(),
-                });
-            }
-        }
+    // Finishing a merge commit may leave the tree dirty.
+    if git
+        .has_uncommitted_changes(library.as_path())
+        .map_err(OpenError::Git)?
+    {
+        git.commit_all(library.as_path(), &message)
+            .map_err(OpenError::Git)?;
     }
 
-    Ok(GitSyncOutcome {
-        status: status_after_push_attempt(library.as_path(), git)?,
-        explanation: None,
-        conflict_paths: Vec::new(),
-    })
+    if let Some(stopped) = push_while_ahead(library.as_path(), git)? {
+        return Ok(stopped);
+    }
+
+    status_after_push_attempt(library.as_path(), git)
 }
 
 /// If the idle delay has elapsed, attempt sync.
 /// Off clears the due time and never contacts the network.
-/// Git runs commit + push through `git`. WebDAV runs through the injected remote.
+/// Git runs commit + pull + push through `git`. WebDAV runs through the injected remote.
 pub fn run_due_sync(
     paths: &OpenPaths,
     state: &mut SyncIdleState,
@@ -813,11 +858,91 @@ mod tests {
         )
         .unwrap();
         let g = git.lock();
+        assert_eq!(g.ops, ["commit", "pull", "push"]);
         assert_eq!(g.commits.len(), 1);
         assert!(g.commits[0].starts_with("AgentTools"));
+        assert_eq!(g.pull_count, 1);
         assert_eq!(g.push_count, 1);
         assert_eq!(outcome.status, SyncStatus::Aligned);
         assert!(state.due_at().is_none());
+    }
+
+    #[test]
+    fn push_failure_is_not_silent_offline() {
+        let (_c, _p, paths) = temp_paths();
+        let _ = crate::open_app(&paths).unwrap();
+        set_sync_mode(&paths, SyncMode::Git).unwrap();
+
+        struct PushFailGit {
+            base: FakeGit,
+        }
+        impl GitBackend for PushFailGit {
+            fn is_repository(&self, library: &Path) -> Result<bool, String> {
+                self.base.is_repository(library)
+            }
+            fn init_repository(&mut self, library: &Path) -> Result<(), String> {
+                self.base.init_repository(library)
+            }
+            fn has_committer_identity(&self) -> Result<bool, String> {
+                self.base.has_committer_identity()
+            }
+            fn config_write_requested(&self) -> bool {
+                self.base.config_write_requested()
+            }
+            fn has_uncommitted_changes(&self, library: &Path) -> Result<bool, String> {
+                self.base.has_uncommitted_changes(library)
+            }
+            fn commit_all(&mut self, library: &Path, message: &str) -> Result<(), String> {
+                self.base.commit_all(library, message)
+            }
+            fn pull(&mut self, library: &Path) -> Result<PullOutcome, String> {
+                self.base.pull(library)
+            }
+            fn commits_ahead(&self, _library: &Path) -> Result<u32, String> {
+                Ok(1)
+            }
+            fn push(&mut self, _library: &Path) -> Result<(), String> {
+                Err("! [rejected] non-fast-forward".to_string())
+            }
+            fn has_conflicts(&self, library: &Path) -> Result<bool, String> {
+                self.base.has_conflicts(library)
+            }
+            fn conflict_paths(&self, library: &Path) -> Result<Vec<PathBuf>, String> {
+                self.base.conflict_paths(library)
+            }
+            fn is_online(&self, library: &Path) -> Result<bool, String> {
+                self.base.is_online(library)
+            }
+        }
+
+        let mut git = PushFailGit {
+            base: FakeGit::new().with(|g| {
+                g.dirty = false;
+                g.ahead = 1;
+            }),
+        };
+        let outcome = reconcile_git_on_open(&paths, &mut git, "2026-11-28 12:00:00").unwrap();
+        assert_eq!(outcome.status, SyncStatus::Offline);
+        assert!(
+            outcome
+                .explanation
+                .as_ref()
+                .unwrap()
+                .contains("non-fast-forward"),
+            "{:?}",
+            outcome.explanation
+        );
+
+        let idle = run_git_idle_sync(&paths, &mut git, "2026-11-28 12:01:00").unwrap();
+        assert_eq!(idle.status, SyncStatus::Offline);
+        assert!(
+            idle.explanation
+                .as_ref()
+                .unwrap()
+                .contains("non-fast-forward"),
+            "{:?}",
+            idle.explanation
+        );
     }
 
     #[test]

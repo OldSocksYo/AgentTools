@@ -634,8 +634,7 @@ fn copy_mcp_inner(
         return Err(OpenError::Mcp("目标 MCP 客户端是只读的，不能写入".into()));
     }
     let source_servers = read_client_servers(&source.config_path, &source.format)?;
-    let mut target_servers =
-        read_client_servers(&target.config_path, &target.format).unwrap_or_default();
+    let mut target_servers = read_client_servers(&target.config_path, &target.format)?;
 
     let mut copied = Vec::new();
     let mut needs_confirm = Vec::new();
@@ -658,14 +657,21 @@ fn copy_mcp_inner(
             }
         }
 
-        // Re-extract secrets from source entry into store under same server name.
-        let (_, secret_keys, secrets) = extract_secrets(&def);
+        // Keep secrets in the target client config. Only seed the library keyring when
+        // the account is absent — never clobber an existing library credential.
+        let (_, _secret_keys, secrets) = extract_secrets(&def);
         for (key, value) in &secrets {
-            credentials
-                .set_password(&mcp_secret_account_key(&name, key), value)
-                .map_err(OpenError::Mcp)?;
+            let account = mcp_secret_account_key(&name, key);
+            if credentials
+                .get_password(&account)
+                .map_err(OpenError::Mcp)?
+                .is_none()
+            {
+                credentials
+                    .set_password(&account, value)
+                    .map_err(OpenError::Mcp)?;
+            }
         }
-        let _ = secret_keys;
         target_servers.insert(name.clone(), def);
         copied.push(name);
     }
@@ -731,6 +737,34 @@ pub fn delete_mcp_from_client(
     server_names: &[String],
     also_delete_library: bool,
 ) -> Result<(), OpenError> {
+    delete_mcp_from_client_inner(paths, None, client_id, server_names, also_delete_library)
+}
+
+/// Same as [`delete_mcp_from_client`], and when `also_delete_library` is true also
+/// removes each `secret_keys` entry from the credential store.
+pub fn delete_mcp_from_client_with_credentials(
+    paths: &OpenPaths,
+    credentials: &mut dyn CredentialStore,
+    client_id: &str,
+    server_names: &[String],
+    also_delete_library: bool,
+) -> Result<(), OpenError> {
+    delete_mcp_from_client_inner(
+        paths,
+        Some(credentials),
+        client_id,
+        server_names,
+        also_delete_library,
+    )
+}
+
+fn delete_mcp_from_client_inner(
+    paths: &OpenPaths,
+    credentials: Option<&mut dyn CredentialStore>,
+    client_id: &str,
+    server_names: &[String],
+    also_delete_library: bool,
+) -> Result<(), OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let client = find_client(&profile, client_id)?;
     if !client.writable {
@@ -749,14 +783,24 @@ pub fn delete_mcp_from_client(
             ));
         }
         let path = library_server_path(&library, &names[0]);
-        if path.is_file() {
-            fs::remove_file(&path)?;
+        let secret_keys = if path.is_file() {
+            load_library_body(&library, &names[0])?
+                .map(|b| b.secret_keys)
+                .unwrap_or_default()
         } else {
             return Err(OpenError::Mcp(format!("库里没有 MCP「{}」", names[0])));
+        };
+        fs::remove_file(&path)?;
+        if let Some(creds) = credentials {
+            for sk in &secret_keys {
+                creds
+                    .delete_password(&mcp_secret_account_key(&names[0], sk))
+                    .map_err(OpenError::Mcp)?;
+            }
         }
     }
 
-    let mut servers = read_client_servers(&client.config_path, &client.format).unwrap_or_default();
+    let mut servers = read_client_servers(&client.config_path, &client.format)?;
     for name in &names {
         servers.remove(name);
     }
@@ -942,7 +986,7 @@ fn write_client_server(
     name: &str,
     definition: Value,
 ) -> Result<(), OpenError> {
-    let mut map = read_client_servers(config_path, format).unwrap_or_default();
+    let mut map = read_client_servers(config_path, format)?;
     map.insert(name.to_string(), definition);
     write_client_servers_map(config_path, format, &map)
 }
@@ -992,12 +1036,16 @@ fn render_client_servers_json(
 ) -> Result<String, OpenError> {
     let mut root = if path.is_file() {
         let text = fs::read_to_string(path)?;
-        serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({}))
+        serde_json::from_str::<Value>(&text).map_err(|e| {
+            OpenError::Mcp(format!("MCP 配置不是合法 JSON，拒绝写入：{e}"))
+        })?
     } else {
         json!({})
     };
     if !root.is_object() {
-        root = json!({});
+        return Err(OpenError::Mcp(
+            "MCP 配置根节点不是 JSON 对象，拒绝写入".into(),
+        ));
     }
     let obj = root.as_object_mut().unwrap();
     let mut servers_obj = Map::new();
@@ -1015,12 +1063,16 @@ fn render_client_servers_toml(
 ) -> Result<String, OpenError> {
     let mut root = if path.is_file() {
         let text = fs::read_to_string(path)?;
-        toml::from_str::<toml::Value>(&text).unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()))
+        toml::from_str::<toml::Value>(&text).map_err(|e| {
+            OpenError::Mcp(format!("MCP 配置不是合法 TOML，拒绝写入：{e}"))
+        })?
     } else {
         toml::Value::Table(toml::map::Map::new())
     };
     if !root.is_table() {
-        root = toml::Value::Table(toml::map::Map::new());
+        return Err(OpenError::Mcp(
+            "MCP 配置根节点不是 TOML table，拒绝写入".into(),
+        ));
     }
     let table = root.as_table_mut().unwrap();
     let mut servers_table = toml::map::Map::new();
@@ -1092,9 +1144,56 @@ fn key_looks_secret(key: &str) -> bool {
         "private_key",
         "private-key",
         "credential",
-        "auth",
     ];
-    NEEDLES.iter().any(|n| lower.contains(n))
+    if NEEDLES.iter().any(|n| lower == *n || lower.contains(n)) {
+        return true;
+    }
+    // Bare "auth" only as the whole key or a `_` / `-` delimited segment — never as a
+    // substring of "author" / "authority".
+    key_segments(&lower).into_iter().any(|seg| seg == "auth")
+}
+
+fn key_segments(lower_key: &str) -> Vec<&str> {
+    lower_key
+        .split(|c| c == '_' || c == '-' || c == '.')
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn url_has_userinfo(s: &str) -> bool {
+    let Some(scheme_end) = s.find("://") else {
+        return false;
+    };
+    let rest = &s[scheme_end + 3..];
+    let Some(at) = rest.find('@') else {
+        return false;
+    };
+    rest[..at].contains(':')
+}
+
+fn is_secret_cli_flag(flag: &str) -> bool {
+    let lower = flag.to_ascii_lowercase();
+    const FLAGS: &[&str] = &[
+        "--token",
+        "--secret",
+        "--password",
+        "--passwd",
+        "--api-key",
+        "--apikey",
+        "--api_key",
+        "--access-key",
+        "--access_key",
+        "--private-key",
+        "--private_key",
+        "--credential",
+        "--authorization",
+    ];
+    FLAGS.iter().any(|f| lower == *f)
+}
+
+fn header_looks_like_auth(header: &str) -> bool {
+    let lower = header.trim().to_ascii_lowercase();
+    lower.starts_with("authorization:") || lower.starts_with("authorization=")
 }
 
 /// Pull secret-looking string fields out of a definition. Returns cleaned def, keys, values.
@@ -1103,6 +1202,21 @@ fn extract_secrets(definition: &Value) -> (Value, Vec<String>, BTreeMap<String, 
     let mut keys = Vec::new();
     let clean = walk_extract(definition, "", &mut keys, &mut secrets);
     (clean, keys, secrets)
+}
+
+fn record_secret(
+    path: String,
+    value: &str,
+    keys: &mut Vec<String>,
+    secrets: &mut BTreeMap<String, String>,
+) {
+    if value.is_empty() {
+        return;
+    }
+    if !secrets.contains_key(&path) {
+        keys.push(path.clone());
+    }
+    secrets.insert(path, value.to_string());
 }
 
 fn walk_extract(
@@ -1120,10 +1234,21 @@ fn walk_extract(
                 } else {
                     format!("{path}.{k}")
                 };
+                if (k == "args" || k == "arguments") && v.is_array() {
+                    out.insert(
+                        k.clone(),
+                        walk_extract_args(v.as_array().unwrap(), &child_path, keys, secrets),
+                    );
+                    continue;
+                }
                 if let Value::String(s) = v {
                     if key_looks_secret(k) && !s.is_empty() {
-                        keys.push(child_path.clone());
-                        secrets.insert(child_path, s.clone());
+                        record_secret(child_path.clone(), s, keys, secrets);
+                        out.insert(k.clone(), Value::String(SECRET_PLACEHOLDER.to_string()));
+                        continue;
+                    }
+                    if url_has_userinfo(s) {
+                        record_secret(child_path.clone(), s, keys, secrets);
                         out.insert(k.clone(), Value::String(SECRET_PLACEHOLDER.to_string()));
                         continue;
                     }
@@ -1135,11 +1260,83 @@ fn walk_extract(
         Value::Array(arr) => Value::Array(
             arr.iter()
                 .enumerate()
-                .map(|(i, v)| walk_extract(v, &format!("{path}[{i}]"), keys, secrets))
+                .map(|(i, v)| {
+                    let child = format!("{path}[{i}]");
+                    if let Value::String(s) = v {
+                        if url_has_userinfo(s) {
+                            record_secret(child.clone(), s, keys, secrets);
+                            return Value::String(SECRET_PLACEHOLDER.to_string());
+                        }
+                    }
+                    walk_extract(v, &child, keys, secrets)
+                })
                 .collect(),
         ),
         other => other.clone(),
     }
+}
+
+fn walk_extract_args(
+    arr: &[Value],
+    path: &str,
+    keys: &mut Vec<String>,
+    secrets: &mut BTreeMap<String, String>,
+) -> Value {
+    let mut out: Vec<Value> = arr
+        .iter()
+        .enumerate()
+        .map(|(i, v)| match v {
+            Value::Object(_) | Value::Array(_) => {
+                walk_extract(v, &format!("{path}[{i}]"), keys, secrets)
+            }
+            other => other.clone(),
+        })
+        .collect();
+
+    let mut redact: HashSet<usize> = HashSet::new();
+    for i in 0..arr.len() {
+        let Some(s) = arr[i].as_str() else {
+            continue;
+        };
+        if let Some((flag, val)) = s.split_once('=') {
+            if is_secret_cli_flag(flag) && !val.is_empty() {
+                redact.insert(i);
+                continue;
+            }
+            if (flag.eq_ignore_ascii_case("--header") || flag.eq_ignore_ascii_case("-H"))
+                && header_looks_like_auth(val)
+            {
+                redact.insert(i);
+                continue;
+            }
+        }
+        if is_secret_cli_flag(s) {
+            if i + 1 < arr.len() && arr[i + 1].as_str().is_some() {
+                redact.insert(i + 1);
+            }
+            continue;
+        }
+        if s == "-H" || s.eq_ignore_ascii_case("--header") {
+            if let Some(next) = arr.get(i + 1).and_then(|v| v.as_str()) {
+                if header_looks_like_auth(next) {
+                    redact.insert(i + 1);
+                }
+            }
+            continue;
+        }
+        if url_has_userinfo(s) {
+            redact.insert(i);
+        }
+    }
+
+    for i in redact {
+        if let Some(s) = arr.get(i).and_then(|v| v.as_str()) {
+            let child = format!("{path}[{i}]");
+            record_secret(child, s, keys, secrets);
+            out[i] = Value::String(SECRET_PLACEHOLDER.to_string());
+        }
+    }
+    Value::Array(out)
 }
 
 fn merge_secrets(
@@ -1151,39 +1348,130 @@ fn merge_secrets(
     let mut merged = definition.clone();
     for key in secret_keys {
         let account = mcp_secret_account_key(server_name, key);
-        let Some(password) = credentials.get_password(&account).map_err(OpenError::Mcp)? else {
-            continue;
-        };
-        set_path_string(&mut merged, key, &password);
+        let password = credentials.get_password(&account).map_err(OpenError::Mcp)?;
+        match password {
+            Some(password) if !password.is_empty() => {
+                set_path_string(&mut merged, key, &password);
+            }
+            _ => {
+                return Err(OpenError::Mcp(format!(
+                    "MCP「{server_name}」缺少凭据：{key}"
+                )));
+            }
+        }
     }
     Ok(merged)
 }
 
-fn set_path_string(value: &mut Value, path: &str, new_val: &str) {
-    let parts: Vec<&str> = path.split('.').collect();
-    let mut cur = value;
-    for (i, part) in parts.iter().enumerate() {
-        if i + 1 == parts.len() {
-            if let Value::Object(map) = cur {
-                map.insert((*part).to_string(), Value::String(new_val.to_string()));
+#[derive(Debug)]
+enum PathSeg {
+    Key(String),
+    Index(usize),
+}
+
+fn parse_path_segs(path: &str) -> Vec<PathSeg> {
+    let mut segs = Vec::new();
+    for part in path.split('.') {
+        let mut rest = part;
+        while !rest.is_empty() {
+            if rest.starts_with('[') {
+                let end = match rest.find(']') {
+                    Some(i) => i,
+                    None => break,
+                };
+                if let Ok(idx) = rest[1..end].parse::<usize>() {
+                    segs.push(PathSeg::Index(idx));
+                }
+                rest = &rest[end + 1..];
+            } else if let Some(bracket) = rest.find('[') {
+                segs.push(PathSeg::Key(rest[..bracket].to_string()));
+                rest = &rest[bracket..];
+            } else {
+                segs.push(PathSeg::Key(rest.to_string()));
+                rest = "";
             }
-            return;
         }
-        match cur {
-            Value::Object(map) => {
-                cur = map
-                    .entry((*part).to_string())
-                    .or_insert_with(|| Value::Object(Map::new()));
+    }
+    segs
+}
+
+fn set_path_string(value: &mut Value, path: &str, new_val: &str) {
+    let segs = parse_path_segs(path);
+    if segs.is_empty() {
+        return;
+    }
+    let mut cur = value;
+    for i in 0..segs.len() {
+        let is_last = i + 1 == segs.len();
+        match &segs[i] {
+            PathSeg::Key(key) => {
+                if is_last {
+                    if let Value::Object(map) = cur {
+                        map.insert(key.clone(), Value::String(new_val.to_string()));
+                    }
+                    return;
+                }
+                let next_is_index = matches!(segs.get(i + 1), Some(PathSeg::Index(_)));
+                match cur {
+                    Value::Object(map) => {
+                        cur = map.entry(key.clone()).or_insert_with(|| {
+                            if next_is_index {
+                                Value::Array(Vec::new())
+                            } else {
+                                Value::Object(Map::new())
+                            }
+                        });
+                    }
+                    _ => return,
+                }
             }
-            _ => return,
+            PathSeg::Index(idx) => {
+                if is_last {
+                    if let Value::Array(arr) = cur {
+                        while arr.len() <= *idx {
+                            arr.push(Value::Null);
+                        }
+                        arr[*idx] = Value::String(new_val.to_string());
+                    }
+                    return;
+                }
+                let next_is_index = matches!(segs.get(i + 1), Some(PathSeg::Index(_)));
+                match cur {
+                    Value::Array(arr) => {
+                        while arr.len() <= *idx {
+                            arr.push(if next_is_index {
+                                Value::Array(Vec::new())
+                            } else {
+                                Value::Object(Map::new())
+                            });
+                        }
+                        if next_is_index {
+                            if !arr[*idx].is_array() {
+                                arr[*idx] = Value::Array(Vec::new());
+                            }
+                        } else if !arr[*idx].is_object() {
+                            arr[*idx] = Value::Object(Map::new());
+                        }
+                        cur = &mut arr[*idx];
+                    }
+                    _ => return,
+                }
+            }
         }
     }
 }
 
 fn get_path_string(value: &Value, path: &str) -> Option<String> {
     let mut cur = value;
-    for part in path.split('.') {
-        cur = cur.get(part)?;
+    for seg in parse_path_segs(path) {
+        match seg {
+            PathSeg::Key(key) => {
+                cur = cur.get(&key)?;
+            }
+            PathSeg::Index(idx) => {
+                cur = cur.get(idx)?;
+            }
+        }
     }
     cur.as_str().map(|s| s.to_string())
 }
@@ -1633,5 +1921,276 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
         .unwrap();
         let offers = crate::agent::preset_offers(home.path());
         assert!(offers.iter().any(|o| o.id == "qoder"));
+    }
+
+    #[test]
+    fn missing_keyring_secret_fails_install_without_write() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(&cursor_cfg, "{}");
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        write_library_body(
+            &library,
+            "svc",
+            &McpServerBody {
+                definition: json!({
+                    "command": "npx",
+                    "env": { "API_TOKEN": "" }
+                }),
+                secret_keys: vec!["env.API_TOKEN".into()],
+                expected_agents: vec!["cursor".into()],
+                expected_machines: vec![],
+            },
+        )
+        .unwrap();
+
+        let before = fs::read_to_string(&cursor_cfg).unwrap();
+        let err = install_mcp(&paths, &MemoryCredentials::new(), "cursor", "svc").unwrap_err();
+        assert!(err.to_string().contains("svc"));
+        assert!(err.to_string().contains("env.API_TOKEN"));
+        assert_eq!(fs::read_to_string(&cursor_cfg).unwrap(), before);
+        assert!(!read_client_servers(&cursor_cfg.to_string_lossy(), "json")
+            .unwrap()
+            .contains_key("svc"));
+
+        // Empty stored password is also a failure.
+        let mut creds = MemoryCredentials::new();
+        creds
+            .set_password(&mcp_secret_account_key("svc", "env.API_TOKEN"), "")
+            .unwrap();
+        let err2 = install_mcp(&paths, &creds, "cursor", "svc").unwrap_err();
+        assert!(err2.to_string().contains("env.API_TOKEN"));
+        assert_eq!(fs::read_to_string(&cursor_cfg).unwrap(), before);
+    }
+
+    #[test]
+    fn parse_failure_does_not_rewrite_client_config() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        fs::create_dir_all(cursor_cfg.parent().unwrap()).unwrap();
+        let broken = "{\n  \"keepMe\": true,\n  \"mcpServers\": {\n";
+        fs::write(&cursor_cfg, broken).unwrap();
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        write_library_body(
+            &library,
+            "demo",
+            &McpServerBody {
+                definition: json!({"command": "echo"}),
+                secret_keys: vec![],
+                expected_agents: vec![],
+                expected_machines: vec![],
+            },
+        )
+        .unwrap();
+
+        assert!(install_mcp(&paths, &MemoryCredentials::new(), "cursor", "demo").is_err());
+        assert_eq!(fs::read_to_string(&cursor_cfg).unwrap(), broken);
+
+        assert!(
+            delete_mcp_from_client(&paths, "cursor", &["demo".into()], false).is_err()
+        );
+        assert_eq!(fs::read_to_string(&cursor_cfg).unwrap(), broken);
+    }
+
+    #[test]
+    fn key_looks_secret_skips_author_and_authority() {
+        assert!(!key_looks_secret("author"));
+        assert!(!key_looks_secret("authority"));
+        assert!(!key_looks_secret("Author"));
+        assert!(key_looks_secret("authorization"));
+        assert!(key_looks_secret("Authorization"));
+        assert!(key_looks_secret("GITHUB_TOKEN"));
+        assert!(key_looks_secret("api-key"));
+        assert!(key_looks_secret("my_auth_token"));
+        assert!(key_looks_secret("x-auth"));
+    }
+
+    #[test]
+    fn path_string_supports_array_index() {
+        let mut value = json!({
+            "headers": [
+                { "Authorization": "" },
+                { "Accept": "application/json" }
+            ],
+            "args": ["--token", ""]
+        });
+        set_path_string(&mut value, "headers[0].Authorization", "Bearer secret");
+        set_path_string(&mut value, "args[1]", "tok-value");
+        assert_eq!(
+            get_path_string(&value, "headers[0].Authorization").as_deref(),
+            Some("Bearer secret")
+        );
+        assert_eq!(
+            get_path_string(&value, "args[1]").as_deref(),
+            Some("tok-value")
+        );
+        assert_eq!(value["headers"][0]["Authorization"], "Bearer secret");
+        assert_eq!(value["args"][1], "tok-value");
+    }
+
+    #[test]
+    fn extract_secrets_redacts_args_flags_and_url_userinfo() {
+        let def = json!({
+            "command": "npx",
+            "args": [
+                "--token",
+                "secret-tok",
+                "-H",
+                "Authorization: Bearer abc",
+                "--api-key=xyz",
+                "https://user:pass@host/path"
+            ],
+            "url": "https://alice:s3cret@example.com/mcp",
+            "author": "keep-me",
+            "env": { "DEBUG": "1" }
+        });
+        let (clean, keys, secrets) = extract_secrets(&def);
+        assert_eq!(clean["author"], "keep-me");
+        assert!(keys.iter().any(|k| k == "args[1]"));
+        assert!(keys.iter().any(|k| k == "args[3]"));
+        assert!(keys.iter().any(|k| k == "args[4]"));
+        assert!(keys.iter().any(|k| k == "args[5]"));
+        assert!(keys.iter().any(|k| k == "url"));
+        assert!(!keys.iter().any(|k| k == "author"));
+        assert_eq!(secrets["args[1]"], "secret-tok");
+        assert_eq!(clean["args"][1], "");
+        assert_eq!(clean["url"], "");
+        assert_eq!(secrets["url"], "https://alice:s3cret@example.com/mcp");
+    }
+
+    #[test]
+    fn copy_does_not_clobber_library_credential() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        let claude_cfg = home.join(".claude.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{ "svc": { "command": "npx", "env": { "API_TOKEN": "from-client" } } }"#,
+        );
+        write_mcp_json(&claude_cfg, "{}");
+        for (id, name, path) in [
+            ("cursor", "Cursor", &cursor_cfg),
+            ("claude", "Claude Code", &claude_cfg),
+        ] {
+            register_mcp_client(
+                &paths,
+                McpClientRegistration {
+                    id: id.into(),
+                    display_name: name.into(),
+                    config_path: path.to_string_lossy().into_owned(),
+                    format: "json".into(),
+                    writable: true,
+                },
+            )
+            .unwrap();
+        }
+
+        let mut creds = MemoryCredentials::new();
+        creds
+            .set_password(
+                &mcp_secret_account_key("svc", "env.API_TOKEN"),
+                "from-library",
+            )
+            .unwrap();
+
+        copy_mcp(
+            &paths,
+            &mut creds,
+            "cursor",
+            &["svc".into()],
+            "claude",
+        )
+        .unwrap();
+
+        assert_eq!(
+            creds
+                .get_password(&mcp_secret_account_key("svc", "env.API_TOKEN"))
+                .unwrap()
+                .as_deref(),
+            Some("from-library")
+        );
+        assert_eq!(
+            read_client_servers(&claude_cfg.to_string_lossy(), "json").unwrap()["svc"]["env"]
+                ["API_TOKEN"],
+            Value::String("from-client".into())
+        );
+    }
+
+    #[test]
+    fn delete_with_credentials_purges_library_secrets() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{ "svc": { "command": "npx", "env": { "API_TOKEN": "tok" } } }"#,
+        );
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let mut creds = MemoryCredentials::new();
+        import_mcp(
+            &paths,
+            &mut creds,
+            "cursor",
+            "svc",
+            &["cursor".into()],
+        )
+        .unwrap();
+        assert!(creds
+            .get_password(&mcp_secret_account_key("svc", "env.API_TOKEN"))
+            .unwrap()
+            .is_some());
+
+        delete_mcp_from_client_with_credentials(
+            &paths,
+            &mut creds,
+            "cursor",
+            &["svc".into()],
+            true,
+        )
+        .unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        assert!(load_library_body(&library, "svc").unwrap().is_none());
+        assert!(creds
+            .get_password(&mcp_secret_account_key("svc", "env.API_TOKEN"))
+            .unwrap()
+            .is_none());
     }
 }

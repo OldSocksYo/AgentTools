@@ -689,10 +689,9 @@ export default function SkillsPage({
     setPendingTargetPick(null);
     setBusy(true);
     try {
-      const command = mode === "copy" ? "copy_skills" : "migrate_skills";
       for (let i = 0; i < targets.length; i += 1) {
         const target = targets[i];
-        const result = await invoke<CopySkillsResult>(command, {
+        const result = await invoke<CopySkillsResult>("copy_skills", {
           sourceSlot: selectedSlot.path,
           skillNames,
           targetSlot: target.slotPath,
@@ -704,6 +703,10 @@ export default function SkillsPage({
             targetLabel: target.agent.displayName,
             skillNames,
             needsConfirm: result.needsConfirm,
+            remainingTargets: targets.slice(i + 1).map((t) => ({
+              slotPath: t.slotPath,
+              label: t.agent.displayName,
+            })),
           });
           setCopyDiffSkill(result.needsConfirm[0] ?? null);
           setCopyDiffPath(null);
@@ -711,6 +714,13 @@ export default function SkillsPage({
           onError(null);
           return;
         }
+      }
+      if (mode === "migrate") {
+        await invoke("delete_slot_skills", {
+          slotPath: selectedSlot.path,
+          skillNames,
+          alsoDeleteLibrary: false,
+        });
       }
       setPendingTransfer(null);
       setCheckedSkills({});
@@ -730,27 +740,49 @@ export default function SkillsPage({
     }
     setBusy(true);
     try {
+      const overwriteNames =
+        pendingTransfer.mode === "migrate"
+          ? pendingTransfer.skillNames
+          : pendingTransfer.needsConfirm;
       await invoke("copy_skills_overwrite", {
         sourceSlot: selectedSlot.path,
-        skillNames: pendingTransfer.needsConfirm,
+        skillNames: overwriteNames,
         targetSlot: pendingTransfer.targetSlot,
       });
-      if (pendingTransfer.mode === "migrate") {
-        const result = await invoke<CopySkillsResult>("migrate_skills", {
+
+      const remaining = pendingTransfer.remainingTargets;
+      for (let i = 0; i < remaining.length; i += 1) {
+        const target = remaining[i];
+        const result = await invoke<CopySkillsResult>("copy_skills", {
           sourceSlot: selectedSlot.path,
           skillNames: pendingTransfer.skillNames,
-          targetSlot: pendingTransfer.targetSlot,
+          targetSlot: target.slotPath,
         });
         if (result.needsConfirm.length > 0) {
           setPendingTransfer({
-            ...pendingTransfer,
+            mode: pendingTransfer.mode,
+            targetSlot: target.slotPath,
+            targetLabel: target.label,
+            skillNames: pendingTransfer.skillNames,
             needsConfirm: result.needsConfirm,
+            remainingTargets: remaining.slice(i + 1),
           });
           setCopyDiffSkill(result.needsConfirm[0] ?? null);
+          setCopyDiffPath(null);
+          setCopyDiffSides(null);
           onError(null);
           return;
         }
       }
+
+      if (pendingTransfer.mode === "migrate") {
+        await invoke("delete_slot_skills", {
+          slotPath: selectedSlot.path,
+          skillNames: pendingTransfer.skillNames,
+          alsoDeleteLibrary: false,
+        });
+      }
+
       setPendingTransfer(null);
       setCopyDiffSkill(null);
       setCheckedSkills({});

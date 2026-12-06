@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,9 @@ pub trait CredentialStore {
     fn delete_password(&mut self, account_key: &str) -> Result<(), String>;
 }
 
+/// Sentinel returned by HttpWebDav when a PROPFIND walk was only partial.
+pub const LISTING_INCOMPLETE_MSG: &str = "WebDAV directory listing incomplete";
+
 /// One remote listing / transfer seam. Implementations must not be used from unit tests
 /// against a live server — inject [`FakeWebDav`] instead.
 pub trait WebDavRemote {
@@ -48,6 +51,12 @@ pub trait WebDavRemote {
     ) -> Result<String, WebDavRemoteError>;
 
     fn delete(&mut self, relative_path: &str) -> Result<(), WebDavRemoteError>;
+
+    /// Budget units consumed by the most recent trait call. Fakes stay at 1; HTTP
+    /// backends report one unit per real PROPFIND / MKCOL / GET / PUT / DELETE.
+    fn last_budget_cost(&self) -> u32 {
+        1
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +104,9 @@ struct BaselineFile {
 struct BaselineEntry {
     hash: String,
     etag: String,
+    /// Explicit unresolved conflict; old baseline files omit this key.
+    #[serde(default)]
+    conflict: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -213,9 +225,12 @@ fn requests_in_window(log: &RequestLog) -> u32 {
     log.timestamps.len() as u32
 }
 
-fn note_request(log: &mut RequestLog, now: SystemTime) {
+fn note_requests(log: &mut RequestLog, now: SystemTime, count: u32) {
     prune_requests(log, now);
-    log.timestamps.push(unix_secs(now));
+    let t = unix_secs(now);
+    for _ in 0..count {
+        log.timestamps.push(t);
+    }
 }
 
 fn ignored_name(name: &str) -> bool {
@@ -225,11 +240,145 @@ fn ignored_name(name: &str) -> bool {
     )
 }
 
-/// True when the file name is a WebDAV conflict sibling copy.
+fn from_hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Percent-decode a path/href without adding a crate dependency.
+pub fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn path_fence_error(path: &str) -> OpenError {
+    OpenError::SyncNetwork(format!("非法 WebDAV 路径，已拒绝：{path}"))
+}
+
+/// Reject empty / dotted / absolute / drive / UNC / backslash relative paths.
+pub fn validate_library_relative_path(path: &str) -> Result<(), OpenError> {
+    let path = percent_decode_path(path);
+    if path.is_empty() {
+        return Err(path_fence_error(&path));
+    }
+    if path.contains('\\') {
+        return Err(path_fence_error(&path));
+    }
+    if path.starts_with('/') || path.starts_with("//") || path.starts_with("\\\\") {
+        return Err(path_fence_error(&path));
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return Err(path_fence_error(&path));
+    }
+    for segment in path.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(path_fence_error(&path));
+        }
+    }
+    Ok(())
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn path_inside_root(candidate: &Path, root: &Path) -> bool {
+    let cand = lexical_normalize(candidate);
+    let root = lexical_normalize(root);
+    cand.starts_with(&root)
+}
+
+/// Validate `relative`, join under `library`, and require the result stays inside the library.
+pub fn resolve_within_library(library: &Path, relative: &str) -> Result<PathBuf, OpenError> {
+    validate_library_relative_path(relative)?;
+    let decoded = percent_decode_path(relative);
+    let joined = library.join(&decoded);
+    if joined.exists() {
+        let lib_canon = fs::canonicalize(library).map_err(|e| {
+            OpenError::SyncNetwork(format!("无法解析库路径：{e}"))
+        })?;
+        let file_canon = fs::canonicalize(&joined).map_err(|e| {
+            OpenError::SyncNetwork(format!("无法解析路径 {decoded}：{e}"))
+        })?;
+        if !file_canon.starts_with(&lib_canon) {
+            return Err(path_fence_error(&decoded));
+        }
+    } else {
+        let lib_base = if library.exists() {
+            fs::canonicalize(library).unwrap_or_else(|_| lexical_normalize(library))
+        } else {
+            lexical_normalize(library)
+        };
+        let normalized = if library.exists() {
+            // Join against the canonical library root when available.
+            lib_base.join(Path::new(&decoded))
+        } else {
+            lexical_normalize(&joined)
+        };
+        let normalized = lexical_normalize(&normalized);
+        if !path_inside_root(&normalized, &lib_base) {
+            return Err(path_fence_error(&decoded));
+        }
+    }
+    Ok(joined)
+}
+
+fn queued_op_path(op: &QueuedOp) -> &str {
+    match op {
+        QueuedOp::Upload { path }
+        | QueuedOp::Download { path }
+        | QueuedOp::DeleteRemote { path }
+        | QueuedOp::DeleteLocal { path }
+        | QueuedOp::ConflictFromRemote { path } => path,
+    }
+}
+
+fn validate_queue_ops(library: &Path, ops: &[QueuedOp]) -> Result<(), OpenError> {
+    for op in ops {
+        resolve_within_library(library, queued_op_path(op))?;
+    }
+    Ok(())
+}
+
+fn is_listing_incomplete_error(msg: &str) -> bool {
+    msg == LISTING_INCOMPLETE_MSG
+}
+
+/// True when the file name is a WebDAV conflict sibling copy
+/// (`{stem}.conflict-{machine}-{time}` plus optional extension).
 pub fn is_conflict_copy_name(file_name: &str) -> bool {
-    file_name
-        .split('.')
-        .any(|part| part.starts_with("conflict-"))
+    file_name.split('.').any(|part| {
+        part.strip_prefix("conflict-")
+            .is_some_and(|rest| rest.contains('-'))
+    })
 }
 
 /// Insert `.conflict-<machine>-<local-time>` before the extension.
@@ -285,7 +434,11 @@ fn scan_local_files(library: &Path) -> Result<BTreeMap<String, String>, OpenErro
     if !library.is_dir() {
         return Ok(out);
     }
-    scan_dir(library, library, &mut out)?;
+    let mut visited = BTreeSet::new();
+    if let Ok(root) = fs::canonicalize(library) {
+        visited.insert(root);
+    }
+    scan_dir(library, library, &mut out, &mut visited)?;
     Ok(out)
 }
 
@@ -293,7 +446,9 @@ fn scan_dir(
     library: &Path,
     dir: &Path,
     out: &mut BTreeMap<String, String>,
+    visited: &mut BTreeSet<PathBuf>,
 ) -> Result<(), OpenError> {
+    let lib_root = fs::canonicalize(library).unwrap_or_else(|_| lexical_normalize(library));
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -304,11 +459,47 @@ fn scan_dir(
         if ignored_name(name) {
             continue;
         }
-        if path.is_dir() {
-            scan_dir(library, &path, out)?;
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let file_type = meta.file_type();
+
+        if file_type.is_symlink() {
+            let target = match fs::canonicalize(&path) {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            if !target.starts_with(&lib_root) {
+                continue;
+            }
+            if !visited.insert(target.clone()) {
+                continue;
+            }
+            if target.is_dir() {
+                scan_dir(library, &path, out, visited)?;
+            } else if target.is_file() {
+                if is_conflict_copy_name(name) {
+                    continue;
+                }
+                let rel = path.strip_prefix(library).map_err(|e| {
+                    OpenError::Io(std::io::Error::new(std::io::ErrorKind::Other, e))
+                })?;
+                out.insert(rel_to_string(rel), hash_file(&path)?);
+            }
             continue;
         }
-        if !path.is_file() {
+
+        if file_type.is_dir() {
+            if let Ok(real) = fs::canonicalize(&path) {
+                if !visited.insert(real) {
+                    continue;
+                }
+            }
+            scan_dir(library, &path, out, visited)?;
+            continue;
+        }
+        if !file_type.is_file() {
             continue;
         }
         if is_conflict_copy_name(name) {
@@ -359,15 +550,24 @@ fn collect_conflicts(library: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Resu
     Ok(())
 }
 
-fn status_with_conflicts(library: &Path, otherwise: SyncStatus) -> Result<SyncStatus, OpenError> {
-    if !list_conflict_copies(library)?.is_empty() {
+fn baseline_has_conflict(baseline: &BaselineFile) -> bool {
+    baseline.files.values().any(|e| e.conflict)
+}
+
+fn status_with_conflicts(
+    library: &Path,
+    baseline: &BaselineFile,
+    otherwise: SyncStatus,
+) -> Result<SyncStatus, OpenError> {
+    if baseline_has_conflict(baseline) || !list_conflict_copies(library)?.is_empty() {
         Ok(SyncStatus::Conflict)
     } else {
         Ok(otherwise)
     }
 }
 
-/// Fetch every page until a short page. Any page error → incomplete (no deletes).
+/// Fetch every page until a short page.
+/// Real listing failures return Err. The incomplete-listing sentinel keeps deletes off.
 fn list_all_remote(
     remote: &mut dyn WebDavRemote,
     config_dir: &Path,
@@ -384,20 +584,42 @@ fn list_all_remote(
             save_request_log(config_dir, request_log)?;
             return Ok((map, false, true));
         }
-        note_request(request_log, now);
-        save_request_log(config_dir, request_log)?;
 
         let page = match remote.list_page(token.as_deref()) {
             Ok(page) => page,
             Err(WebDavRemoteError::RateLimited) => {
+                let cost = remote.last_budget_cost();
+                if cost > 0 {
+                    note_requests(request_log, now, cost);
+                    save_request_log(config_dir, request_log)?;
+                }
                 return Ok((map, false, true));
             }
-            Err(WebDavRemoteError::Other(_)) => {
+            Err(WebDavRemoteError::Other(msg)) if is_listing_incomplete_error(&msg) => {
+                let cost = remote.last_budget_cost();
+                if cost > 0 {
+                    note_requests(request_log, now, cost);
+                    save_request_log(config_dir, request_log)?;
+                }
                 return Ok((map, false, false));
             }
+            Err(e) => {
+                let cost = remote.last_budget_cost();
+                if cost > 0 {
+                    note_requests(request_log, now, cost);
+                    save_request_log(config_dir, request_log)?;
+                }
+                return Err(e.into());
+            }
         };
+        let cost = remote.last_budget_cost();
+        if cost > 0 {
+            note_requests(request_log, now, cost);
+            save_request_log(config_dir, request_log)?;
+        }
         let page_len = page.entries.len();
         for entry in page.entries {
+            validate_library_relative_path(&entry.relative_path)?;
             map.insert(entry.relative_path, entry.etag);
         }
         match page.next_token {
@@ -431,6 +653,11 @@ fn decide_ops(
         let local_hash = local.get(&key);
         let remote_etag = remote.get(&key);
         let base = baseline.files.get(&key);
+
+        // Unresolved conflict: stay flagged, do not transfer or write another sibling.
+        if base.is_some_and(|b| b.conflict) {
+            continue;
+        }
 
         match (local_hash, remote_etag, base) {
             // Unchanged on both sides.
@@ -547,10 +774,41 @@ impl BudgetGate {
         Ok(true)
     }
 
-    fn after_request(&self, log: &mut RequestLog, config_dir: &Path, now: SystemTime) -> Result<(), OpenError> {
-        note_request(log, now);
+    fn after_request(
+        &self,
+        log: &mut RequestLog,
+        config_dir: &Path,
+        now: SystemTime,
+        cost: u32,
+    ) -> Result<(), OpenError> {
+        if cost > 0 {
+            note_requests(log, now, cost);
+        }
         save_request_log(config_dir, log)
     }
+}
+
+fn mark_conflict_baseline(
+    baseline: &mut BaselineFile,
+    path: &str,
+    abs: &Path,
+) -> Result<(), OpenError> {
+    let prev = baseline.files.get(path).cloned();
+    let hash = match &prev {
+        Some(p) if !p.hash.is_empty() => p.hash.clone(),
+        _ if abs.is_file() => hash_file(abs)?,
+        _ => String::new(),
+    };
+    let etag = prev.map(|p| p.etag).unwrap_or_default();
+    baseline.files.insert(
+        path.to_string(),
+        BaselineEntry {
+            hash,
+            etag,
+            conflict: true,
+        },
+    );
+    Ok(())
 }
 
 fn execute_queue(
@@ -568,7 +826,12 @@ fn execute_queue(
         tier: profile.webdav_tier,
     };
 
+    validate_queue_ops(library, &queue.iter().cloned().collect::<Vec<_>>())?;
+
     while let Some(op) = queue.front().cloned() {
+        // Re-check every op so a poisoned queue entry never runs.
+        let abs = resolve_within_library(library, queued_op_path(&op))?;
+
         let needs_remote = !matches!(op, QueuedOp::DeleteLocal { .. });
         if needs_remote && !gate.before_request(request_log, config_dir, now)? {
             save_queue(
@@ -578,22 +841,27 @@ fn execute_queue(
                 },
             )?;
             save_baseline(config_dir, baseline)?;
-            return status_with_conflicts(library, SyncStatus::RateLimited);
+            return status_with_conflicts(library, baseline, SyncStatus::RateLimited);
         }
 
         let result = match &op {
             QueuedOp::Upload { path } => {
-                let abs = library.join(path);
                 let bytes = fs::read(&abs)?;
                 let hash = file_hash(&bytes);
                 match remote.upload(path, &bytes) {
                     Ok(etag) => {
-                        gate.after_request(request_log, config_dir, now)?;
+                        gate.after_request(
+                            request_log,
+                            config_dir,
+                            now,
+                            remote.last_budget_cost(),
+                        )?;
                         baseline.files.insert(
                             path.clone(),
                             BaselineEntry {
                                 hash,
                                 etag,
+                                conflict: false,
                             },
                         );
                         Ok(())
@@ -604,14 +872,22 @@ fn execute_queue(
             }
             QueuedOp::Download { path } => match remote.download(path) {
                 Ok(RemoteBytes { bytes, etag }) => {
-                    gate.after_request(request_log, config_dir, now)?;
-                    let abs = library.join(path);
+                    gate.after_request(
+                        request_log,
+                        config_dir,
+                        now,
+                        remote.last_budget_cost(),
+                    )?;
                     ensure_parent(&abs)?;
                     fs::write(&abs, &bytes)?;
                     let hash = file_hash(&bytes);
                     baseline.files.insert(
                         path.clone(),
-                        BaselineEntry { hash, etag },
+                        BaselineEntry {
+                            hash,
+                            etag,
+                            conflict: false,
+                        },
                     );
                     Ok(())
                 }
@@ -620,7 +896,12 @@ fn execute_queue(
             },
             QueuedOp::DeleteRemote { path } => match remote.delete(path) {
                 Ok(()) => {
-                    gate.after_request(request_log, config_dir, now)?;
+                    gate.after_request(
+                        request_log,
+                        config_dir,
+                        now,
+                        remote.last_budget_cost(),
+                    )?;
                     baseline.files.remove(path);
                     Ok(())
                 }
@@ -629,7 +910,6 @@ fn execute_queue(
             },
             QueuedOp::DeleteLocal { path } => {
                 // Local delete does not consume a remote request budget.
-                let abs = library.join(path);
                 if abs.is_file() {
                     fs::remove_file(&abs)?;
                 }
@@ -638,48 +918,32 @@ fn execute_queue(
             }
             QueuedOp::ConflictFromRemote { path } => {
                 // Prefer remote bytes when available; if remote is gone, copy local.
-                let abs = library.join(path);
                 let conflict = conflict_copy_path(&abs, &profile.machine_name, local_time_label);
                 match remote.download(path) {
-                    Ok(RemoteBytes { bytes, etag }) => {
-                        gate.after_request(request_log, config_dir, now)?;
+                    Ok(RemoteBytes { bytes, .. }) => {
+                        gate.after_request(
+                            request_log,
+                            config_dir,
+                            now,
+                            remote.last_budget_cost(),
+                        )?;
                         ensure_parent(&conflict)?;
                         fs::write(&conflict, &bytes)?;
-                        if abs.is_file() {
-                            let hash = hash_file(&abs)?;
-                            baseline.files.insert(
-                                path.clone(),
-                                BaselineEntry {
-                                    hash,
-                                    etag,
-                                },
-                            );
-                        } else {
-                            // Local gone — keep remote baseline so we do not delete remote.
-                            baseline.files.insert(
-                                path.clone(),
-                                BaselineEntry {
-                                    hash: file_hash(&bytes),
-                                    etag,
-                                },
-                            );
-                        }
+                        mark_conflict_baseline(baseline, path, &abs)?;
                         Ok(())
                     }
                     Err(WebDavRemoteError::RateLimited) => Err(WebDavRemoteError::RateLimited),
                     Err(WebDavRemoteError::Other(_)) if abs.is_file() => {
                         // Remote missing / error but local exists: sibling copy from local.
-                        gate.after_request(request_log, config_dir, now)?;
+                        gate.after_request(
+                            request_log,
+                            config_dir,
+                            now,
+                            remote.last_budget_cost(),
+                        )?;
                         ensure_parent(&conflict)?;
                         fs::copy(&abs, &conflict)?;
-                        let hash = hash_file(&abs)?;
-                        baseline.files.insert(
-                            path.clone(),
-                            BaselineEntry {
-                                hash,
-                                etag: String::new(),
-                            },
-                        );
+                        mark_conflict_baseline(baseline, path, &abs)?;
                         Ok(())
                     }
                     Err(e) => Err(e),
@@ -706,7 +970,7 @@ fn execute_queue(
                     },
                 )?;
                 save_baseline(config_dir, baseline)?;
-                return status_with_conflicts(library, SyncStatus::RateLimited);
+                return status_with_conflicts(library, baseline, SyncStatus::RateLimited);
             }
             Err(e) => return Err(e.into()),
         }
@@ -714,7 +978,7 @@ fn execute_queue(
 
     save_queue(config_dir, &QueueFile { ops: Vec::new() })?;
     save_baseline(config_dir, baseline)?;
-    status_with_conflicts(library, SyncStatus::Aligned)
+    status_with_conflicts(library, baseline, SyncStatus::Aligned)
 }
 
 /// Open or idle WebDAV reconcile through an injected remote + credential store.
@@ -736,10 +1000,11 @@ pub fn run_webdav_sync(
     }
 
     let library = PathBuf::from(&prepared.library_path);
+    let mut baseline = load_baseline(&paths.config_dir)?;
 
     if profile.webdav_url.trim().is_empty() || profile.webdav_username.trim().is_empty() {
         return Ok(GitSyncOutcome {
-            status: status_with_conflicts(&library, SyncStatus::Offline)?,
+            status: status_with_conflicts(&library, &baseline, SyncStatus::Offline)?,
             explanation: Some("未配置 WebDAV 地址或账号。".into()),
             conflict_paths: list_conflict_copies(&library)?,
         });
@@ -752,14 +1017,14 @@ pub fn run_webdav_sync(
         }
         Ok(_) => {
             return Ok(GitSyncOutcome {
-                status: status_with_conflicts(&library, SyncStatus::Offline)?,
+                status: status_with_conflicts(&library, &baseline, SyncStatus::Offline)?,
                 explanation: Some("未保存 WebDAV 密码。".into()),
                 conflict_paths: list_conflict_copies(&library)?,
             });
         }
         Err(e) => {
             return Ok(GitSyncOutcome {
-                status: status_with_conflicts(&library, SyncStatus::Offline)?,
+                status: status_with_conflicts(&library, &baseline, SyncStatus::Offline)?,
                 explanation: Some(e),
                 conflict_paths: list_conflict_copies(&library)?,
             });
@@ -772,9 +1037,8 @@ pub fn run_webdav_sync(
 
     // Resume existing queue first (breakpoint).
     let existing_queue = load_queue(&paths.config_dir)?;
-    let mut baseline = load_baseline(&paths.config_dir)?;
-
     if !existing_queue.ops.is_empty() {
+        validate_queue_ops(&library, &existing_queue.ops)?;
         let mut queue: VecDeque<_> = existing_queue.ops.into();
         let status = execute_queue(
             &library,
@@ -807,7 +1071,7 @@ pub fn run_webdav_sync(
     if paused && remote_map.is_empty() {
         // Could not list anything due to rate limit.
         return Ok(GitSyncOutcome {
-            status: status_with_conflicts(&library, SyncStatus::RateLimited)?,
+            status: status_with_conflicts(&library, &baseline, SyncStatus::RateLimited)?,
             explanation: None,
             conflict_paths: list_conflict_copies(&library)?,
         });
@@ -815,6 +1079,7 @@ pub fn run_webdav_sync(
 
     let local_map = scan_local_files(&library)?;
     let ops = decide_ops(&local_map, &remote_map, &baseline, listing_complete);
+    validate_queue_ops(&library, &ops)?;
 
     // Drop baseline entries for paths gone on both sides — only after a complete listing.
     if listing_complete {
@@ -841,7 +1106,7 @@ pub fn run_webdav_sync(
         // Listing hit rate limit mid-way: keep planned non-delete ops only.
         // decide_ops already omitted deletes when listing_complete=false.
         return Ok(GitSyncOutcome {
-            status: status_with_conflicts(&library, SyncStatus::RateLimited)?,
+            status: status_with_conflicts(&library, &baseline, SyncStatus::RateLimited)?,
             explanation: None,
             conflict_paths: list_conflict_copies(&library)?,
         });
@@ -877,6 +1142,12 @@ pub fn save_webdav_settings(
     credentials: &mut dyn CredentialStore,
 ) -> Result<crate::sync::SyncSettingsView, OpenError> {
     let _ = prepare(paths)?;
+    let url = url.trim().to_string();
+    if !url.to_ascii_lowercase().starts_with("https://") {
+        return Err(OpenError::ProfileWrite(
+            "WebDAV 地址必须使用 https://。".into(),
+        ));
+    }
     let mut profile = load_profile(&paths.config_dir)?;
     let old_key = webdav_credential_key(&profile);
     profile.webdav_url = url;
@@ -934,8 +1205,10 @@ pub struct FakeWebDav {
     /// path → (bytes, etag)
     pub files: BTreeMap<String, (Vec<u8>, String)>,
     pub page_size: usize,
-    /// When set, the Nth list_page call (0-based) fails with Other.
+    /// When set, the Nth list_page call (0-based) fails with a real Other error.
     pub fail_list_page: Option<usize>,
+    /// When true, the first list_page returns the incomplete-listing sentinel.
+    pub incomplete_listing: bool,
     pub list_calls: usize,
     /// Fail the next upload/download/delete with RateLimited when true.
     pub next_rate_limited: bool,
@@ -949,6 +1222,7 @@ impl Default for FakeWebDav {
             files: BTreeMap::new(),
             page_size: WEBDAV_PAGE_SIZE,
             fail_list_page: None,
+            incomplete_listing: false,
             list_calls: 0,
             next_rate_limited: false,
             ops: Vec::new(),
@@ -991,6 +1265,11 @@ impl WebDavRemote for FakeWebDav {
     ) -> Result<ListPage, WebDavRemoteError> {
         if self.take_rate_limit() {
             return Err(WebDavRemoteError::RateLimited);
+        }
+        if self.incomplete_listing && self.list_calls == 0 {
+            self.list_calls += 1;
+            self.ops.push("list_incomplete".into());
+            return Err(WebDavRemoteError::Other(LISTING_INCOMPLETE_MSG.into()));
         }
         if self.fail_list_page == Some(self.list_calls) {
             self.list_calls += 1;
@@ -1103,6 +1382,7 @@ mod tests {
                 BaselineEntry {
                     hash: (*hash).into(),
                     etag: (*etag).into(),
+                    conflict: false,
                 },
             );
         }
@@ -1360,7 +1640,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(again.status, SyncStatus::Conflict);
+        // One conflict sibling from the first sync; later syncs must not add another.
+        assert_eq!(list_conflict_copies(&library).unwrap().len(), 1);
         fs::remove_file(&conflicts[0]).unwrap();
+        remote.ops.clear();
         let cleared = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1369,7 +1652,11 @@ mod tests {
             "2026-11-28 13:10:00",
         )
         .unwrap();
-        assert_ne!(cleared.status, SyncStatus::Conflict);
+        // Deleting the sibling is not resolution; baseline conflict flag keeps status.
+        assert_eq!(cleared.status, SyncStatus::Conflict);
+        assert!(list_conflict_copies(&library).unwrap().is_empty());
+        assert!(!remote.ops.iter().any(|o| o.starts_with("upload:")));
+        assert!(!remote.ops.iter().any(|o| o.starts_with("download:")));
     }
 
 
@@ -1392,7 +1679,7 @@ mod tests {
         );
         let mut remote = FakeWebDav::new()
             .with_file("skills/stale-remote.md", b"x\n", "x1");
-        remote.fail_list_page = Some(0);
+        remote.incomplete_listing = true;
         let outcome = run_webdav_sync(
             &paths,
             &mut remote,
@@ -1409,7 +1696,7 @@ mod tests {
         assert!(skills.join("should-stay.md").is_file());
         let _ = outcome;
         // Re-run with working list: also verify upload of fresh happened or can happen.
-        remote.fail_list_page = None;
+        remote.incomplete_listing = false;
         remote.list_calls = 0;
         // Put fresh on remote empty side — first run may not have uploaded if list failed before plan.
         // Actually when list fails we still scan local and decide with empty remote_map + incomplete.
@@ -1431,6 +1718,107 @@ mod tests {
                         || remote2.files.contains_key("skills/fresh.md")
                 }
         );
+    }
+
+    #[test]
+    fn real_listing_failure_aborts_without_planning() {
+        let (_c, _p, paths) = temp_paths();
+        let mut creds = MemoryCredentials::new();
+        let library = setup_webdav(&paths, &mut creds);
+        let skills = library.join("skills");
+        fs::create_dir_all(&skills).unwrap();
+        fs::write(skills.join("fresh.md"), "up\n").unwrap();
+        let mut remote = FakeWebDav::new();
+        remote.fail_list_page = Some(0);
+        let err = run_webdav_sync(
+            &paths,
+            &mut remote,
+            &creds,
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1000),
+            "2026-11-28 12:00:00",
+        )
+        .expect_err("real list failure must abort");
+        assert!(err.to_string().contains("list page failed"));
+        assert!(!remote.ops.iter().any(|o| o.starts_with("upload:")));
+        assert!(load_queue(&paths.config_dir).unwrap().ops.is_empty());
+        let _ = library;
+    }
+
+    #[test]
+    fn rejects_non_https_webdav_url() {
+        let (_c, _p, paths) = temp_paths();
+        let _ = crate::open_app(&paths).unwrap();
+        let mut creds = MemoryCredentials::new();
+        let err = save_webdav_settings(
+            &paths,
+            "http://dav.example/".into(),
+            "alice".into(),
+            WebDavTier::Free,
+            Some("secret".into()),
+            &mut creds,
+        )
+        .expect_err("http must be rejected");
+        assert!(err.to_string().contains("https://"));
+    }
+
+    #[test]
+    fn path_fence_rejects_traversal_and_absolute() {
+        assert!(validate_library_relative_path("skills/a.md").is_ok());
+        assert!(validate_library_relative_path("../outside.md").is_err());
+        assert!(validate_library_relative_path("skills/../outside.md").is_err());
+        assert!(validate_library_relative_path("skills//a.md").is_err());
+        assert!(validate_library_relative_path("skills/./a.md").is_err());
+        assert!(validate_library_relative_path("").is_err());
+        assert!(validate_library_relative_path("/abs.md").is_err());
+        assert!(validate_library_relative_path("C:/abs.md").is_err());
+        assert!(validate_library_relative_path("skills\\a.md").is_err());
+        assert!(validate_library_relative_path("%2e%2e/secret.md").is_err());
+        assert!(validate_library_relative_path("skills/%2e%2e/x.md").is_err());
+    }
+
+    #[test]
+    fn conflict_copy_name_requires_machine_time_form() {
+        assert!(is_conflict_copy_name(
+            "note.conflict-box-2026-11-28-13-00-00.md"
+        ));
+        assert!(is_conflict_copy_name(
+            "file.conflict-machine-2026-01-01"
+        ));
+        assert!(!is_conflict_copy_name("conflict-notes.md"));
+        assert!(!is_conflict_copy_name("notes.md"));
+    }
+
+    #[test]
+    fn poisoned_queue_path_is_not_executed() {
+        let (_c, _p, paths) = temp_paths();
+        let mut creds = MemoryCredentials::new();
+        let library = setup_webdav(&paths, &mut creds);
+        let outside = library
+            .parent()
+            .unwrap()
+            .join("outside-poisoned.md");
+        fs::write(&outside, b"secret\n").unwrap();
+        save_queue(
+            &paths.config_dir,
+            &QueueFile {
+                ops: vec![QueuedOp::DeleteLocal {
+                    path: "../outside-poisoned.md".into(),
+                }],
+            },
+        )
+        .unwrap();
+        let mut remote = FakeWebDav::new();
+        let err = run_webdav_sync(
+            &paths,
+            &mut remote,
+            &creds,
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1000),
+            "2026-11-28 12:00:00",
+        )
+        .expect_err("poisoned queue must fail");
+        assert!(err.to_string().contains("非法"));
+        assert!(outside.is_file());
+        assert_eq!(fs::read(&outside).unwrap(), b"secret\n");
     }
 
     #[test]

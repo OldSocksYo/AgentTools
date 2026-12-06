@@ -66,12 +66,19 @@ export type CopySkillsResult = {
   needsConfirm: string[];
 };
 
+export type PendingTransferTarget = {
+  slotPath: string;
+  label: string;
+};
+
 export type PendingTransfer = {
   mode: "copy" | "migrate";
   targetSlot: string;
   targetLabel: string;
   skillNames: string[];
   needsConfirm: string[];
+  /** Targets not yet copied; source is deleted only after these finish (migrate). */
+  remainingTargets: PendingTransferTarget[];
 };
 
 export type DeleteSkillsPreview = {

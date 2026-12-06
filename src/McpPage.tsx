@@ -268,16 +268,18 @@ export default function McpPage({
     if (!selectedClient || busy || serverNames.length === 0 || targetClientIds.length === 0) {
       return;
     }
-    const targets = otherTargets.filter((t) => targetClientIds.includes(t.client.id));
+    const targets = targetClientIds
+      .map((id) => otherTargets.find((t) => t.client.id === id))
+      .filter((t): t is OtherMcpTarget => t != null);
     if (targets.length === 0) {
       onError("请先选择目标客户端");
       return;
     }
     setPendingTargetPick(null);
     await runBusy(async () => {
-      const command = mode === "copy" ? "copy_mcp" : "migrate_mcp";
-      for (const target of targets) {
-        const result = await invoke<CopyMcpResult>(command, {
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        const result = await invoke<CopyMcpResult>("copy_mcp", {
           sourceClientId: selectedClient.id,
           serverNames,
           targetClientId: target.client.id,
@@ -289,9 +291,20 @@ export default function McpPage({
             targetLabel: target.client.displayName,
             serverNames,
             needsConfirm: result.needsConfirm,
+            remainingTargetIds:
+              mode === "migrate"
+                ? targets.slice(i + 1).map((t) => t.client.id)
+                : [],
           });
           return;
         }
+      }
+      if (mode === "migrate") {
+        await invoke("delete_mcp_from_client", {
+          clientId: selectedClient.id,
+          serverNames,
+          alsoDeleteLibrary: false,
+        });
       }
       setChecked({});
       await refresh(nameQuery);
@@ -637,18 +650,49 @@ export default function McpPage({
                 serverNames: pendingTransfer.needsConfirm,
                 targetClientId: pendingTransfer.targetClientId,
               });
-            } else {
-              await invoke("copy_mcp_overwrite", {
-                sourceClientId: selectedClient.id,
-                serverNames: pendingTransfer.needsConfirm,
-                targetClientId: pendingTransfer.targetClientId,
-              });
-              await invoke("delete_mcp_from_client", {
-                clientId: selectedClient.id,
-                serverNames: pendingTransfer.needsConfirm,
-                alsoDeleteLibrary: false,
-              });
+              setPendingTransfer(null);
+              setChecked({});
+              await refresh(nameQuery);
+              return;
             }
+
+            // Migrate: overwrite the full transfer list on the current target, then
+            // continue copy_mcp for remaining targets. Delete source only at the end.
+            await invoke("copy_mcp_overwrite", {
+              sourceClientId: selectedClient.id,
+              serverNames: pendingTransfer.serverNames,
+              targetClientId: pendingTransfer.targetClientId,
+            });
+
+            const remaining = pendingTransfer.remainingTargetIds;
+            for (let i = 0; i < remaining.length; i++) {
+              const targetId = remaining[i];
+              const result = await invoke<CopyMcpResult>("copy_mcp", {
+                sourceClientId: selectedClient.id,
+                serverNames: pendingTransfer.serverNames,
+                targetClientId: targetId,
+              });
+              if (result.needsConfirm.length > 0) {
+                const label =
+                  page?.clients.find((c) => c.id === targetId)?.displayName ?? targetId;
+                setPendingTransfer({
+                  mode: "migrate",
+                  targetClientId: targetId,
+                  targetLabel: label,
+                  serverNames: pendingTransfer.serverNames,
+                  needsConfirm: result.needsConfirm,
+                  remainingTargetIds: remaining.slice(i + 1),
+                });
+                await refresh(nameQuery);
+                return;
+              }
+            }
+
+            await invoke("delete_mcp_from_client", {
+              clientId: selectedClient.id,
+              serverNames: pendingTransfer.serverNames,
+              alsoDeleteLibrary: false,
+            });
             setPendingTransfer(null);
             setChecked({});
             await refresh(nameQuery);
