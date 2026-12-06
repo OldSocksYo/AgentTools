@@ -23,6 +23,7 @@ export type AgentScan = {
   displayName: string;
   slots: SlotScan[];
   alsoReadsNote: string | null;
+  lockRepair: SkillLockRepairPlan | null;
 };
 
 export type PresetOffer = {
@@ -35,11 +36,15 @@ export type PresetOffer = {
 };
 
 export type SkillLockRepairPlan = {
+  agentId: string;
+  cliAgent: string;
   source: string;
   skillNames: string[];
 };
 
 export type SkillLockRepairResult = {
+  agentId: string;
+  cliAgent: string;
   source: string;
   repaired: string[];
   stillMissing: string[];
@@ -50,7 +55,6 @@ export type SkillLockRepairResult = {
 export type SkillPage = {
   agents: AgentScan[];
   presetOffers: PresetOffer[];
-  lockRepair: SkillLockRepairPlan | null;
 };
 
 export type SelectedSkill = {
