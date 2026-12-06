@@ -1191,6 +1191,8 @@ export default function SkillsPage({
           onDedupe={() => void beginDedupe()}
           canCheckAllUpdates={canCheckAllUpdates}
           onCheckAllUpdates={() => void runCheckUpdates()}
+          canRepairLock={canRepairLock}
+          onRepairLock={() => void runRepairLock()}
           canCheckUpdates={checkedExternalOrUpgradable.length > 0}
           onCheckUpdates={() => void runCheckUpdates(checkedNames)}
           canUpgrade={checkedUpgradable.length > 0}
