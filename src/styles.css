@@ -1817,6 +1817,12 @@ body,
   padding: 1rem 1.05rem 1.05rem;
 }
 
+.modal-card-wide {
+  width: min(52rem, 100%);
+  max-height: min(85vh, 42rem);
+  overflow: auto;
+}
+
 .modal-title {
   margin: 0 0 0.35rem;
   font-size: 1rem;

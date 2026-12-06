@@ -695,13 +695,10 @@ export default function SkillsPage({
     }
     const singleName =
       pendingDelete.skillNames.length === 1 ? pendingDelete.skillNames[0] : null;
-    const singleInLibrary = singleName
-      ? (selectedSlot.groups
-          .flatMap((group) => group.skills)
-          .find((skill) => skill.name === singleName)?.inLibrary ?? false)
-      : false;
     const alsoDeleteLibrary =
-      pendingDelete.alsoDeleteLibrary && singleInLibrary && singleName !== null;
+      pendingDelete.alsoDeleteLibrary &&
+      singleName !== null &&
+      pendingDelete.preview.inLibrary.includes(singleName);
     try {
       await invoke("delete_slot_skills", {
         slotPath: selectedSlot.path,
@@ -1311,17 +1308,85 @@ export default function SkillsPage({
         />
       ) : null}
 
-      {drawerOpen ? (
+      {pendingDelete ? (
+        <DeleteConfirmDialog
+          pendingDelete={pendingDelete}
+          busy={busy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => {
+            if (!busy) {
+              setPendingDelete(null);
+            }
+          }}
+          onToggleAlsoDeleteLibrary={(checked) =>
+            setPendingDelete((prev) =>
+              prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
+            )
+          }
+        />
+      ) : null}
+
+      {pendingTransfer ? (
+        <TransferOverwriteDialog
+          pendingTransfer={pendingTransfer}
+          busy={busy}
+          copyDiffSkill={copyDiffSkill}
+          onSelectCopyDiffSkill={(name) => {
+            setCopyDiffSkill(name);
+            setCopyDiffPath(null);
+            setCopyDiffSides(null);
+          }}
+          copyDiffFiles={copyDiffFiles}
+          copyDiffPath={copyDiffPath}
+          copyDiffSides={copyDiffSides}
+          onOpenCopyDiffFile={(path) => void openCopyDiffFile(path)}
+          onConfirm={() => void confirmCopyOverwrite()}
+          onCancel={() => {
+            if (!busy) {
+              setPendingTransfer(null);
+              setCopyDiffSkill(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {pendingDedupe ? (
+        <DedupeConfirmDialog
+          pending={pendingDedupe}
+          busy={busy}
+          onConfirm={() => void confirmDedupe()}
+          onCancel={() => {
+            if (!busy) {
+              setPendingDedupe(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {pendingUpgradeAdopt ? (
+        <UpgradeAdoptDialog
+          pending={pendingUpgradeAdopt}
+          busy={busy}
+          onConfirm={() => void confirmUpgradeAdopt()}
+          onSkip={() => {
+            if (!busy) {
+              setPendingUpgradeAdopt(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {drawerOpen && selectedSkill ? (
         <div className="drawer-backdrop" role="presentation" onClick={closeDrawer}>
           <aside
             className="skills-drawer"
             role="dialog"
             aria-modal="true"
-            aria-label="Skill 详情"
+            aria-label={selectedSkill.skill.name}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="drawer-header">
-              <h2 className="drawer-title">详情</h2>
+              <h2 className="drawer-title">{selectedSkill.skill.name}</h2>
               <button type="button" className="btn ghost compact" onClick={closeDrawer}>
                 关闭
               </button>
@@ -1342,42 +1407,10 @@ export default function SkillsPage({
               onOverwrite={() => void overwriteSelected()}
               onAdopt={() => void adoptSelected()}
               onUpgrade={() => {
-                if (selectedSkill) {
-                  void runUpgrade([selectedSkill.skill.name]);
-                }
+                void runUpgrade([selectedSkill.skill.name]);
               }}
               cliWarnings={cliWarnings}
               cliMessage={cliMessage}
-              pendingDelete={pendingDelete}
-              onConfirmDelete={() => void confirmDelete()}
-              onCancelDelete={() => setPendingDelete(null)}
-              onToggleAlsoDeleteLibrary={(checked) =>
-                setPendingDelete((prev) =>
-                  prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
-                )
-              }
-              pendingTransfer={pendingTransfer}
-              copyDiffSkill={copyDiffSkill}
-              onSelectCopyDiffSkill={(name) => {
-                setCopyDiffSkill(name);
-                setCopyDiffPath(null);
-                setCopyDiffSides(null);
-              }}
-              copyDiffFiles={copyDiffFiles}
-              copyDiffPath={copyDiffPath}
-              copyDiffSides={copyDiffSides}
-              onOpenCopyDiffFile={(path) => void openCopyDiffFile(path)}
-              onConfirmCopyOverwrite={() => void confirmCopyOverwrite()}
-              onCancelTransfer={() => {
-                setPendingTransfer(null);
-                setCopyDiffSkill(null);
-              }}
-              pendingDedupe={pendingDedupe}
-              onConfirmDedupe={() => void confirmDedupe()}
-              onCancelDedupe={() => setPendingDedupe(null)}
-              pendingUpgradeAdopt={pendingUpgradeAdopt}
-              onConfirmUpgradeAdopt={() => void confirmUpgradeAdopt()}
-              onSkipUpgradeAdopt={() => setPendingUpgradeAdopt(null)}
             />
           </aside>
         </div>

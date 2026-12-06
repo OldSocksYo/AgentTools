@@ -575,6 +575,8 @@ pub struct DeleteSkillsPreview {
     pub last_copy_without_library: Vec<String>,
     /// Named in the slot root `skills-lock.json`.
     pub external: Vec<String>,
+    /// Names that currently have a library body (SKILL.md under library/skills).
+    pub in_library: Vec<String>,
     /// Human-readable notes (includes the external restore warning).
     pub warnings: Vec<String>,
 }
@@ -591,10 +593,14 @@ pub fn preview_delete_slot_skills(
 
     let mut last_copy_without_library = Vec::new();
     let mut external = Vec::new();
+    let mut in_library_names = Vec::new();
     let mut warnings = Vec::new();
 
     for name in &names {
         let in_library = library.join("skills").join(name).join("SKILL.md").is_file();
+        if in_library {
+            in_library_names.push(name.clone());
+        }
         let elsewhere = skill_on_other_registered_slots(&profile, &slot_abs, name);
         if !elsewhere && !in_library {
             last_copy_without_library.push(name.clone());
@@ -613,6 +619,7 @@ pub fn preview_delete_slot_skills(
     Ok(DeleteSkillsPreview {
         last_copy_without_library,
         external,
+        in_library: in_library_names,
         warnings,
     })
 }
@@ -2470,6 +2477,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(preview.last_copy_without_library, vec!["solo".to_string()]);
+        assert!(preview.in_library.is_empty());
         assert!(preview
             .warnings
             .iter()
@@ -2510,6 +2518,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(preview.external, vec!["locked".to_string()]);
+        assert_eq!(preview.in_library, vec!["locked".to_string()]);
         assert!(preview
             .warnings
             .iter()

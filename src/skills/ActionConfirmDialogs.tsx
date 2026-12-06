@@ -9,14 +9,13 @@ import type {
 
 export function DeleteConfirmDialog({
   pendingDelete,
-  selectedSlot,
   busy,
   onConfirm,
   onCancel,
   onToggleAlsoDeleteLibrary,
 }: {
   pendingDelete: PendingDelete;
-  selectedSlot: SlotScan | null;
+  selectedSlot?: SlotScan | null;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -24,11 +23,8 @@ export function DeleteConfirmDialog({
 }) {
   const singleName =
     pendingDelete.skillNames.length === 1 ? pendingDelete.skillNames[0] : null;
-  const singleInLibrary = singleName
-    ? (selectedSlot?.groups
-        .flatMap((group) => group.skills)
-        .find((skill) => skill.name === singleName)?.inLibrary ?? false)
-    : false;
+  const canAlsoDeleteLibrary =
+    singleName !== null && pendingDelete.preview.inLibrary.includes(singleName);
 
   return (
     <div
@@ -55,10 +51,16 @@ export function DeleteConfirmDialog({
               <li key={warning}>{warning}</li>
             ))}
           </ul>
+        ) : canAlsoDeleteLibrary ? (
+          <p className="hint">库里的正文默认保留；若要一并删掉，请勾选下方选项。</p>
         ) : (
-          <p className="hint">库里的正文默认保留，除非下方勾选同时从库删除。</p>
+          <p className="hint">
+            {singleName
+              ? "仅删除当前槽位上的这一份；库里没有同名正文。"
+              : "仅从当前槽位删除所选 skill；库正文不受影响。"}
+          </p>
         )}
-        {singleName && singleInLibrary ? (
+        {canAlsoDeleteLibrary ? (
           <label className="also-delete-library">
             <input
               type="checkbox"

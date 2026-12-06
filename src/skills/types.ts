@@ -102,6 +102,7 @@ export type PendingTransfer = {
 export type DeleteSkillsPreview = {
   lastCopyWithoutLibrary: string[];
   external: string[];
+  inLibrary: string[];
   warnings: string[];
 };
 
