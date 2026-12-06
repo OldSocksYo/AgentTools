@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
+import CheckboxPickDialog from "../ui/CheckboxPickDialog";
 import type { McpClientScan } from "./types";
 
 type Props = {
@@ -18,76 +19,35 @@ export default function McpImportBatchDialog({
   onCancel,
   onConfirm,
 }: Props) {
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    const next: Record<string, boolean> = {};
-    for (const client of clients) {
-      next[client.id] = client.id === defaultClientId;
-    }
-    setPicked(next);
-  }, [clients, defaultClientId, serverNames]);
-
-  const selectedIds = Object.entries(picked)
-    .filter(([, on]) => on)
-    .map(([id]) => id);
+  const items = useMemo(
+    () => clients.map((client) => ({ id: client.id, label: client.displayName })),
+    [clients],
+  );
+  const defaultSelectedIds = useMemo(
+    () => (defaultClientId ? [defaultClientId] : []),
+    [defaultClientId],
+  );
 
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onClick={busy ? undefined : onCancel}
-    >
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mcp-import-batch-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h3 id="mcp-import-batch-title" className="modal-title">
-          批量收入库
-        </h3>
-        <p className="modal-lead">
-          将 {serverNames.length} 个「未入库」MCP 写入库正文，并勾选安装目标客户端（当前客户端默认勾上）。密钥留在本机凭据。
-        </p>
-        {clients.length === 0 ? (
-          <p className="empty">还没有已登记客户端。</p>
-        ) : (
-          <ul className="agent-check-list">
-            {clients.map((client) => (
-              <li key={client.id}>
-                <label className="agent-check">
-                  <input
-                    type="checkbox"
-                    checked={picked[client.id] ?? false}
-                    onChange={(event) =>
-                      setPicked((prev) => ({
-                        ...prev,
-                        [client.id]: event.target.checked,
-                      }))
-                    }
-                  />
-                  <span>{client.displayName}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="modal-actions">
-          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy || selectedIds.length === 0}
-            onClick={() => onConfirm(selectedIds)}
-          >
-            {busy ? "处理中…" : "收入库"}
-          </button>
-        </div>
-      </div>
-    </div>
+    <CheckboxPickDialog
+      titleId="mcp-import-batch-title"
+      title="批量收入库"
+      lead={
+        <>
+          将 {serverNames.length}{" "}
+          个「未入库」MCP 写入库正文，并勾选安装目标客户端（当前客户端默认勾上）。密钥留在本机凭据。
+        </>
+      }
+      items={items}
+      emptyText="还没有已登记客户端。"
+      resetKey={serverNames}
+      defaultSelectedIds={defaultSelectedIds}
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+      confirmLabel="收入库"
+      busyLabel="处理中…"
+      requireSelection
+    />
   );
 }

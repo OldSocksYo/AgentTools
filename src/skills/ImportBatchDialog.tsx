@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
+import CheckboxPickDialog from "../ui/CheckboxPickDialog";
 import type { AgentScan } from "./types";
 
 type Props = {
@@ -18,77 +19,35 @@ export default function ImportBatchDialog({
   onCancel,
   onConfirm,
 }: Props) {
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    const next: Record<string, boolean> = {};
-    for (const agent of agents) {
-      next[agent.id] = agent.id === defaultAgentId;
-    }
-    setPicked(next);
-  }, [agents, defaultAgentId, skillNames]);
-
-  const selectedIds = Object.entries(picked)
-    .filter(([, on]) => on)
-    .map(([id]) => id);
+  const items = useMemo(
+    () => agents.map((agent) => ({ id: agent.id, label: agent.displayName })),
+    [agents],
+  );
+  const defaultSelectedIds = useMemo(
+    () => (defaultAgentId ? [defaultAgentId] : []),
+    [defaultAgentId],
+  );
 
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onClick={busy ? undefined : onCancel}
-    >
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="import-batch-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h3 id="import-batch-title" className="modal-title">
-          批量收入库
-        </h3>
-        <p className="modal-lead">
+    <CheckboxPickDialog
+      titleId="import-batch-title"
+      title="批量收入库"
+      lead={
+        <>
           将 {skillNames.length} 个「未入库」skill 写入技能库，并勾选安装目标 Agent（当前
           Agent 默认勾上）。
-        </p>
-        {agents.length === 0 ? (
-          <p className="empty">还没有已登记 Agent。</p>
-        ) : (
-          <ul className="agent-check-list">
-            {agents.map((agent) => (
-              <li key={agent.id}>
-                <label className="agent-check">
-                  <input
-                    type="checkbox"
-                    checked={picked[agent.id] ?? false}
-                    onChange={(event) =>
-                      setPicked((prev) => ({
-                        ...prev,
-                        [agent.id]: event.target.checked,
-                      }))
-                    }
-                  />
-                  <span>{agent.displayName}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="modal-actions">
-          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy || selectedIds.length === 0}
-            onClick={() => onConfirm(selectedIds)}
-          >
-            {busy ? "处理中…" : "收入库"}
-          </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+      items={items}
+      emptyText="还没有已登记 Agent。"
+      resetKey={skillNames}
+      defaultSelectedIds={defaultSelectedIds}
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+      confirmLabel="收入库"
+      busyLabel="处理中…"
+      requireSelection
+    />
   );
 }

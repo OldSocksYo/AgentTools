@@ -7,7 +7,7 @@
 - [x] P1 Core：去掉 `folded_by_default`；收窄 `duplicate_skill_names` / 无凭据 `read_sync_settings` / `GitIdentity`
 - [x] P2 WebDAV：`LISTING_INCOMPLETE_MSG` / `percent_decode_path` 壳层改用 core
 - [x] P2 `SkillListPane` 工具栏「更多」改用 `RowMoreMenu`
-- [ ] P2 共享 Checkbox 对话框（可选，未做）
+- [x] P2 共享 `CheckboxPickDialog`；Import / Expected / Transfer 六处改为薄包装
 - [ ] P3 `scrub_retired_artifacts` 收窄（暂留）
 
 范围：`src/`、`crates/agenttools-core/`、`src-tauri/`（不含 `node_modules` / `target` / 已删除的 prompts 业务）。
