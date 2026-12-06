@@ -16,70 +16,58 @@ export default function McpSidebar({
   libraryCount,
   libraryNotInstalled,
   onSelectLibrary,
-  onSelectClientTab,
   onSelectClient,
 }: Props) {
   const librarySelected = view === "library";
+  const clients = page?.clients ?? [];
 
   return (
     <aside className="skills-sidebar">
-      <div className="side-tabs" role="tablist" aria-label="MCP 视图">
+      <p className="side-section-label">空间</p>
+      <nav className="side-nav" aria-label="MCP 空间">
         <button
           type="button"
-          role="tab"
-          aria-selected={librarySelected}
-          className={librarySelected ? "side-tab current" : "side-tab"}
+          className={librarySelected ? "side-nav-item selected" : "side-nav-item"}
           onClick={onSelectLibrary}
         >
-          MCP 库
+          <span className="side-nav-main">
+            <span className="side-nav-title">全部库</span>
+            <span className="side-nav-count">{libraryCount}</span>
+          </span>
+          {libraryNotInstalled > 0 ? (
+            <span className="side-nav-meta">未装齐 {libraryNotInstalled}</span>
+          ) : (
+            <span className="side-nav-meta">库内正文</span>
+          )}
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!librarySelected}
-          className={!librarySelected ? "side-tab current" : "side-tab"}
-          onClick={onSelectClientTab}
-        >
-          客户端
-        </button>
-      </div>
 
-      {view === "library" ? (
-        <div className="side-library-summary">
-          <dl className="side-stat-list">
-            <div className="side-stat">
-              <dt>库内</dt>
-              <dd>{libraryCount}</dd>
-            </div>
-            <div className="side-stat">
-              <dt>未装齐</dt>
-              <dd>{libraryNotInstalled}</dd>
-            </div>
-          </dl>
-        </div>
-      ) : (page?.clients.length ?? 0) === 0 ? (
-        <p className="empty">还没有登记客户端。打开顶栏「设置」添加。</p>
-      ) : (
-        <ul className="agent-list">
-          {page!.clients.map((client) => {
-            const active = view.clientId === client.id;
-            return (
-              <li key={client.id} className="agent-item">
-                <button
-                  type="button"
-                  className={active ? "agent-row selected" : "agent-row"}
-                  onClick={() => onSelectClient(client)}
-                >
-                  <span className="agent-name">{client.displayName}</span>
-                  <span className="agent-note">
-                    {client.writable ? "可管理" : "只读"}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+        <p className="side-section-label side-section-spaced">客户端</p>
+        {clients.length === 0 ? (
+          <p className="empty side-empty">还没有登记客户端。打开顶栏设置添加。</p>
+        ) : (
+          <ul className="agent-list">
+            {clients.map((client) => {
+              const active = view !== "library" && view.clientId === client.id;
+              return (
+                <li key={client.id} className="agent-item">
+                  <button
+                    type="button"
+                    className={active ? "side-nav-item selected" : "side-nav-item"}
+                    onClick={() => onSelectClient(client)}
+                  >
+                    <span className="side-nav-main">
+                      <span className="side-nav-title">{client.displayName}</span>
+                    </span>
+                    <span className="side-nav-meta">
+                      {client.writable ? "可管理" : "只读"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </nav>
     </aside>
   );
 }
