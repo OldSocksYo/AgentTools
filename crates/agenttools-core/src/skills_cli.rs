@@ -841,58 +841,40 @@ mod tests {
         )
         .unwrap();
 
-        let mut cli = FakeCli::default().push_ok(0, "ok\n", "");
-        // Simulate CLI writing kin into the lock.
-        fs::write(
-            &lock_path,
-            r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
-        )
-        .unwrap();
-        // FakeCli returns immediately; rewrite lock before run by using a custom cli.
-        // The function reads lock after CLI returns, so write the repaired lock in the
-        // response path by replacing FakeCli behavior: push_ok already returns, then
-        // we need the lock updated before repair_skill_lock reads it. Write after plan
-        // but the order in repair is: plan -> cli.run -> read lock. So update lock in
-        // a wrapper by writing before calling repair after configuring FakeCli to
-        // rewrite... Easiest: write repaired lock file before calling repair, since
-        // plan only needs missing kin; after cli.run it re-reads. Write repaired
-        // content now so post-run read succeeds.
-        let result = {
-            // Re-write incomplete lock for plan, then FakeCli callback-style:
-            fs::write(
-                &lock_path,
-                r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#,
-            )
-            .unwrap();
-            struct RewriteCli {
-                lock_path: PathBuf,
-                inner: FakeCli,
+        struct RewriteCli {
+            lock_path: PathBuf,
+            inner: FakeCli,
+        }
+        impl SkillsCli for RewriteCli {
+            fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
+                let out = self.inner.run(args)?;
+                fs::write(
+                    &self.lock_path,
+                    r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
+                )
+                .unwrap();
+                Ok(out)
             }
-            impl SkillsCli for RewriteCli {
-                fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
-                    let out = self.inner.run(args)?;
-                    fs::write(
-                        &self.lock_path,
-                        r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
-                    )
-                    .unwrap();
-                    Ok(out)
-                }
-            }
-            let mut cli = RewriteCli {
-                lock_path: lock_path.clone(),
-                inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
-            };
-            repair_skill_lock(home.path(), &mut cli).unwrap()
+        }
+
+        let mut cli = RewriteCli {
+            lock_path: lock_path.clone(),
+            inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
         };
+        let result = repair_skill_lock(home.path(), &mut cli).unwrap();
         assert_eq!(result.source, "owner/repo");
         assert_eq!(result.repaired, vec!["kin".to_string()]);
         assert!(result.still_missing.is_empty());
         assert_eq!(
-            cli_calls_unused(),
-            ()
+            cli.inner.calls[0],
+            vec![
+                "add".to_string(),
+                "owner/repo".to_string(),
+                "-g".to_string(),
+                "-y".to_string(),
+                "-s".to_string(),
+                "kin".to_string(),
+            ]
         );
-        let _ = cli; // silence if needed
-        fn cli_calls_unused() {}
     }
 }
