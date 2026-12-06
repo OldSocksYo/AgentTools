@@ -36,6 +36,8 @@ use agenttools_core::{
     reconcile_git_on_open as core_reconcile_git_on_open,
     reconcile_webdav_on_open as core_reconcile_webdav_on_open,
     register_agent as core_register_agent, register_mcp_client as core_register_mcp_client,
+    unregister_agent as core_unregister_agent,
+    unregister_mcp_client as core_unregister_mcp_client,
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
     scan_mcp as core_scan_mcp, scan_skills as core_scan_skills,
     set_expected_install as core_set_expected_install,
@@ -156,6 +158,11 @@ fn register_agent(registration: AgentRegistration) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn unregister_agent(agent_id: String) -> Result<(), String> {
+    core_unregister_agent(&open_paths()?, &agent_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn scan_skills(name_query: String) -> Result<SkillPage, String> {
     core_scan_skills(&open_paths()?, &home_dir()?, &name_query).map_err(|e| e.to_string())
 }
@@ -218,6 +225,19 @@ fn import_skill(
 }
 
 #[tauri::command]
+fn import_skills(
+    state: State<'_, AppSyncState>,
+    slot_path: String,
+    skill_names: Vec<String>,
+    agent_ids: Vec<String>,
+) -> Result<(), String> {
+    core_import_skills(&open_paths()?, &slot_path, &skill_names, &agent_ids)
+        .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
 fn set_expected_install(
     state: State<'_, AppSyncState>,
     skill_name: String,
@@ -233,6 +253,11 @@ fn set_expected_install(
 #[tauri::command]
 fn install_skill(slot_path: String, skill_name: String) -> Result<(), String> {
     core_install_skill(&open_paths()?, &slot_path, &skill_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn install_skill_to_slots(skill_name: String, slot_paths: Vec<String>) -> Result<(), String> {
+    core_install_skill_to_slots(&open_paths()?, &skill_name, &slot_paths).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -330,6 +355,17 @@ fn adopt_from_slot(
 }
 
 #[tauri::command]
+fn adopt_skills(
+    state: State<'_, AppSyncState>,
+    slot_path: String,
+    skill_names: Vec<String>,
+) -> Result<(), String> {
+    core_adopt_skills(&open_paths()?, &slot_path, &skill_names).map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
 fn copy_skills(
     source_slot: String,
     skill_names: Vec<String>,
@@ -416,6 +452,11 @@ fn register_mcp_client(registration: McpClientRegistration) -> Result<(), String
 }
 
 #[tauri::command]
+fn unregister_mcp_client(client_id: String) -> Result<(), String> {
+    core_unregister_mcp_client(&open_paths()?, &client_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn scan_mcp(name_query: String) -> Result<McpPage, String> {
     core_scan_mcp(&open_paths()?, &home_dir()?, &appdata_dir()?, &name_query)
         .map_err(|e| e.to_string())
@@ -442,6 +483,26 @@ fn import_mcp(
 }
 
 #[tauri::command]
+fn import_mcp_many(
+    state: State<'_, AppSyncState>,
+    client_id: String,
+    server_names: Vec<String>,
+    agent_ids: Vec<String>,
+) -> Result<(), String> {
+    let mut creds = SystemCredentials::new();
+    core_import_mcp_many(
+        &open_paths()?,
+        &mut creds,
+        &client_id,
+        &server_names,
+        &agent_ids,
+    )
+    .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
 fn set_mcp_expected_install(
     state: State<'_, AppSyncState>,
     server_name: String,
@@ -458,6 +519,13 @@ fn set_mcp_expected_install(
 fn install_mcp(client_id: String, server_name: String) -> Result<(), String> {
     let creds = SystemCredentials::new();
     core_install_mcp(&open_paths()?, &creds, &client_id, &server_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn install_mcp_many(server_name: String, client_ids: Vec<String>) -> Result<(), String> {
+    let creds = SystemCredentials::new();
+    core_install_mcp_many(&open_paths()?, &creds, &server_name, &client_ids)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -612,6 +680,77 @@ fn save_webdav_settings(input: WebDavSettingsInput) -> Result<SyncSettingsView, 
 struct ManualSyncResult {
     status_label: String,
     message: Option<String>,
+}
+
+fn validate_http_url(url: &str) -> Result<&str, String> {
+    let url = url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("只打开 http 或 https 链接".into());
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("链接不合法".into());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let url = validate_http_url(&url)?;
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn()
+            .map_err(|e| format!("无法打开链接：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("无法打开链接：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("无法打开链接：{e}"))?;
+        Ok(())
+    }
+}
+
+fn validate_git_remote_url(url: &str) -> Result<&str, String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err("请填写远端地址".into());
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) || url.starts_with('-') {
+        return Err("远端地址不合法".into());
+    }
+    let ok = url.starts_with("https://")
+        || url.starts_with("http://")
+        || url.starts_with("ssh://")
+        || url.starts_with("git@");
+    if !ok {
+        return Err("远端地址只支持 https、http、ssh 或 git@".into());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+fn read_git_remote() -> Result<String, String> {
+    let library = core_library_path(&open_paths()?).map_err(|e| e.to_string())?;
+    SystemGit::read_origin(&library)
+}
+
+#[tauri::command]
+fn set_git_remote(url: String) -> Result<(), String> {
+    let url = validate_git_remote_url(&url)?;
+    let library = core_library_path(&open_paths()?).map_err(|e| e.to_string())?;
+    SystemGit::set_origin(&library, url)
 }
 
 /// Manual sync uses the same reconcile as opening the app. Off never touches the network.
@@ -792,16 +931,21 @@ pub fn run() {
             open_app,
             list_preset_offers,
             register_agent,
+            unregister_agent,
             scan_skills,
             import_skill,
+            import_skills,
             set_expected_install,
             install_skill,
+            install_skill_to_slots,
             list_skill_diff_files,
             read_skill_diff_file,
             read_skill_preview,
             reveal_path,
             overwrite_from_library,
             adopt_from_slot,
+            adopt_skills,
+            open_external_url,
             copy_skills,
             copy_skills_overwrite,
             migrate_skills,
@@ -816,10 +960,13 @@ pub fn run() {
             upgrade_skills,
             scan_skills_with_upgradable,
             register_mcp_client,
+            unregister_mcp_client,
             scan_mcp,
             import_mcp,
+            import_mcp_many,
             set_mcp_expected_install,
             install_mcp,
+            install_mcp_many,
             overwrite_mcp_from_library,
             adopt_mcp_from_client,
             copy_mcp,
@@ -831,6 +978,8 @@ pub fn run() {
             read_sync_settings,
             set_sync_mode,
             save_webdav_settings,
+            read_git_remote,
+            set_git_remote,
             sync_now,
             run_due_sync,
             read_hotkey,

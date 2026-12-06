@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-git-remote"
+description = "Enables the read_git_remote command without any pre-configured scope."
+commands.allow = ["read_git_remote"]
+
+[[permission]]
+identifier = "deny-read-git-remote"
+description = "Denies the read_git_remote command without any pre-configured scope."
+commands.deny = ["read_git_remote"]
