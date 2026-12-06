@@ -54,6 +54,8 @@ type AgentProps = {
   onDedupe: () => void;
   canCheckAllUpdates: boolean;
   onCheckAllUpdates: () => void;
+  canRepairLock: boolean;
+  onRepairLock: () => void;
   canCheckUpdates: boolean;
   onCheckUpdates: () => void;
   canUpgrade: boolean;
@@ -181,15 +183,31 @@ export default function SkillListPane(props: Props) {
                   未安装 {notInstalledCount}
                 </button>
               ) : null}
-              {props.mode === "agent" && props.canCheckAllUpdates ? (
-                <button
-                  type="button"
-                  className="btn compact list-check-updates"
-                  disabled={props.busy}
-                  onClick={props.onCheckAllUpdates}
-                >
-                  检查更新
-                </button>
+              {props.mode === "agent" &&
+              (props.canRepairLock || props.canCheckAllUpdates) ? (
+                <div className="list-toolbar-trailing">
+                  {props.canRepairLock ? (
+                    <button
+                      type="button"
+                      className="btn compact"
+                      disabled={props.busy}
+                      title="把已识别但未写入锁的工具安装 skill 补进全局锁"
+                      onClick={props.onRepairLock}
+                    >
+                      补全锁
+                    </button>
+                  ) : null}
+                  {props.canCheckAllUpdates ? (
+                    <button
+                      type="button"
+                      className="btn compact"
+                      disabled={props.busy}
+                      onClick={props.onCheckAllUpdates}
+                    >
+                      检查更新
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           </div>

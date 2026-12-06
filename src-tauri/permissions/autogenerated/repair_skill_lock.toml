@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-repair-skill-lock"
+description = "Enables the repair_skill_lock command without any pre-configured scope."
+commands.allow = ["repair_skill_lock"]
+
+[[permission]]
+identifier = "deny-repair-skill-lock"
+description = "Denies the repair_skill_lock command without any pre-configured scope."
+commands.deny = ["repair_skill_lock"]

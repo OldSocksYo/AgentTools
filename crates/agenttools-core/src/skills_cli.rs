@@ -438,6 +438,164 @@ pub fn global_skill_lock_path(home: &Path) -> PathBuf {
     home.join(".agents").join(".skill-lock.json")
 }
 
+/// Global agents skills directory under `home`.
+pub fn global_skills_dir(home: &Path) -> PathBuf {
+    home.join(".agents").join("skills")
+}
+
+/// Candidates for repairing a incomplete global skill lock.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillLockRepairPlan {
+    /// Package/source to pass to `npx skills add` (from lock-tracked kin).
+    pub source: String,
+    /// Skill dirs present locally with the install marker but missing from the lock.
+    pub skill_names: Vec<String>,
+}
+
+/// Result of running lock repair via `npx skills add`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillLockRepairResult {
+    pub source: String,
+    /// Names now present in the lock after repair.
+    pub repaired: Vec<String>,
+    /// Still missing from the lock after the CLI run.
+    pub still_missing: Vec<String>,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+/// Prefer the lock source that already tracks the most marker-bearing skills.
+fn primary_marker_source(lock_text: &str, slot: &Path, locked: &HashSet<String>) -> Option<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(lock_text) else {
+        return None;
+    };
+    let Some(serde_json::Value::Object(map)) = value.get("skills") else {
+        return None;
+    };
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (name, entry) in map {
+        if !locked.contains(name) {
+            continue;
+        }
+        let Some(source) = entry
+            .get("source")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if skill_has_tool_install_marker(&slot.join(name)) {
+            *counts.entry(source.to_string()).or_insert(0) += 1;
+        }
+    }
+    counts.into_iter().max_by_key(|(_, n)| *n).map(|(source, _)| source)
+}
+
+/// Plan a global lock repair when kin-expanded skills are missing from the lock.
+pub fn plan_skill_lock_repair(home: &Path) -> Option<SkillLockRepairPlan> {
+    let slot = global_skills_dir(home);
+    let lock_path = global_skill_lock_path(home);
+    let lock_text = std::fs::read_to_string(&lock_path).ok()?;
+    let locked = parse_lock_skill_names(&lock_text);
+    let mut missing: Vec<String> = expand_tool_installed_by_lock_kin(&slot, &locked, &lock_text)
+        .into_iter()
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    missing.sort();
+    let source = primary_marker_source(&lock_text, &slot, &locked)?;
+    Some(SkillLockRepairPlan {
+        source,
+        skill_names: missing,
+    })
+}
+
+/// Repair the global skill lock by re-adding missing kin skills through `npx skills add`.
+///
+/// May refresh local skill files from the source. Names are validated before spawn.
+pub fn repair_skill_lock(
+    home: &Path,
+    cli: &mut dyn SkillsCli,
+) -> Result<SkillLockRepairResult, OpenError> {
+    let Some(plan) = plan_skill_lock_repair(home) else {
+        return Err(OpenError::Skill("没有需要补全的锁项".into()));
+    };
+    if plan.source.trim().is_empty()
+        || plan.source.contains(['\\', '\n', '\r'])
+        || plan.source.starts_with('-')
+    {
+        return Err(OpenError::Skill(format!(
+            "invalid skill source `{}`",
+            plan.source
+        )));
+    }
+    for name in &plan.skill_names {
+        let n = name.trim();
+        if n.is_empty() || n.starts_with('-') || n.contains(['/', '\\']) || n == "." || n == ".." {
+            return Err(OpenError::Skill(format!("invalid skill name `{name}`")));
+        }
+    }
+
+    let mut args = vec![
+        "add".into(),
+        plan.source.clone(),
+        "-g".into(),
+        "-y".into(),
+    ];
+    for name in &plan.skill_names {
+        args.push("-s".into());
+        args.push(name.clone());
+    }
+
+    let out = cli.run(&args).map_err(OpenError::Skill)?;
+    let message = combine_output(&out);
+    let mut warnings = extract_warnings(&out.stdout, &out.stderr);
+    if looks_like_missing_npx_package(&message) {
+        return Err(OpenError::Skill(
+            "无法运行 npx skills。请确认已安装 Node.js，并可执行 `npx skills --help`。".into(),
+        ));
+    }
+    if out.exit_code != 0 {
+        return Err(OpenError::Skill(format!(
+            "补全锁失败（退出码 {}）：{}",
+            out.exit_code,
+            first_useful_line(&message).unwrap_or("npx skills add 失败")
+        )));
+    }
+
+    let lock_path = global_skill_lock_path(home);
+    let lock_text = std::fs::read_to_string(&lock_path).unwrap_or_default();
+    let locked = parse_lock_skill_names(&lock_text);
+    let mut repaired = Vec::new();
+    let mut still_missing = Vec::new();
+    for name in &plan.skill_names {
+        if locked.contains(name) {
+            repaired.push(name.clone());
+        } else {
+            still_missing.push(name.clone());
+        }
+    }
+    if !still_missing.is_empty() {
+        warnings.push(format!(
+            "仍有 {} 个未写入锁：{}",
+            still_missing.len(),
+            still_missing.join("、")
+        ));
+    }
+
+    Ok(SkillLockRepairResult {
+        source: plan.source,
+        repaired,
+        still_missing,
+        warnings,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

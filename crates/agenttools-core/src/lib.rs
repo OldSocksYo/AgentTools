@@ -34,7 +34,8 @@ pub use skill::{
     DeleteSkillsPreview, ExpectedSkill, SkillDiffSides, SkillPreview,
 };
 pub use skills_cli::{
-    check_skill_updates, upgrade_skills, SkillUpdateCheck, SkillUpgradeResult, SkillsCli,
+    check_skill_updates, plan_skill_lock_repair, repair_skill_lock, upgrade_skills,
+    SkillLockRepairPlan, SkillLockRepairResult, SkillUpdateCheck, SkillUpgradeResult, SkillsCli,
     SkillsCliOutput, SystemSkillsCli,
 };
 pub use hotkey::{

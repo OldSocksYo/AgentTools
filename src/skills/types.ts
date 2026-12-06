@@ -34,9 +34,23 @@ export type PresetOffer = {
   slotExists: boolean;
 };
 
+export type SkillLockRepairPlan = {
+  source: string;
+  skillNames: string[];
+};
+
+export type SkillLockRepairResult = {
+  source: string;
+  repaired: string[];
+  stillMissing: string[];
+  warnings: string[];
+  message: string;
+};
+
 export type SkillPage = {
   agents: AgentScan[];
   presetOffers: PresetOffer[];
+  lockRepair: SkillLockRepairPlan | null;
 };
 
 export type SelectedSkill = {

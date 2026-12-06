@@ -90,6 +90,8 @@ pub struct AgentRegistration {
 pub struct SkillPage {
     pub agents: Vec<AgentScan>,
     pub preset_offers: Vec<PresetOffer>,
+    /// When set, the global skill lock is missing kin-expanded tool installs.
+    pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -331,6 +333,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     Ok(SkillPage {
         agents,
         preset_offers: preset_offers(home),
+        lock_repair: crate::skills_cli::plan_skill_lock_repair(home),
     })
 }
 

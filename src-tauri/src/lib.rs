@@ -43,11 +43,13 @@ use agenttools_core::{
     scan_mcp as core_scan_mcp, scan_skills as core_scan_skills,
     set_expected_install as core_set_expected_install,
     set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
-    set_sync_mode as core_set_sync_mode, upgrade_skills as core_upgrade_skills,
+    set_sync_mode as core_set_sync_mode, repair_skill_lock as core_repair_skill_lock,
+    upgrade_skills as core_upgrade_skills,
     webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
     DedupeCleanupPreview, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup, MachineProfile,
     McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, PresetOffer,
-    SkillDiffSides, SkillPage, SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
+    SkillDiffSides, SkillLockRepairResult, SkillPage, SkillPreview, SkillUpdateCheck,
+    SkillUpgradeResult, SyncIdleState,
     SyncMode,
     SyncSettingsView, SystemSkillsCli, WebDavTier,
 };
@@ -198,6 +200,12 @@ fn check_skill_updates() -> Result<SkillUpdateCheck, String> {
 fn upgrade_skills(skill_names: Vec<String>) -> Result<SkillUpgradeResult, String> {
     let mut cli = SystemSkillsCli;
     core_upgrade_skills(&open_paths()?, &mut cli, &skill_names).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn repair_skill_lock() -> Result<SkillLockRepairResult, String> {
+    let mut cli = SystemSkillsCli;
+    core_repair_skill_lock(&home_dir()?, &mut cli).map_err(|e| e.to_string())
 }
 
 /// Re-scan and mark checked names as `upgradable` (separate from `modified` / overwrite).
@@ -959,6 +967,7 @@ pub fn run() {
             cleanup_duplicates,
             check_skill_updates,
             upgrade_skills,
+            repair_skill_lock,
             scan_skills_with_upgradable,
             register_mcp_client,
             unregister_mcp_client,

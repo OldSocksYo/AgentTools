@@ -32,6 +32,7 @@ fn main() {
                 "cleanup_duplicates",
                 "check_skill_updates",
                 "upgrade_skills",
+                "repair_skill_lock",
                 "scan_skills_with_upgradable",
                 "register_mcp_client",
                 "unregister_mcp_client",

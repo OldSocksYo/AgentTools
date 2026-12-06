@@ -29,6 +29,7 @@ import type {
   SkillDiffSides,
   SkillEntry,
   SkillPage,
+  SkillLockRepairResult,
   SkillPreviewData,
   SkillUpdateCheck,
   SkillUpgradeResult,
@@ -915,6 +916,7 @@ export default function SkillsPage({
         (group.source === "external" || group.source === "upgradable") &&
         group.skills.length > 0,
     ) ?? false;
+  const canRepairLock = (page?.lockRepair?.skillNames.length ?? 0) > 0;
   const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
   const checkedLocalOnly = checkedNames.filter(
     (name) => sourceOfChecked(name) === "localOnly",
@@ -1036,6 +1038,37 @@ export default function SkillsPage({
         }
       }
       onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function runRepairLock() {
+    if (!page?.lockRepair || !beginBusy()) {
+      return;
+    }
+    const count = page.lockRepair.skillNames.length;
+    const source = page.lockRepair.source;
+    const ok = window.confirm(
+      `将调用 npx skills add ${source}，补全 ${count} 个未入锁的工具安装 skill。\n可能从上游刷新本地目录。继续？`,
+    );
+    if (!ok) {
+      endBusy();
+      return;
+    }
+    try {
+      const result = await invoke<SkillLockRepairResult>("repair_skill_lock");
+      setCliWarnings(result.warnings);
+      setCliMessage(result.message);
+      await refresh(nameQuery);
+      await refreshDuplicates();
+      onError(
+        result.stillMissing.length > 0
+          ? `已补全 ${result.repaired.length} 个；仍缺：${result.stillMissing.join("、")}`
+          : null,
+      );
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
