@@ -4,20 +4,22 @@
 
 状态：`待修复` / `修复中` / `待测试` / `已修复` / `不改`。
 
+2026-12-06 统一测试：`cargo test --workspace` 105 通过，`tsc --noEmit` 通过。
+
 | ID | 状态 | 问题 | 建议 |
 |---|---|---|---|
-| P0-1 | 修复中 | WebDAV 远端相对路径没有围栏，`library.join` 可写到库外 | 拒绝 `..`、空段、盘符、UNC、绝对路径；join 后仍须在库根下；队列加载同样校验；完整 percent-decode |
-| P0-2 | 修复中 | MCP 凭据缺失时安装仍成功，并把密钥写成空串 | 任一 secret 在 keyring 缺失则整次安装失败、不写客户端文件；禁止把 `""` 当还原成功 |
-| P0-3 | 修复中 | 多目标迁移在第一个目标成功后就删来源 | 先复制到全部目标；任一目标准确认则停住且不删源；全部成功后再删源 |
-| P0-4 | 修复中 | MCP 确认覆盖只处理冲突项，源上已复制的项还在 | 确认后对整批名字覆盖，并在全部目标完成后删除源上全部已复制项 |
-| P1-5 | 修复中 | Skill 复制与 WebDAV 扫描跟随 symlink / junction，无环检测；导入不校验注册槽 | `symlink_metadata`；拒绝源根外的链接；visited；导入与 adopt 一样校验注册槽 |
-| P1-6 | 修复中 | `install_skill` 不走 `validate_skill_name` | 入口统一校验；补 Windows 保留名 |
-| P1-7 | 修复中 | WebDAV 列举的真实 HTTP 失败被当成部分成功；配额与真实请求数脱节；无 https 限制 | 真实列举错误直接失败并带原因；每次 HTTP 计入预算；只允许 https；不跟随跨主机/换协议重定向。既有的「列举不完整」哨兵仍禁止删除 |
-| P1-8 | 修复中 | 冲突后用本地 hash + 远端 etag 把 baseline 标成已对齐 | 未选定一边前不推进 etag；显式 conflict 状态，避免每次同步再写一份副本；收紧冲突文件名匹配 |
-| P1-9 | 修复中 | Git push 失败变成无说明的离线；无 upstream 显示已对齐；idle 不 pull；同步无统一锁；git 可能弹出凭据提示 | 进程级锁；push 失败带回 stderr；无远端/无 upstream 明确说明；idle 先 pull；`GIT_TERMINAL_PROMPT=0` |
-| P1-10 | 修复中 | MCP 配置解析失败时用空 map 覆盖整文件 | 解析失败则中止、不写文件；只改 `mcpServers` / `mcp_servers` 子树 |
-| P1-11 | 修复中 | 密钥靠 key 名子串抽取；`args` / URL 明文进库；`auth` 误伤 `author`；`headers[0]` 路径写不回；复制覆盖共享 keyring | 显式匹配，不把 `author` 当密钥；扫描 args 与 URL userinfo；路径语法与提取一致；复制不得覆盖库密钥；删库正文时清对应凭据 |
-| P1-13 | 修复中 | 库里已有正文时去重会卸掉全部可写槽且不装回 | 保留一个可写槽，删掉其余可写副本，再 `install_skill` 装回该槽 |
+| P0-1 | 已修复 | WebDAV 远端相对路径没有围栏，`library.join` 可写到库外 | 拒绝 `..`、空段、盘符、UNC、绝对路径；join 后仍须在库根下；队列加载同样校验；完整 percent-decode |
+| P0-2 | 已修复 | MCP 凭据缺失时安装仍成功，并把密钥写成空串 | 任一 secret 在 keyring 缺失则整次安装失败、不写客户端文件；禁止把 `""` 当还原成功 |
+| P0-3 | 已修复 | 多目标迁移在第一个目标成功后就删来源 | Skill 与 MCP 都先复制，全部成功后再删源 |
+| P0-4 | 已修复 | MCP 确认覆盖只处理冲突项，源上已复制的项还在 | 确认后对整批名字覆盖，并在全部目标完成后删除源上全部已复制项 |
+| P1-5 | 已修复 | Skill 复制与 WebDAV 扫描跟随 symlink / junction，无环检测；导入不校验注册槽 | `symlink_metadata`；拒绝源根外的链接；环检测；导入校验注册槽 |
+| P1-6 | 已修复 | `install_skill` 不走 `validate_skill_name` | 安装和导入都走 `validate_skill_name`，并拒绝 Windows 保留名 |
+| P1-7 | 已修复 | WebDAV 列举的真实 HTTP 失败被当成部分成功；配额与真实请求数脱节；无 https 限制 | 真实列举错误直接失败；不完整列举哨兵仍禁止删除；按真实 HTTP 次数计预算；只允许 https 且不跟随重定向 |
+| P1-8 | 已修复 | 冲突后用本地 hash + 远端 etag 把 baseline 标成已对齐 | 冲突项带 `conflict` 标记且不推进成已对齐；冲突文件名收紧 |
+| P1-9 | 已修复 | Git push 失败变成无说明的离线；无 upstream 显示已对齐；idle 不 pull；同步无统一锁；git 可能弹出凭据提示 | push 失败为离线并带 stderr；无远端/无 upstream 有说明；idle 为提交后 pull 再 push；进程级锁；`GIT_TERMINAL_PROMPT=0`，约 60 秒超时 |
+| P1-10 | 已修复 | MCP 配置解析失败时用空 map 覆盖整文件 | 解析失败则中止、不写文件；只改 `mcpServers` / `mcp_servers` 子树 |
+| P1-11 | 已修复 | 密钥靠 key 名子串抽取；`args` / URL 明文进库；`auth` 误伤 `author`；`headers[0]` 路径写不回；复制覆盖共享 keyring | 不把 `author` 当密钥；扫描 args 与 URL userinfo；路径支持 `[index]`；复制不覆盖已有库密钥；删库正文时清对应凭据 |
+| P1-13 | 已修复 | 库里已有正文时去重会卸掉全部可写槽且不装回 | 保留第一个可写槽，删掉其余可写副本，再 `install_skill` 装回该槽 |
 | P1-14 | 待修复 | `scan_mcp` 对每个库 server 重复解析客户端配置 | 每客户端解析一次。本轮不改 |
 | P1-15 | 待修复 | profile / baseline / queue 非原子写；未知 TOML 键会丢；UNC `\\?\` 前缀处理错 | 本轮不改 |
 | P1-16 | 待修复 | 搜索竞态、筛掉的勾选仍参与批量、忙碌时遮罩可关 | 本轮不改 |
