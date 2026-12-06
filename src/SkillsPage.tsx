@@ -231,6 +231,7 @@ export default function SkillsPage({
     const pending = pendingOpenRef.current;
     pendingOpenRef.current = null;
     setCheckedSkills({});
+    setCliMessage(null);
     setPendingTargetPick(null);
     setPendingImportNames(null);
     setPendingTransfer(null);
@@ -619,12 +620,9 @@ export default function SkillsPage({
     .filter(([name, checked]) => checked && filteredVisibleNames.has(name))
     .map(([name]) => name);
 
-  useEffect(() => {
-    setCliMessage(null);
-  }, [checkedSkills]);
-
   function toggleChecked(name: string, checked: boolean) {
     setCheckedSkills((prev) => ({ ...prev, [name]: checked }));
+    setCliMessage(null);
     setPendingDelete(null);
   }
 

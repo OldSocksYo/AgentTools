@@ -4,7 +4,7 @@ mod portable;
 mod webdav_backend;
 
 use agenttools_core::{
-    activation_focus_skills, adopt_from_slot as core_adopt_from_slot,
+    activation_focus_skills,     adopt_from_slot as core_adopt_from_slot, adopt_skills as core_adopt_skills,
     adopt_mcp_from_client as core_adopt_mcp_from_client,
     apply_upgradable as core_apply_upgradable,
     check_skill_updates as core_check_skill_updates,
@@ -14,12 +14,15 @@ use agenttools_core::{
     delete_mcp_from_client_with_credentials as core_delete_mcp_from_client_with_credentials,
     delete_slot_skills as core_delete_slot_skills,
     find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
-    import_mcp as core_import_mcp, import_skill as core_import_skill,
-    install_mcp as core_install_mcp, install_skill as core_install_skill,
+    import_mcp as core_import_mcp, import_mcp_many as core_import_mcp_many,
+    import_skill as core_import_skill, import_skills as core_import_skills,
+    install_mcp as core_install_mcp, install_mcp_many as core_install_mcp_many,
+    install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
     list_skill_diff_files as core_list_skill_diff_files,
     migrate_mcp as core_migrate_mcp, migrate_skills as core_migrate_skills,
-    note_library_saved as core_note_library_saved, open_app as core_open_app,
+    library_path as core_library_path, note_library_saved as core_note_library_saved,
+    open_app as core_open_app,
     overwrite_from_library as core_overwrite_from_library,
     overwrite_mcp_from_library as core_overwrite_mcp_from_library,
     preset_offers as core_preset_offers, preview_dedupe_cleanup as core_preview_dedupe_cleanup,

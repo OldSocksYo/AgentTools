@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import {
   expectedScopeChip,
   MCP_STATUS_FILTER_OPTIONS,
@@ -74,14 +74,21 @@ function flattenGroups(groups: McpGroup[]): { entry: McpEntry; source: string }[
 }
 
 export default function McpListPane(props: Props) {
-  const checkedCount =
-    props.mode === "client" ? Object.values(props.checked).filter(Boolean).length : 0;
+  const visibleNameSet =
+    props.mode === "client"
+      ? new Set(
+          flattenGroups(props.groups)
+            .filter((row) => passesFilter(row.source, props.statusFilter))
+            .map((row) => row.entry.name),
+        )
+      : new Set<string>();
   const checkedNames =
     props.mode === "client"
       ? Object.entries(props.checked)
-          .filter(([, on]) => on)
+          .filter(([name, on]) => on && visibleNameSet.has(name))
           .map(([name]) => name)
       : [];
+  const checkedCount = checkedNames.length;
 
   const notInstalledCount =
     props.mode === "library"
@@ -254,107 +261,22 @@ export default function McpListPane(props: Props) {
         ) : !props.client ? (
           <p className="empty">在左侧选择客户端，或先到顶栏「设置」登记</p>
         ) : (
-          (() => {
-            const rows = flattenGroups(props.groups).filter((row) =>
-              passesFilter(row.source, props.statusFilter),
-            );
-            if (rows.length === 0) {
-              return (
-                <p className="empty">
-                  {props.groups.every((g) => g.servers.length === 0)
-                    ? "这个客户端还没有 MCP。"
-                    : "没有匹配的 MCP。试试清空搜索或换筛选。"}
-                </p>
-              );
-            }
-            return (
-              <ul className="skill-flat-list">
-                {rows.map(({ entry, source }) => {
-                  const selected =
-                    props.selected?.entry.name === entry.name &&
-                    props.selected.source === source;
-                  const canSelect = source !== "notInstalled";
-                  const showCheck =
-                    canSelect && (props.canTransfer || props.client!.writable);
-                  const showActions = canSelect;
-                  return (
-                    <li key={`${source}-${entry.name}`} className="skill-flat-row">
-                      {showCheck ? (
-                        <label className="skill-check">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(props.checked[entry.name])}
-                            onChange={(event) =>
-                              props.onToggleChecked(entry.name, event.target.checked)
-                            }
-                          />
-                        </label>
-                      ) : (
-                        <span className="skill-check-spacer" />
-                      )}
-                      <button
-                        type="button"
-                        className={selected ? "skill-row-btn selected" : "skill-row-btn"}
-                        onClick={() => props.onOpenEntry(entry, source)}
-                      >
-                        <span className="skill-row-main">
-                          <span className="skill-name">{entry.name}</span>
-                          <span className={`status-chip tone-${sourceTone(source)}`}>
-                            <span className="status-dot" aria-hidden />
-                            {sourceLabel(source)}
-                          </span>
-                        </span>
-                      </button>
-                      {showActions ? (
-                        <div className="row-actions">
-                          {source === "localOnly" ? (
-                            <button
-                              type="button"
-                              className="btn ghost compact"
-                              disabled={props.busy}
-                              onClick={() => props.onImportNames([entry.name])}
-                            >
-                              收入库
-                            </button>
-                          ) : null}
-                          {props.canTransfer ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn ghost compact"
-                                disabled={props.busy}
-                                onClick={() => props.onMigrateNames([entry.name])}
-                              >
-                                迁移
-                              </button>
-                              <button
-                                type="button"
-                                className="btn ghost compact"
-                                disabled={props.busy}
-                                onClick={() => props.onCopyNames([entry.name])}
-                              >
-                                复制
-                              </button>
-                            </>
-                          ) : null}
-                          {props.client!.writable ? (
-                            <button
-                              type="button"
-                              className="btn ghost danger compact"
-                              disabled={props.busy}
-                              onClick={() => props.onDeleteNames([entry.name])}
-                            >
-                              删除
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            );
-          })()
+          <ClientServerList
+            key={props.client.id}
+            client={props.client}
+            groups={props.groups}
+            filter={props.statusFilter}
+            selected={props.selected}
+            checked={props.checked}
+            onToggleChecked={props.onToggleChecked}
+            onOpenEntry={props.onOpenEntry}
+            busy={props.busy}
+            canTransfer={props.canTransfer}
+            onImportNames={props.onImportNames}
+            onCopyNames={props.onCopyNames}
+            onMigrateNames={props.onMigrateNames}
+            onDeleteNames={props.onDeleteNames}
+          />
         )}
       </div>
 
@@ -372,5 +294,179 @@ export default function McpListPane(props: Props) {
         />
       ) : null}
     </section>
+  );
+}
+
+function ClientServerList({
+  client,
+  groups,
+  filter,
+  selected,
+  checked,
+  onToggleChecked,
+  onOpenEntry,
+  busy,
+  canTransfer,
+  onImportNames,
+  onCopyNames,
+  onMigrateNames,
+  onDeleteNames,
+}: {
+  client: McpClientScan;
+  groups: McpGroup[];
+  filter: McpStatusFilter;
+  selected: SelectedMcp | null;
+  checked: Record<string, boolean>;
+  onToggleChecked: (name: string, checked: boolean) => void;
+  onOpenEntry: (entry: McpEntry, source: string) => void;
+  busy: boolean;
+  canTransfer: boolean;
+  onImportNames: (names: string[]) => void;
+  onCopyNames: (names: string[]) => void;
+  onMigrateNames: (names: string[]) => void;
+  onDeleteNames: (names: string[]) => void;
+}) {
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
+    const next: Record<string, boolean> = {};
+    for (const group of groups) {
+      next[group.source] = group.foldedByDefault;
+    }
+    return next;
+  });
+
+  const visibleGroups = groups
+    .map((group) => ({
+      group,
+      servers: passesFilter(group.source, filter)
+        ? group.servers.slice().sort((a, b) => a.name.localeCompare(b.name))
+        : [],
+    }))
+    .filter((item) => item.servers.length > 0);
+
+  const totalVisible = visibleGroups.reduce((sum, item) => sum + item.servers.length, 0);
+
+  if (totalVisible === 0) {
+    return (
+      <p className="empty">
+        {groups.every((g) => g.servers.length === 0)
+          ? "这个客户端还没有 MCP。"
+          : "没有匹配的 MCP。试试清空搜索或换筛选。"}
+      </p>
+    );
+  }
+
+  return (
+    <div className="skill-groups">
+      {visibleGroups.map(({ group, servers }) => {
+        const isFolded = folded[group.source] ?? group.foldedByDefault;
+        return (
+          <section key={group.source} className="skill-group">
+            <button
+              type="button"
+              className="group-toggle"
+              aria-expanded={!isFolded}
+              onClick={() =>
+                setFolded((prev) => ({
+                  ...prev,
+                  [group.source]: !isFolded,
+                }))
+              }
+            >
+              <span>{sourceLabel(group.source)}</span>
+              <span className="group-count">{servers.length}</span>
+              <span className="group-chevron" aria-hidden>
+                {isFolded ? "▸" : "▾"}
+              </span>
+            </button>
+            {isFolded ? null : (
+              <ul className="skill-flat-list">
+                {servers.map((entry) => {
+                  const source = group.source;
+                  const isSelected =
+                    selected?.entry.name === entry.name && selected.source === source;
+                  const canSelect = source !== "notInstalled";
+                  const showCheck = canSelect && (canTransfer || client.writable);
+                  const showActions = canSelect;
+                  return (
+                    <li key={`${source}-${entry.name}`} className="skill-flat-row">
+                      {showCheck ? (
+                        <label className="skill-check">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(checked[entry.name])}
+                            onChange={(event) =>
+                              onToggleChecked(entry.name, event.target.checked)
+                            }
+                          />
+                        </label>
+                      ) : (
+                        <span className="skill-check-spacer" />
+                      )}
+                      <button
+                        type="button"
+                        className={isSelected ? "skill-row-btn selected" : "skill-row-btn"}
+                        onClick={() => onOpenEntry(entry, source)}
+                      >
+                        <span className="skill-row-main">
+                          <span className="skill-name">{entry.name}</span>
+                          <span className={`status-chip tone-${sourceTone(source)}`}>
+                            <span className="status-dot" aria-hidden />
+                            {sourceLabel(source)}
+                          </span>
+                        </span>
+                      </button>
+                      {showActions ? (
+                        <div className="row-actions">
+                          {source === "localOnly" ? (
+                            <button
+                              type="button"
+                              className="btn ghost compact"
+                              disabled={busy}
+                              onClick={() => onImportNames([entry.name])}
+                            >
+                              收入库
+                            </button>
+                          ) : null}
+                          {canTransfer ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn ghost compact"
+                                disabled={busy}
+                                onClick={() => onMigrateNames([entry.name])}
+                              >
+                                迁移
+                              </button>
+                              <button
+                                type="button"
+                                className="btn ghost compact"
+                                disabled={busy}
+                                onClick={() => onCopyNames([entry.name])}
+                              >
+                                复制
+                              </button>
+                            </>
+                          ) : null}
+                          {client.writable ? (
+                            <button
+                              type="button"
+                              className="btn ghost danger compact"
+                              disabled={busy}
+                              onClick={() => onDeleteNames([entry.name])}
+                            >
+                              删除
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }

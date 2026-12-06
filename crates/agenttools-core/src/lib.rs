@@ -17,7 +17,8 @@ mod sync;
 mod webdav;
 
 pub use agent::{
-    apply_upgradable, preset_offers, register_agent, scan_skills, AgentRegistration, AgentScan,
+    apply_upgradable, preset_offers, register_agent, scan_skills, unregister_agent,
+    AgentRegistration, AgentScan,
     PresetOffer, SkillEntry, SkillGroup, SkillPage, SlotScan,
 };
 pub use dedupe::{
@@ -25,8 +26,9 @@ pub use dedupe::{
     DedupeCleanupPreview, DedupeRemoval, DuplicateGroup, DuplicateLocation,
 };
 pub use skill::{
-    adopt_from_slot, copy_skills, copy_skills_overwrite, delete_slot_skills, import_skill,
-    install_skill, list_skill_copy_diff_files, list_skill_diff_files, migrate_skills,
+    adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_slot_skills,
+    import_skill, import_skills, install_skill, install_skill_to_slots,
+    list_skill_copy_diff_files, list_skill_diff_files, migrate_skills,
     overwrite_from_library, preview_delete_slot_skills, read_skill_copy_diff_file,
     read_skill_diff_file, read_skill_preview, set_expected_install, CopySkillsResult,
     DeleteSkillsPreview, ExpectedSkill, SkillDiffSides, SkillPreview,
@@ -41,13 +43,15 @@ pub use hotkey::{
 pub use mcp::{
     adopt_mcp_from_client, copy_mcp, copy_mcp_overwrite, delete_mcp_from_client,
     delete_mcp_from_client_with_credentials,
-    import_mcp, install_mcp, mcp_preset_offers, mcp_secret_account_key,
+    import_mcp, import_mcp_many, install_mcp, install_mcp_many, mcp_preset_offers,
+    mcp_secret_account_key,
     migrate_mcp, overwrite_mcp_from_library, preview_delete_mcp, read_mcp_diff,
-    register_mcp_client, scan_mcp, set_mcp_expected_install, CopyMcpResult, DeleteMcpPreview,
+    register_mcp_client, scan_mcp, set_mcp_expected_install, unregister_mcp_client,
+    CopyMcpResult, DeleteMcpPreview,
     McpClientRegistration, McpClientScan, McpDiffSides, McpEntry, McpGroup, McpPage,
     McpPresetOffer, McpServerBody,
 };
-pub use open::{open_app, OpenError, OpenPaths, OpenedApp};
+pub use open::{library_path, open_app, OpenError, OpenPaths, OpenedApp};
 pub use profile::{
     MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot, SyncMode, WebDavTier,
 };

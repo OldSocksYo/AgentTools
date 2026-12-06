@@ -236,7 +236,15 @@ export default function SkillPreview({ preview, loading, error }: Props) {
           onScroll={onProseScroll}
         >
           {parsed.body ? (
-            <Markdown components={{ a: MarkdownLink }}>{parsed.body}</Markdown>
+            <Markdown
+              components={{
+                a: ({ href, children }) => (
+                  <MarkdownLink href={href}>{children}</MarkdownLink>
+                ),
+              }}
+            >
+              {parsed.body}
+            </Markdown>
           ) : (
             <p className="empty">正文为空</p>
           )}

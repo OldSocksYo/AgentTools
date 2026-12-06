@@ -201,6 +201,15 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+pub fn library_path(paths: &OpenPaths) -> Result<PathBuf, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    if profile.library_path.trim().is_empty() {
+        Ok(paths.default_library_dir.clone())
+    } else {
+        Ok(PathBuf::from(profile.library_path))
+    }
+}
+
 pub(crate) fn load_profile(config_dir: &Path) -> Result<MachineProfile, OpenError> {
     let (profile, _) = read_or_default_profile(&config_dir.join("profile.toml"))?;
     Ok(profile)

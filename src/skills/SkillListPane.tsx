@@ -1,10 +1,11 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import {
   expectedScopeChip,
   sourceLabel,
   sourceTone,
   STATUS_FILTER_OPTIONS,
 } from "./labels";
+import { writableNotInstalledSlots } from "./library";
 import type {
   AgentScan,
   LibrarySkillRow,
@@ -199,6 +200,7 @@ export default function SkillListPane(props: Props) {
           />
         ) : props.slot ? (
           <AgentSkillList
+            key={props.slot.path}
             agent={props.agent}
             slot={props.slot}
             groups={props.groups}
@@ -284,11 +286,7 @@ function LibraryList({
     <ul className="skill-flat-list">
       {visible.map((row) => {
         const active = selectedName === row.name;
-        const canInstall = agents.some(
-          (agent) =>
-            row.agentStatuses[agent.id] === "notInstalled" &&
-            agent.slots.some((slot) => slot.writable),
-        );
+        const canInstall = writableNotInstalledSlots(agents, row.name).length > 0;
         const canDiff = agents.some(
           (agent) => row.agentStatuses[agent.id] === "modified",
         );
@@ -417,17 +415,13 @@ function AgentSkillList({
   onDeleteNames: (names: string[]) => void;
   duplicateNames: Set<string>;
 }) {
-  const [folded, setFolded] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
     const next: Record<string, boolean> = {};
     for (const group of groups) {
       next[group.source] = group.foldedByDefault;
     }
-    setFolded(next);
-    // Reset fold defaults when switching slots; keep user toggles across refreshes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slot.path]);
+    return next;
+  });
 
   const visibleGroups = groups
     .map((group) => ({

@@ -88,6 +88,36 @@ impl SystemGit {
         }
     }
 
+    /// Origin URL, or empty when the library is not a repo or has no origin.
+    pub fn read_origin(library: &Path) -> Result<String, String> {
+        if !library.is_dir() {
+            return Ok(String::new());
+        }
+        let output = Self::git(library, &["remote", "get-url", "origin"])?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        } else {
+            Ok(String::new())
+        }
+    }
+
+    /// Point `origin` at `url`. Initializes the repo when needed. Does not write user.name or user.email.
+    pub fn set_origin(library: &Path, url: &str) -> Result<(), String> {
+        if !library.is_dir() {
+            std::fs::create_dir_all(library).map_err(|e| format!("无法创建库目录：{e}"))?;
+        }
+        let mut git = Self::new();
+        if !git.is_repository(library)? {
+            git.init_repository(library)?;
+        }
+        let current = Self::git(library, &["remote", "get-url", "origin"])?;
+        if current.status.success() {
+            Self::git_ok(library, &["remote", "set-url", "origin", url]).map(|_| ())
+        } else {
+            Self::git_ok(library, &["remote", "add", "origin", url]).map(|_| ())
+        }
+    }
+
     fn remotes_empty(library: &Path) -> Result<bool, String> {
         let remotes = Self::git(library, &["remote"])?;
         Ok(!remotes.status.success()
