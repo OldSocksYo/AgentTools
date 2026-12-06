@@ -161,7 +161,7 @@ function DeleteConfirm({
           ))}
         </ul>
       ) : null}
-      {pending.serverNames.length === 1 ? (
+      {pending.serverNames.length === 1 && pending.inLibrary ? (
         <label>
           <input
             type="checkbox"

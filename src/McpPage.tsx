@@ -57,6 +57,8 @@ export default function McpPage({
   const nameFilterRef = useRef<HTMLInputElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<McpStatusFilter>("all");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const scanRequestIdRef = useRef(0);
   const [selected, setSelected] = useState<SelectedMcp | null>(null);
   const [libraryRow, setLibraryRow] = useState<McpLibraryRow | null>(null);
   const [diff, setDiff] = useState<McpDiffSides | null>(null);
@@ -77,13 +79,31 @@ export default function McpPage({
 
   const refresh = useCallback(
     async (query: string) => {
+      const requestId = ++scanRequestIdRef.current;
       const result = await invoke<McpPageData>("scan_mcp", { nameQuery: query });
+      if (requestId !== scanRequestIdRef.current) {
+        return result;
+      }
       setPage(result);
       onError(null);
       return result;
     },
     [onError],
   );
+
+  function beginBusy(): boolean {
+    if (busyRef.current) {
+      return false;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    return true;
+  }
+
+  function endBusy() {
+    busyRef.current = false;
+    setBusy(false);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -174,17 +194,16 @@ export default function McpPage({
   }, [selected, page?.clients, view]);
 
   async function runBusy(action: () => Promise<void>) {
-    if (busy) {
+    if (!beginBusy()) {
       return;
     }
-    setBusy(true);
     try {
       await action();
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      endBusy();
     }
   }
 
@@ -211,8 +230,23 @@ export default function McpPage({
     });
   }
 
+  const filteredVisibleNames = useMemo(() => {
+    if (!selectedClient) {
+      return new Set<string>();
+    }
+    const names = new Set<string>();
+    for (const group of selectedClient.groups) {
+      for (const server of group.servers) {
+        if (statusFilter === "all" || group.source === statusFilter) {
+          names.add(server.name);
+        }
+      }
+    }
+    return names;
+  }, [selectedClient, statusFilter]);
+
   const checkedNames = Object.entries(checked)
-    .filter(([, on]) => on)
+    .filter(([name, on]) => on && filteredVisibleNames.has(name))
     .map(([name]) => name);
 
   function sourceOfChecked(name: string): string | null {
@@ -265,7 +299,12 @@ export default function McpPage({
     serverNames: string[],
     targetClientIds: string[],
   ) {
-    if (!selectedClient || busy || serverNames.length === 0 || targetClientIds.length === 0) {
+    if (
+      !selectedClient ||
+      busyRef.current ||
+      serverNames.length === 0 ||
+      targetClientIds.length === 0
+    ) {
       return;
     }
     const targets = targetClientIds
@@ -312,22 +351,25 @@ export default function McpPage({
   }
 
   async function confirmImportBatch(clientIds: string[]) {
-    if (!selectedClient || busy || !pendingImportNames || pendingImportNames.length === 0) {
+    if (
+      !selectedClient ||
+      !pendingImportNames ||
+      pendingImportNames.length === 0 ||
+      !beginBusy()
+    ) {
       return;
     }
     if (clientIds.length === 0) {
+      endBusy();
       onError("请至少勾选一个客户端");
       return;
     }
-    setBusy(true);
     try {
-      for (const serverName of pendingImportNames) {
-        await invoke("import_mcp", {
-          clientId: selectedClient.id,
-          serverName,
-          agentIds: clientIds,
-        });
-      }
+      await invoke("import_mcp_many", {
+        clientId: selectedClient.id,
+        serverNames: pendingImportNames,
+        agentIds: clientIds,
+      });
       setPendingImportNames(null);
       setChecked({});
       setSelected(null);
@@ -337,12 +379,12 @@ export default function McpPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      endBusy();
     }
   }
 
   async function beginDelete(serverNames: string[]) {
-    if (!selectedClient || busy || serverNames.length === 0) {
+    if (!selectedClient || serverNames.length === 0) {
       return;
     }
     await runBusy(async () => {
@@ -350,10 +392,17 @@ export default function McpPage({
         clientId: selectedClient.id,
         serverNames,
       });
+      const singleName = serverNames.length === 1 ? serverNames[0] : null;
+      const inLibrary = singleName
+        ? (selectedClient.groups
+            .flatMap((group) => group.servers)
+            .find((server) => server.name === singleName)?.inLibrary ?? false)
+        : false;
       setPendingDelete({
         serverNames,
         preview,
         alsoDeleteLibrary: false,
+        inLibrary,
       });
       setPendingTransfer(null);
       setPendingTargetPick(null);
@@ -451,9 +500,21 @@ export default function McpPage({
           canImport={checkedLocalOnly.length > 0}
           onImport={openImportBatch}
           onImportNames={openImportNames}
-          onCopyNames={(names) => openTransferPick("copy", names)}
-          onMigrateNames={(names) => openTransferPick("migrate", names)}
-          onDeleteNames={(names) => void beginDelete(names)}
+          onCopyNames={(names) =>
+            openTransferPick(
+              "copy",
+              names.filter((name) => filteredVisibleNames.has(name)),
+            )
+          }
+          onMigrateNames={(names) =>
+            openTransferPick(
+              "migrate",
+              names.filter((name) => filteredVisibleNames.has(name)),
+            )
+          }
+          onDeleteNames={(names) =>
+            void beginDelete(names.filter((name) => filteredVisibleNames.has(name)))
+          }
           nameQuery={nameQuery}
           onNameQuery={(q) => {
             setNameQuery(q);
@@ -473,7 +534,11 @@ export default function McpPage({
           clients={page?.clients ?? []}
           defaultClientId={selectedClient?.id ?? null}
           busy={busy}
-          onCancel={() => setPendingImportNames(null)}
+          onCancel={() => {
+            if (!busy) {
+              setPendingImportNames(null);
+            }
+          }}
           onConfirm={(ids) => void confirmImportBatch(ids)}
         />
       ) : null}
@@ -483,16 +548,18 @@ export default function McpPage({
           row={pendingLibraryInstall}
           clients={page?.clients ?? []}
           busy={busy}
-          onCancel={() => setPendingLibraryInstall(null)}
+          onCancel={() => {
+            if (!busy) {
+              setPendingLibraryInstall(null);
+            }
+          }}
           onConfirm={(clientIds) => {
             const serverName = pendingLibraryInstall.name;
             void runBusy(async () => {
-              for (const clientId of clientIds) {
-                await invoke("install_mcp", {
-                  clientId,
-                  serverName,
-                });
-              }
+              await invoke("install_mcp_many", {
+                serverName,
+                clientIds,
+              });
               setPendingLibraryInstall(null);
               const next = await refresh(nameQuery);
               if (selected?.entry.name === serverName) {
@@ -511,7 +578,11 @@ export default function McpPage({
           row={pendingLibraryExpected}
           clients={page?.clients ?? []}
           busy={busy}
-          onCancel={() => setPendingLibraryExpected(null)}
+          onCancel={() => {
+            if (!busy) {
+              setPendingLibraryExpected(null);
+            }
+          }}
           onConfirm={(clientIds, machinesText) => {
             const serverName = pendingLibraryExpected.name;
             void runBusy(async () => {
@@ -543,7 +614,11 @@ export default function McpPage({
           serverNames={pendingTargetPick.serverNames}
           targets={otherTargets}
           busy={busy}
-          onCancel={() => setPendingTargetPick(null)}
+          onCancel={() => {
+            if (!busy) {
+              setPendingTargetPick(null);
+            }
+          }}
           onConfirm={(ids) =>
             void runTransferToTargets(
               pendingTargetPick.mode,
@@ -621,10 +696,14 @@ export default function McpPage({
             if (!selectedClient || !pendingDelete) {
               return;
             }
+            const alsoDeleteLibrary =
+              pendingDelete.alsoDeleteLibrary &&
+              pendingDelete.inLibrary &&
+              pendingDelete.serverNames.length === 1;
             await invoke("delete_mcp_from_client", {
               clientId: selectedClient.id,
               serverNames: pendingDelete.serverNames,
-              alsoDeleteLibrary: pendingDelete.alsoDeleteLibrary,
+              alsoDeleteLibrary,
             });
             setPendingDelete(null);
             setChecked({});

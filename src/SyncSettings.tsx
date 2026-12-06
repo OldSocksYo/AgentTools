@@ -20,8 +20,14 @@ type SyncSettingsView = {
 type Props = {
   libraryPath: string;
   machineName: string;
-  onStatusChange: (statusLabel: string, mode: SyncMode, webdavUrl: string) => void;
+  onStatusChange: (
+    statusLabel: string,
+    mode: SyncMode,
+    webdavUrl: string,
+    gitRemoteUrl?: string,
+  ) => void;
   onError: (message: string | null) => void;
+  onGitRemoteChange: (url: string) => void;
 };
 
 /** Turn a keydown into a stable accelerator string (e.g. Ctrl+Shift+P). */
@@ -77,6 +83,19 @@ function codeToAcceleratorKey(code: string): string | null {
     Period: ".",
     Slash: "/",
     Backquote: "`",
+    ArrowUp: "Up",
+    ArrowDown: "Down",
+    ArrowLeft: "Left",
+    ArrowRight: "Right",
+    Enter: "Enter",
+    Escape: "Escape",
+    Tab: "Tab",
+    Backspace: "Backspace",
+    Delete: "Delete",
+    Home: "Home",
+    End: "End",
+    PageUp: "PageUp",
+    PageDown: "PageDown",
   };
   return named[code] ?? null;
 }
@@ -104,6 +123,7 @@ export default function SyncSettings({
   machineName,
   onStatusChange,
   onError,
+  onGitRemoteChange,
 }: Props) {
   const [mode, setMode] = useState<SyncMode>("off");
   const [loading, setLoading] = useState(true);
@@ -113,6 +133,9 @@ export default function SyncSettings({
   const [webdavTier, setWebdavTier] = useState<WebDavTier>("free");
   const [webdavPassword, setWebdavPassword] = useState("");
   const [webdavSaving, setWebdavSaving] = useState(false);
+  const [gitRemoteUrl, setGitRemoteUrl] = useState("");
+  const [gitRemoteDraft, setGitRemoteDraft] = useState("");
+  const [gitRemoteSaving, setGitRemoteSaving] = useState(false);
   const [hotkey, setHotkey] = useState("");
   const [recording, setRecording] = useState(false);
   const [hotkeySaving, setHotkeySaving] = useState(false);
@@ -124,11 +147,12 @@ export default function SyncSettings({
     let cancelled = false;
     (async () => {
       try {
-        const [view, savedHotkey, scanned, mcpScanned] = await Promise.all([
+        const [view, savedHotkey, scanned, mcpScanned, remote] = await Promise.all([
           invoke<SyncSettingsView>("read_sync_settings"),
           invoke<string>("read_hotkey"),
           invoke<SkillPage>("scan_skills", { nameQuery: "" }),
           invoke<McpPage>("scan_mcp", { nameQuery: "" }),
+          invoke<string>("read_git_remote"),
         ]);
         if (!cancelled) {
           setMode(view.mode);
@@ -137,10 +161,13 @@ export default function SyncSettings({
           setWebdavTier(view.webdavTier ?? "free");
           // Password is never echoed from the backend.
           setWebdavPassword("");
+          setGitRemoteUrl(remote);
+          setGitRemoteDraft(remote);
           setHotkey(savedHotkey);
           setSkillPage(scanned);
           setMcpPage(mcpScanned);
-          onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "");
+          onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "", remote);
+          onGitRemoteChange(remote);
           onError(null);
           setLoading(false);
         }
@@ -154,7 +181,7 @@ export default function SyncSettings({
     return () => {
       cancelled = true;
     };
-  }, [onError, onStatusChange]);
+  }, [onError, onGitRemoteChange, onStatusChange]);
 
   async function selectMode(next: SyncMode) {
     if (saving || next === mode) {
@@ -168,7 +195,12 @@ export default function SyncSettings({
       setWebdavUsername(view.webdavUsername ?? webdavUsername);
       setWebdavTier(view.webdavTier ?? webdavTier);
       setWebdavPassword("");
-      onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? webdavUrl);
+      onStatusChange(
+        view.statusLabel,
+        view.mode,
+        view.webdavUrl ?? webdavUrl,
+        gitRemoteUrl,
+      );
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -197,12 +229,35 @@ export default function SyncSettings({
       setWebdavUsername(view.webdavUsername ?? "");
       setWebdavTier(view.webdavTier ?? "free");
       setWebdavPassword("");
-      onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "");
+      onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "", gitRemoteUrl);
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
       setWebdavSaving(false);
+    }
+  }
+
+  async function saveGitRemote(event: FormEvent) {
+    event.preventDefault();
+    if (gitRemoteSaving) {
+      return;
+    }
+    setGitRemoteSaving(true);
+    try {
+      const url = gitRemoteDraft.trim();
+      await invoke("set_git_remote", { url });
+      setGitRemoteUrl(url);
+      setGitRemoteDraft(url);
+      onGitRemoteChange(url);
+      const view = await invoke<SyncSettingsView>("read_sync_settings");
+      setMode(view.mode);
+      onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? webdavUrl, url);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGitRemoteSaving(false);
     }
   }
 
@@ -229,6 +284,10 @@ export default function SyncSettings({
     }
     event.preventDefault();
     event.stopPropagation();
+    if (event.code === "Escape") {
+      setRecording(false);
+      return;
+    }
     const combo = acceleratorFromKeydown(event);
     if (!combo) {
       return;
@@ -289,7 +348,7 @@ export default function SyncSettings({
           <section className="settings-card">
             <h3 className="settings-section-title">同步</h3>
             <p className="sync-settings-lead">同一时刻只能选一种。顶栏显示这台机器的状态。</p>
-            <fieldset className="sync-mode-list" disabled={saving || webdavSaving}>
+            <fieldset className="sync-mode-list" disabled={saving || webdavSaving || gitRemoteSaving}>
               <legend className="visually-hidden">同步方式</legend>
               {OPTIONS.map((option) => {
                 const selected = mode === option.mode;
@@ -312,6 +371,26 @@ export default function SyncSettings({
                 );
               })}
             </fieldset>
+            {mode === "git" ? (
+              <form className="webdav-settings" onSubmit={(e) => void saveGitRemote(e)}>
+                <label className="webdav-field">
+                  <span>远端 URL（origin）</span>
+                  <input
+                    type="url"
+                    value={gitRemoteDraft}
+                    onChange={(e) => setGitRemoteDraft(e.target.value)}
+                    placeholder="https://… 或 git@…"
+                    autoComplete="off"
+                  />
+                </label>
+                <p className="sync-settings-lead">
+                  提交身份使用本机 Git 配置（user.name / user.email），此处不设置。
+                </p>
+                <button type="submit" className="webdav-save" disabled={gitRemoteSaving}>
+                  {gitRemoteSaving ? "保存中…" : "保存远端"}
+                </button>
+              </form>
+            ) : null}
             {mode === "webdav" ? (
               <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
                 <p className="webdav-warning">
@@ -395,7 +474,6 @@ export default function SyncSettings({
                   recordRef.current?.focus();
                 }}
                 onKeyDown={onHotkeyKeyDown}
-                onBlur={() => setRecording(false)}
               >
                 {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
               </button>

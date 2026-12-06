@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   expectedScopeChip,
   sourceLabel,
@@ -94,16 +94,28 @@ function flattenGroups(groups: SkillGroup[]): FlatRow[] {
 }
 
 export default function SkillListPane(props: Props) {
-  const checkedCount =
+  const visibleNameSet =
     props.mode === "agent"
-      ? Object.values(props.checkedSkills).filter(Boolean).length
-      : 0;
+      ? new Set(
+          flattenGroups(props.groups)
+            .filter((row) =>
+              passesFilter(
+                row.source,
+                row.skill.name,
+                props.statusFilter,
+                props.duplicateNames,
+              ),
+            )
+            .map((row) => row.skill.name),
+        )
+      : new Set<string>();
   const checkedNames =
     props.mode === "agent"
       ? Object.entries(props.checkedSkills)
-          .filter(([, on]) => on)
+          .filter(([name, on]) => on && visibleNameSet.has(name))
           .map(([name]) => name)
       : [];
+  const checkedCount = checkedNames.length;
 
   const notInstalledCount =
     props.mode === "library"
@@ -405,111 +417,160 @@ function AgentSkillList({
   onDeleteNames: (names: string[]) => void;
   duplicateNames: Set<string>;
 }) {
-  const rows = flattenGroups(groups).filter((row) =>
-    passesFilter(row.source, row.skill.name, filter, duplicateNames),
-  );
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const next: Record<string, boolean> = {};
+    for (const group of groups) {
+      next[group.source] = group.foldedByDefault;
+    }
+    setFolded(next);
+  }, [slot.path, groups]);
+
+  const visibleGroups = groups
+    .map((group) => ({
+      group,
+      skills: group.skills
+        .filter((skill) =>
+          passesFilter(group.source, skill.name, filter, duplicateNames),
+        )
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }))
+    .filter((item) => item.skills.length > 0);
+
+  const totalVisible = visibleGroups.reduce((sum, item) => sum + item.skills.length, 0);
 
   return (
     <>
       {agent?.alsoReadsNote ? <p className="also-reads">{agent.alsoReadsNote}</p> : null}
-      {rows.length === 0 ? (
+      {totalVisible === 0 ? (
         <p className="empty">
           {groups.every((g) => g.skills.length === 0)
             ? "这个槽位还没有 skill。"
             : "没有匹配的 skill。试试清空搜索或换筛选。"}
         </p>
       ) : (
-        <ul className="skill-flat-list">
-          {rows.map(({ skill, source }) => {
-            const active = selectedSkill?.skill.name === skill.name;
-            const canSelect = source !== "notInstalled";
-            const showCheck = canSelect && (canTransfer || slot.writable);
-            const showActions = canSelect && source !== "notInstalled";
+        <div className="skill-groups">
+          {visibleGroups.map(({ group, skills }) => {
+            const isFolded = folded[group.source] ?? group.foldedByDefault;
             return (
-              <li key={`${source}-${skill.name}`} className="skill-flat-row">
-                {showCheck ? (
-                  <label className="skill-check">
-                    <input
-                      type="checkbox"
-                      checked={checkedSkills[skill.name] ?? false}
-                      onChange={(event) =>
-                        onToggleChecked(skill.name, event.target.checked)
-                      }
-                    />
-                  </label>
-                ) : (
-                  <span className="skill-check-spacer" />
-                )}
+              <section key={group.source} className="skill-group">
                 <button
                   type="button"
-                  className={active ? "skill-row-btn selected" : "skill-row-btn"}
-                  onClick={() => onOpenSkill(skill, source)}
+                  className="group-toggle"
+                  aria-expanded={!isFolded}
+                  onClick={() =>
+                    setFolded((prev) => ({
+                      ...prev,
+                      [group.source]: !isFolded,
+                    }))
+                  }
                 >
-                  <span className="skill-row-main">
-                    <span className="skill-name">{skill.name}</span>
-                    <span className={`status-chip tone-${sourceTone(source)}`}>
-                      <span className="status-dot" aria-hidden />
-                      {sourceLabel(source)}
-                    </span>
-                    {duplicateNames.has(skill.name) ? (
-                      <span className="status-chip tone-warn">
-                        <span className="status-dot" aria-hidden />
-                        重复
-                      </span>
-                    ) : null}
-                    {skill.alsoReadCollision ? (
-                      <span className="collision-mark">同名也会被读取</span>
-                    ) : null}
+                  <span>{sourceLabel(group.source)}</span>
+                  <span className="group-count">{skills.length}</span>
+                  <span className="group-chevron" aria-hidden>
+                    {isFolded ? "▸" : "▾"}
                   </span>
                 </button>
-                {showActions ? (
-                  <div className="row-actions">
-                    {source === "localOnly" ? (
-                      <button
-                        type="button"
-                        className="btn ghost compact"
-                        disabled={busy}
-                        onClick={() => onImportNames([skill.name])}
-                      >
-                        收入库
-                      </button>
-                    ) : null}
-                    {canTransfer ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn ghost compact"
-                          disabled={busy}
-                          onClick={() => onMigrateNames([skill.name])}
-                        >
-                          迁移
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost compact"
-                          disabled={busy}
-                          onClick={() => onCopyNames([skill.name])}
-                        >
-                          复制
-                        </button>
-                      </>
-                    ) : null}
-                    {slot.writable ? (
-                      <button
-                        type="button"
-                        className="btn ghost danger compact"
-                        disabled={busy}
-                        onClick={() => onDeleteNames([skill.name])}
-                      >
-                        删除
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </li>
+                {isFolded ? null : (
+                  <ul className="skill-flat-list">
+                    {skills.map((skill) => {
+                      const source = group.source;
+                      const active = selectedSkill?.skill.name === skill.name;
+                      const canSelect = source !== "notInstalled";
+                      const showCheck = canSelect && (canTransfer || slot.writable);
+                      const showActions = canSelect && source !== "notInstalled";
+                      return (
+                        <li key={`${source}-${skill.name}`} className="skill-flat-row">
+                          {showCheck ? (
+                            <label className="skill-check">
+                              <input
+                                type="checkbox"
+                                checked={checkedSkills[skill.name] ?? false}
+                                onChange={(event) =>
+                                  onToggleChecked(skill.name, event.target.checked)
+                                }
+                              />
+                            </label>
+                          ) : (
+                            <span className="skill-check-spacer" />
+                          )}
+                          <button
+                            type="button"
+                            className={active ? "skill-row-btn selected" : "skill-row-btn"}
+                            onClick={() => onOpenSkill(skill, source)}
+                          >
+                            <span className="skill-row-main">
+                              <span className="skill-name">{skill.name}</span>
+                              <span className={`status-chip tone-${sourceTone(source)}`}>
+                                <span className="status-dot" aria-hidden />
+                                {sourceLabel(source)}
+                              </span>
+                              {duplicateNames.has(skill.name) ? (
+                                <span className="status-chip tone-warn">
+                                  <span className="status-dot" aria-hidden />
+                                  重复
+                                </span>
+                              ) : null}
+                              {skill.alsoReadCollision ? (
+                                <span className="collision-mark">同名也会被读取</span>
+                              ) : null}
+                            </span>
+                          </button>
+                          {showActions ? (
+                            <div className="row-actions">
+                              {source === "localOnly" ? (
+                                <button
+                                  type="button"
+                                  className="btn ghost compact"
+                                  disabled={busy}
+                                  onClick={() => onImportNames([skill.name])}
+                                >
+                                  收入库
+                                </button>
+                              ) : null}
+                              {canTransfer ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn ghost compact"
+                                    disabled={busy}
+                                    onClick={() => onMigrateNames([skill.name])}
+                                  >
+                                    迁移
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn ghost compact"
+                                    disabled={busy}
+                                    onClick={() => onCopyNames([skill.name])}
+                                  >
+                                    复制
+                                  </button>
+                                </>
+                              ) : null}
+                              {slot.writable ? (
+                                <button
+                                  type="button"
+                                  className="btn ghost danger compact"
+                                  disabled={busy}
+                                  onClick={() => onDeleteNames([skill.name])}
+                                >
+                                  删除
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
             );
           })}
-        </ul>
+        </div>
       )}
     </>
   );

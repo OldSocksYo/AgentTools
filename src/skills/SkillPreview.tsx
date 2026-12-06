@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Markdown from "react-markdown";
 import { formatInvokeError } from "../formatError";
@@ -57,7 +64,7 @@ function MarkdownLink({
   children,
 }: {
   href?: string;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   async function onClick(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
