@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
 import {
   expectedScopeChip,
@@ -136,25 +136,8 @@ type TodoChip = {
 };
 
 export default function SkillListPane(props: Props) {
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreRef = useRef<HTMLDivElement | null>(null);
   const flatAgentRows =
     props.mode === "agent" ? flattenGroups(props.groups) : [];
-
-  useEffect(() => {
-    if (!moreOpen) {
-      return;
-    }
-    function onPointerDown(event: PointerEvent) {
-      const root = moreRef.current;
-      if (!root || root.contains(event.target as Node)) {
-        return;
-      }
-      setMoreOpen(false);
-    }
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [moreOpen]);
 
   const visibleNameSet =
     props.mode === "agent"
