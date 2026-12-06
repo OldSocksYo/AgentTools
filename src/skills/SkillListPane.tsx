@@ -289,40 +289,11 @@ export default function SkillListPane(props: Props) {
                   检查更新
                 </button>
               ) : null}
-              {maintenanceItems.length > 0 ? (
-                <div className="toolbar-more" ref={moreRef}>
-                  <button
-                    type="button"
-                    className="btn ghost compact"
-                    aria-expanded={moreOpen}
-                    aria-haspopup="menu"
-                    disabled={props.busy}
-                    onClick={() => setMoreOpen((open) => !open)}
-                  >
-                    更多
-                  </button>
-                  {moreOpen ? (
-                    <ul className="row-more-menu toolbar-more-menu" role="menu">
-                      {maintenanceItems.map((item) => (
-                        <li key={item.id} role="none">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="row-more-item"
-                            disabled={item.disabled}
-                            onClick={() => {
-                              setMoreOpen(false);
-                              item.onSelect();
-                            }}
-                          >
-                            {item.label}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ) : null}
+              <RowMoreMenu
+                items={maintenanceItems}
+                disabled={props.busy}
+                label="更多"
+              />
             </div>
           </div>
 

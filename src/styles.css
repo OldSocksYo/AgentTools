@@ -628,13 +628,8 @@ body,
   align-items: center;
 }
 
-.toolbar-more {
-  position: relative;
-}
-
-.toolbar-more-menu {
-  right: 0;
-  left: auto;
+.list-toolbar-trailing .row-more {
+  opacity: 1;
 }
 
 .slot-path {
