@@ -104,6 +104,8 @@ export default function SkillsPage({
     null,
   );
   const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
+  const [pendingImportAll, setPendingImportAll] =
+    useState<ImportAllLocalPreview | null>(null);
   const [pendingLibraryInstall, setPendingLibraryInstall] =
     useState<LibrarySkillRow | null>(null);
   const [pendingLibraryExpected, setPendingLibraryExpected] =
@@ -955,6 +957,55 @@ export default function SkillsPage({
 
   function openImportBatch() {
     openImportNames(checkedLocalOnly);
+  }
+
+  async function beginImportAllLocal() {
+    if (!beginBusy("正在扫描本机 skill…")) {
+      return;
+    }
+    try {
+      const preview = await invoke<ImportAllLocalPreview>(
+        "preview_import_all_local_skills",
+      );
+      setPendingImportAll(preview);
+      setPendingImportNames(null);
+      setPendingDelete(null);
+      setPendingDedupe(null);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function confirmImportAllLocal() {
+    if (!pendingImportAll || !beginBusy("正在一键收入库…")) {
+      return;
+    }
+    try {
+      const result = await invoke<ImportAllLocalResult>("import_all_local_skills");
+      setPendingImportAll(null);
+      await refresh(nameQuery);
+      await refreshDuplicates();
+      if (result.warnings.length > 0) {
+        onError(
+          `已收入 ${result.imported.length} 个，跳过已在库 ${result.skippedInLibrary.length} 个。部分失败：${result.warnings.join("；")}`,
+          "warn",
+        );
+      } else if (result.imported.length === 0) {
+        onError("没有新的 skill 需要收入库。", "info");
+      } else {
+        onError(
+          `已收入 ${result.imported.length} 个；跳过已在库 ${result.skippedInLibrary.length} 个。`,
+          "info",
+        );
+      }
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
   }
 
   async function confirmImportBatch(agentIds: string[]) {
