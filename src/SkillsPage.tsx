@@ -251,6 +251,7 @@ export default function SkillsPage({
     setCliMessage(null);
     setPendingTargetPick(null);
     setPendingImportNames(null);
+    setPendingImportAll(null);
     setPendingTransfer(null);
     setPendingDelete(null);
     setPendingDedupe(null);
@@ -950,6 +951,7 @@ export default function SkillsPage({
       return;
     }
     setPendingDelete(null);
+    setPendingImportAll(null);
     setPendingTransfer(null);
     setPendingTargetPick(null);
     setPendingImportNames(skillNames);
@@ -1317,6 +1319,7 @@ export default function SkillsPage({
           onInstallRow={setPendingLibraryInstall}
           onExpectedRow={setPendingLibraryExpected}
           onDiffRow={openLibraryDiff}
+          onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
           nameFilterRef={nameFilterRef}
@@ -1340,6 +1343,7 @@ export default function SkillsPage({
           canImport={checkedLocalOnly.length > 0}
           onImport={openImportBatch}
           onImportNames={openImportNames}
+          onImportAllLocal={() => void beginImportAllLocal()}
           onCopyNames={(names) => openTransferPick("copy", names)}
           onMigrateNames={(names) => openTransferPick("migrate", names)}
           onDeleteNames={(names) => void beginDelete(names)}
@@ -1377,6 +1381,19 @@ export default function SkillsPage({
             }
           }}
           onConfirm={(ids) => void confirmImportBatch(ids)}
+        />
+      ) : null}
+
+      {pendingImportAll ? (
+        <ImportAllLocalDialog
+          preview={pendingImportAll}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) {
+              setPendingImportAll(null);
+            }
+          }}
+          onConfirm={() => void confirmImportAllLocal()}
         />
       ) : null}
 

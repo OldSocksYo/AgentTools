@@ -12,9 +12,15 @@ use crate::open::{canonicalize_or_absolute, load_profile, OpenError, OpenPaths};
 use crate::profile::MachineProfile;
 
 const EXPECTED_INSTALL_FILE: &str = "expected-install.toml";
+const SKILL_META_FILE: &str = "skill-meta.toml";
 const SKILL_MD: &str = "SKILL.md";
 /// Soft cap so the UI preview stays responsive.
 const PREVIEW_MAX_CHARS: usize = 80_000;
+
+/// Library-side use-scope for a skill. Not part of SKILL.md body.
+pub const SKILL_SCOPE_GLOBAL: &str = "global";
+pub const SKILL_SCOPE_PROJECT: &str = "project";
+pub const SKILL_SCOPE_TEMP: &str = "temp";
 
 /// Readable SKILL.md preview for the detail pane. Does not write.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -110,6 +116,47 @@ pub struct ExpectedSkill {
 struct ExpectedInstallDoc {
     #[serde(default)]
     skill: Vec<ExpectedSkill>,
+}
+
+/// Library-side mark: 通用 / 项目 / 临时. Stored in `skill-meta.toml`, not SKILL.md.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillMeta {
+    pub name: String,
+    /// `global` | `project` | `temp`.
+    pub scope: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub note: String,
+    /// Optional calendar date `YYYY-MM-DD` for temp skills.
+    #[serde(default)]
+    pub expires: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+struct SkillMetaDoc {
+    #[serde(default)]
+    skill: Vec<SkillMeta>,
+}
+
+impl SkillMeta {
+    pub fn global_for(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            scope: SKILL_SCOPE_GLOBAL.to_string(),
+            project: String::new(),
+            note: String::new(),
+            expires: String::new(),
+        }
+    }
+
+    pub fn is_default_global(&self) -> bool {
+        self.scope == SKILL_SCOPE_GLOBAL
+            && self.project.trim().is_empty()
+            && self.note.trim().is_empty()
+            && self.expires.trim().is_empty()
+    }
 }
 
 /// Copy one skill directory from a slot into the library and write expected install.
@@ -445,6 +492,70 @@ pub fn install_skill_to_slots(
         install_skill(paths, slot_path, skill_name)?;
     }
     Ok(())
+}
+
+/// Load library-side skill marks. Missing file → empty (all skills treated as global).
+pub fn load_skill_meta(library: &Path) -> Result<Vec<SkillMeta>, OpenError> {
+    let path = library.join(SKILL_META_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&path)?;
+    let doc: SkillMetaDoc =
+        toml::from_str(&text).map_err(|e| OpenError::Skill(e.to_string()))?;
+    Ok(doc.skill)
+}
+
+pub fn skill_meta_for<'a>(entries: &'a [SkillMeta], skill_name: &str) -> SkillMeta {
+    entries
+        .iter()
+        .find(|e| e.name == skill_name)
+        .cloned()
+        .unwrap_or_else(|| SkillMeta::global_for(skill_name))
+}
+
+/// Replace library-side mark for one skill. `global` with empty extras removes the row.
+pub fn set_skill_meta(
+    paths: &OpenPaths,
+    skill_name: &str,
+    scope: &str,
+    project: &str,
+    note: &str,
+    expires: &str,
+) -> Result<(), OpenError> {
+    let skill_name = validate_skill_name(skill_name)?;
+    let scope = scope.trim();
+    if scope != SKILL_SCOPE_GLOBAL && scope != SKILL_SCOPE_PROJECT && scope != SKILL_SCOPE_TEMP {
+        return Err(OpenError::Skill(format!(
+            "unknown skill scope `{scope}` (use global, project, or temp)"
+        )));
+    }
+    let expires = expires.trim();
+    if !expires.is_empty() && !is_yyyy_mm_dd(expires) {
+        return Err(OpenError::Skill(
+            "expires must be YYYY-MM-DD or empty".into(),
+        ));
+    }
+
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+    if !library.join("skills").join(&skill_name).join(SKILL_MD).is_file() {
+        return Err(OpenError::Skill(format!(
+            "library has no skill `{skill_name}`"
+        )));
+    }
+
+    let meta = SkillMeta {
+        name: skill_name.clone(),
+        scope: scope.to_string(),
+        project: project.trim().to_string(),
+        note: note.trim().to_string(),
+        expires: expires.to_string(),
+    };
+    upsert_skill_meta(&library, &meta)
 }
 
 pub fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>, OpenError> {
@@ -1161,6 +1272,45 @@ fn resolve_two_slot_skill_dirs(
         )));
     }
     Ok((source_dir, target_dir))
+}
+
+fn is_yyyy_mm_dd(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 {
+        return false;
+    }
+    bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[0..4].iter().all(|b| b.is_ascii_digit())
+        && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+        && bytes[8..10].iter().all(|b| b.is_ascii_digit())
+}
+
+fn upsert_skill_meta(library: &Path, meta: &SkillMeta) -> Result<(), OpenError> {
+    let path = library.join(SKILL_META_FILE);
+    let mut doc = if path.exists() {
+        let text = fs::read_to_string(&path)?;
+        toml::from_str::<SkillMetaDoc>(&text).map_err(|e| OpenError::Skill(e.to_string()))?
+    } else {
+        SkillMetaDoc::default()
+    };
+
+    doc.skill.retain(|e| e.name != meta.name);
+    if !meta.is_default_global() {
+        doc.skill.push(meta.clone());
+        doc.skill.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
+    fs::create_dir_all(library)?;
+    if doc.skill.is_empty() {
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        return Ok(());
+    }
+    let text = toml::to_string_pretty(&doc).map_err(|e| OpenError::Skill(e.to_string()))?;
+    fs::write(path, text)?;
+    Ok(())
 }
 
 fn upsert_expected(
@@ -2847,6 +2997,40 @@ mod tests {
         let fresh_exp = expected.iter().find(|e| e.name == "fresh").unwrap();
         assert!(fresh_exp.agents.contains(&"general".to_string()));
         assert!(fresh_exp.agents.contains(&"cursor".to_string()));
+    }
+
+    #[test]
+    fn skill_meta_persists_and_clears_default_global() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+
+        set_skill_meta(
+            &paths,
+            "demo",
+            SKILL_SCOPE_PROJECT,
+            "eco-nexus",
+            "仅该仓库",
+            "",
+        )
+        .unwrap();
+        let loaded = load_skill_meta(&library).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].scope, SKILL_SCOPE_PROJECT);
+        assert_eq!(loaded[0].project, "eco-nexus");
+
+        set_skill_meta(&paths, "demo", SKILL_SCOPE_TEMP, "", "试一下", "2026-04-01").unwrap();
+        let loaded = load_skill_meta(&library).unwrap();
+        assert_eq!(loaded[0].scope, SKILL_SCOPE_TEMP);
+        assert_eq!(loaded[0].expires, "2026-04-01");
+
+        set_skill_meta(&paths, "demo", SKILL_SCOPE_GLOBAL, "", "", "").unwrap();
+        assert!(load_skill_meta(&library).unwrap().is_empty());
+        assert!(!library.join("skill-meta.toml").exists());
     }
 
     #[test]

@@ -16,6 +16,7 @@
     "allow-preview-import-all-local-skills",
     "allow-import-all-local-skills",
     "allow-set-expected-install",
+    "allow-set-skill-meta",
     "allow-install-skill",
     "allow-install-skill-to-slots",
     "allow-list-skill-diff-files",

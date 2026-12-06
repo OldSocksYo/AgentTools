@@ -44,6 +44,7 @@ use agenttools_core::{
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
     scan_mcp as core_scan_mcp, scan_skills as core_scan_skills,
     set_expected_install as core_set_expected_install,
+    set_skill_meta as core_set_skill_meta,
     set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
     set_sync_mode as core_set_sync_mode, primary_slot_path as core_primary_slot_path,
     repair_skill_lock as core_repair_skill_lock,
@@ -287,6 +288,28 @@ fn set_expected_install(
 ) -> Result<(), String> {
     core_set_expected_install(&open_paths()?, &skill_name, &agent_ids, &machines)
         .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_skill_meta(
+    state: State<'_, AppSyncState>,
+    skill_name: String,
+    scope: String,
+    project: String,
+    note: String,
+    expires: String,
+) -> Result<(), String> {
+    core_set_skill_meta(
+        &open_paths()?,
+        &skill_name,
+        &scope,
+        &project,
+        &note,
+        &expires,
+    )
+    .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
 }
@@ -979,6 +1002,7 @@ pub fn run() {
             preview_import_all_local_skills,
             import_all_local_skills,
             set_expected_install,
+            set_skill_meta,
             install_skill,
             install_skill_to_slots,
             list_skill_diff_files,

@@ -72,6 +72,7 @@ type SharedProps = {
   nameFilterRef: RefObject<HTMLInputElement | null>;
   statusFilter: StatusFilter;
   onStatusFilter: (filter: StatusFilter) => void;
+  onImportAllLocal: () => void;
 };
 
 type Props = SharedProps & (LibraryProps | AgentProps);
@@ -187,43 +188,54 @@ export default function SkillListPane(props: Props) {
                   未安装 {notInstalledCount}
                 </button>
               ) : null}
-              {props.mode === "agent" ? (
-                <div className="list-toolbar-trailing">
-                  {props.duplicateCount > 0 ? (
+              <div className="list-toolbar-trailing">
+                <button
+                  type="button"
+                  className="btn compact"
+                  disabled={props.busy}
+                  title="将本机各 Agent 与通用槽位中、库里还没有的 skill 收入库"
+                  onClick={props.onImportAllLocal}
+                >
+                  一键收入库
+                </button>
+                {props.mode === "agent" ? (
+                  <>
+                    {props.duplicateCount > 0 ? (
+                      <button
+                        type="button"
+                        className="btn compact"
+                        disabled={props.busy}
+                        title="清理跨 Agent 同名重复，可选择保留通用或其它 Agent"
+                        onClick={props.onDedupeAll}
+                      >
+                        清理重复 {props.duplicateCount}
+                      </button>
+                    ) : null}
+                    {props.canRepairLock ? (
+                      <button
+                        type="button"
+                        className="btn compact"
+                        disabled={props.busy}
+                        title="仅把当前 Agent 槽位里标记为缺锁的项补进锁，不写入其它 Agent"
+                        onClick={props.onRepairLock}
+                      >
+                        补全锁
+                        {props.missingLockNames.size > 0
+                          ? ` ${props.missingLockNames.size}`
+                          : ""}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn compact"
                       disabled={props.busy}
-                      title="清理跨 Agent 同名重复，可选择保留通用或其它 Agent"
-                      onClick={props.onDedupeAll}
+                      onClick={props.onCheckAllUpdates}
                     >
-                      清理重复 {props.duplicateCount}
+                      检查更新
                     </button>
-                  ) : null}
-                  {props.canRepairLock ? (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      disabled={props.busy}
-                      title="仅把当前 Agent 槽位里标记为缺锁的项补进锁，不写入其它 Agent"
-                      onClick={props.onRepairLock}
-                    >
-                      补全锁
-                      {props.missingLockNames.size > 0
-                        ? ` ${props.missingLockNames.size}`
-                        : ""}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn compact"
-                    disabled={props.busy}
-                    onClick={props.onCheckAllUpdates}
-                  >
-                    检查更新
-                  </button>
-                </div>
-              ) : null}
+                  </>
+                ) : null}
+              </div>
             </div>
           </div>
         </div>

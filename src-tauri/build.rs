@@ -12,6 +12,7 @@ fn main() {
                 "preview_import_all_local_skills",
                 "import_all_local_skills",
                 "set_expected_install",
+                "set_skill_meta",
                 "install_skill",
                 "install_skill_to_slots",
                 "list_skill_diff_files",

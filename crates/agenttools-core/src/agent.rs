@@ -129,6 +129,11 @@ pub struct SkillEntry {
     pub in_library: bool,
     pub expected_agents: Vec<String>,
     pub expected_machines: Vec<String>,
+    /// `global` | `project` | `temp` from library `skill-meta.toml`.
+    pub scope: String,
+    pub scope_project: String,
+    pub scope_note: String,
+    pub scope_expires: String,
 }
 
 
@@ -247,6 +252,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     // the agent in expected-install (e.g. Cursor still expected while only 通用 has it).
     let _ = crate::skill::reconcile_expected_to_installed_agents(paths);
     let expected = crate::skill::load_expected_install(library)?;
+    let skill_meta = crate::skill::load_skill_meta(library)?;
     let library_names: HashSet<String> = crate::skill::list_library_skill_names(library)?
         .into_iter()
         .collect();
@@ -315,6 +321,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
                 &agent.id,
                 &profile.machine_name,
                 &expected,
+                &skill_meta,
                 &library_names,
                 &library_hashes,
             )?;
@@ -419,6 +426,14 @@ fn paths_equal_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn apply_skill_meta(entry: &mut SkillEntry, meta_rows: &[crate::skill::SkillMeta]) {
+    let meta = crate::skill::skill_meta_for(meta_rows, &entry.name);
+    entry.scope = meta.scope;
+    entry.scope_project = meta.project;
+    entry.scope_note = meta.note;
+    entry.scope_expires = meta.expires;
+}
+
 fn scan_slot(
     slot: &Path,
     home: &Path,
@@ -427,6 +442,7 @@ fn scan_slot(
     agent_id: &str,
     machine_name: &str,
     expected: &[crate::skill::ExpectedSkill],
+    skill_meta: &[crate::skill::SkillMeta],
     library_names: &HashSet<String>,
     library_hashes: &HashMap<String, String>,
 ) -> Result<Vec<SkillGroup>, OpenError> {
@@ -459,7 +475,7 @@ fn scan_slot(
                 continue;
             }
             let expected_row = crate::skill::expected_for(expected, &name);
-            let entry = SkillEntry {
+            let mut entry = SkillEntry {
                 also_read_collision: collision_names.contains(&name),
                 name: name.clone(),
                 in_library: library_names.contains(&name),
@@ -469,7 +485,14 @@ fn scan_slot(
                 expected_machines: expected_row
                     .map(|e| e.machines.clone())
                     .unwrap_or_default(),
+                scope: crate::skill::SKILL_SCOPE_GLOBAL.to_string(),
+                scope_project: String::new(),
+                scope_note: String::new(),
+                scope_expires: String::new(),
             };
+            if entry.in_library {
+                apply_skill_meta(&mut entry, skill_meta);
+            }
             if lock_names.contains(&name) {
                 external.push(entry);
             } else if library_names.contains(&name) {
@@ -499,13 +522,19 @@ fn scan_slot(
         if !query.is_empty() && !row.name.to_ascii_lowercase().contains(query) {
             continue;
         }
-        not_installed.push(SkillEntry {
+        let mut entry = SkillEntry {
             name: row.name.clone(),
             also_read_collision: collision_names.contains(&row.name),
             in_library: true,
             expected_agents: row.agents.clone(),
             expected_machines: row.machines.clone(),
-        });
+            scope: crate::skill::SKILL_SCOPE_GLOBAL.to_string(),
+            scope_project: String::new(),
+            scope_note: String::new(),
+            scope_expires: String::new(),
+        };
+        apply_skill_meta(&mut entry, skill_meta);
+        not_installed.push(entry);
     }
 
     local_only.sort_by(|a, b| a.name.cmp(&b.name));
