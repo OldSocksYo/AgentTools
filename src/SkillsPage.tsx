@@ -1288,7 +1288,14 @@ export default function SkillsPage({
           setSelectedSkill(refreshed);
         }
       }
-      onError(null);
+      if (next.length === 0) {
+        onError(
+          selection ? "所选 skill 已是最新版。" : "全部已是最新版。",
+          "info",
+        );
+      } else {
+        onError(`发现 ${next.length} 个可升级。`, "info");
+      }
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
