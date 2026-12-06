@@ -8,6 +8,12 @@ import {
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
+import {
+  DeleteConfirmDialog,
+  DedupeConfirmDialog,
+  TransferOverwriteDialog,
+  UpgradeAdoptDialog,
+} from "./skills/ActionConfirmDialogs";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
 import LibraryInstallDialog from "./skills/LibraryInstallDialog";
@@ -448,12 +454,10 @@ export default function SkillsPage({
   }
 
   function closeDrawer() {
-    if (pendingDelete || pendingTransfer || pendingDedupe || pendingUpgradeAdopt) {
-      return;
-    }
     setSelectedSkill(null);
     setSelectedDiffPath(null);
     setDiffSides(null);
+    setDiffFiles([]);
   }
 
   async function applyFilter(query: string) {
@@ -1166,12 +1170,7 @@ export default function SkillsPage({
     }
   }
 
-  const drawerOpen =
-    selectedSkill !== null ||
-    pendingDelete !== null ||
-    pendingTransfer !== null ||
-    pendingDedupe !== null ||
-    pendingUpgradeAdopt !== null;
+  const drawerOpen = selectedSkill !== null;
 
   return (
     <div className="skills-page">
