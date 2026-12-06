@@ -1050,30 +1050,40 @@ export default function SkillsPage({
   }
 
   async function runRepairLock() {
-    if (!page?.lockRepair || !beginBusy("准备补全锁…")) {
+    const plan = page?.lockRepair;
+    if (!plan || plan.skillNames.length === 0) {
       return;
     }
-    const count = page.lockRepair.skillNames.length;
-    const source = page.lockRepair.source;
+    // Confirm before busy, and snapshot the plan so a second click can't reuse stale counts.
+    const count = plan.skillNames.length;
+    const source = plan.source;
     const ok = window.confirm(
       `将调用 npx skills add ${source}，补全 ${count} 个未入锁的工具安装 skill。\n可能从上游刷新本地目录。继续？`,
     );
     if (!ok) {
-      endBusy();
       return;
     }
-    onProgress?.(`正在补全锁（${count} 个）…`);
+    if (!beginBusy(`正在补全锁（${count} 个）…`)) {
+      return;
+    }
     try {
       const result = await invoke<SkillLockRepairResult>("repair_skill_lock");
       setCliWarnings(result.warnings);
       setCliMessage(result.message);
-      await refresh(nameQuery);
+      const next = await refresh(nameQuery);
       await refreshDuplicates();
-      onError(
+      const stillMissing =
         result.stillMissing.length > 0
-          ? `已补全 ${result.repaired.length} 个；仍缺：${result.stillMissing.join("、")}`
-          : null,
-      );
+          ? result.stillMissing
+          : (next.lockRepair?.skillNames ?? []);
+      if (stillMissing.length > 0) {
+        onError(
+          `已补全 ${result.repaired.length} 个；仍有 ${stillMissing.length} 个未入锁：${stillMissing.join("、")}。它们可能不属于 ${source}，需换来源再补。`,
+          "warn",
+        );
+      } else {
+        onError(`已补全 ${result.repaired.length} 个，锁已对齐。`, "info");
+      }
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
