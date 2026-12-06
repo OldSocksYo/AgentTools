@@ -93,18 +93,20 @@ export default function McpPage({
     [onError],
   );
 
-  function beginBusy(): boolean {
+  function beginBusy(label = "处理中…"): boolean {
     if (busyRef.current) {
       return false;
     }
     busyRef.current = true;
     setBusy(true);
+    onProgress?.(label);
     return true;
   }
 
   function endBusy() {
     busyRef.current = false;
     setBusy(false);
+    onProgress?.(null);
   }
 
   useEffect(() => {
