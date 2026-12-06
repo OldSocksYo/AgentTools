@@ -1,6 +1,12 @@
 # 2026-12-06 僵尸 / 重复 / 兼容遗留代码审查
 
-**清理进行中**（2026-12-06）：空闲同步接通 + 删未用 IPC；前端死回调/CSS；去掉 `folded_by_default`。
+**清理进度**（2026-12-06）：
+- [x] P0 空闲同步：shell 5s timer → `try_run_due_sync`；`App.tsx` 听 `sync-status`
+- [x] P1 删未用 IPC：`list_preset_offers` / `import_skill` / `import_mcp` / `migrate_*` / `run_due_sync`（IPC）
+- [x] P1 前端死回调 / `foldedByDefault` / 死 CSS / 多余 export；MCP 详情类名对齐
+- [x] P1 Core：去掉 `folded_by_default`；收窄 `duplicate_skill_names` / 无凭据 `read_sync_settings` / `GitIdentity`
+- [ ] P2 共享 Checkbox 对话框 / `RowMoreMenu` 复用 / WebDAV 解码去重（待做）
+- [ ] P3 `scrub_retired_artifacts` 收窄（暂留）
 
 范围：`src/`、`crates/agenttools-core/`、`src-tauri/`（不含 `node_modules` / `target` / 已删除的 prompts 业务）。
 

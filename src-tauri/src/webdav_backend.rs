@@ -1,11 +1,10 @@
 //! Real WebDAV client for the shell. Unit tests in core use FakeWebDav instead.
 
 use agenttools_core::{
-    ListPage, RemoteBytes, RemoteEntry, WebDavRemote, WebDavRemoteError, WEBDAV_PAGE_SIZE,
+    percent_decode_path, ListPage, RemoteBytes, RemoteEntry, WebDavRemote, WebDavRemoteError,
+    LISTING_INCOMPLETE_MSG, WEBDAV_PAGE_SIZE,
 };
 use std::collections::VecDeque;
-
-const LISTING_INCOMPLETE_MSG: &str = "WebDAV directory listing incomplete";
 
 pub struct HttpWebDav {
     base_url: String,
@@ -228,34 +227,8 @@ fn extract_tag(chunk: &str, chunk_lower: &str, local_name: &str) -> Option<Strin
     None
 }
 
-fn from_hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn percent_decode_path(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 fn validate_relative_path(path: &str) -> Result<(), WebDavRemoteError> {
+    // Empty path OK here (collection self / sync root); core validate_library_relative_path rejects "".
     if path.is_empty() {
         return Ok(());
     }
