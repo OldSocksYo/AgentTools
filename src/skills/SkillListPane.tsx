@@ -52,10 +52,12 @@ type AgentProps = {
   duplicateNames: Set<string>;
   canDedupe: boolean;
   onDedupe: () => void;
-  canCheckAllUpdates: boolean;
   onCheckAllUpdates: () => void;
   canRepairLock: boolean;
   onRepairLock: () => void;
+  missingLockNames: Set<string>;
+  onRepairLockNames: (names: string[]) => void;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
   canCheckUpdates: boolean;
   onCheckUpdates: () => void;
   canUpgrade: boolean;
@@ -183,30 +185,30 @@ export default function SkillListPane(props: Props) {
                   未安装 {notInstalledCount}
                 </button>
               ) : null}
-              {props.mode === "agent" &&
-              (props.canRepairLock || props.canCheckAllUpdates) ? (
+              {props.mode === "agent" ? (
                 <div className="list-toolbar-trailing">
                   {props.canRepairLock ? (
                     <button
                       type="button"
                       className="btn compact"
                       disabled={props.busy}
-                      title="把已识别但未写入锁的工具安装 skill 补进全局锁"
+                      title="把列表里标记为缺锁的工具安装 skill 补进全局锁"
                       onClick={props.onRepairLock}
                     >
                       补全锁
+                      {props.missingLockNames.size > 0
+                        ? ` ${props.missingLockNames.size}`
+                        : ""}
                     </button>
                   ) : null}
-                  {props.canCheckAllUpdates ? (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      disabled={props.busy}
-                      onClick={props.onCheckAllUpdates}
-                    >
-                      检查更新
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    className="btn compact"
+                    disabled={props.busy}
+                    onClick={props.onCheckAllUpdates}
+                  >
+                    检查更新
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -238,6 +240,7 @@ export default function SkillListPane(props: Props) {
             selectedSkill={props.selectedSkill}
             checkedSkills={props.checkedSkills}
             onToggleChecked={props.onToggleChecked}
+            onToggleAllChecked={props.onToggleAllChecked}
             onOpenSkill={props.onOpenSkill}
             busy={props.busy}
             canTransfer={props.canTransfer}
@@ -246,6 +249,8 @@ export default function SkillListPane(props: Props) {
             onMigrateNames={props.onMigrateNames}
             onDeleteNames={props.onDeleteNames}
             duplicateNames={props.duplicateNames}
+            missingLockNames={props.missingLockNames}
+            onRepairLockName={(name) => props.onRepairLockNames([name])}
           />
         ) : (
           <p className="empty">在左侧选择 Agent，或先到顶栏「设置」登记</p>

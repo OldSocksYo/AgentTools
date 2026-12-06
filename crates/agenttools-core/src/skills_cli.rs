@@ -516,10 +516,12 @@ pub fn plan_skill_lock_repair(home: &Path) -> Option<SkillLockRepairPlan> {
 
 /// Repair the global skill lock by re-adding missing kin skills through `npx skills add`.
 ///
-/// May refresh local skill files from the source. Names are validated before spawn.
+/// When `skill_names` is empty, repairs the full plan. Otherwise only the requested
+/// names that are still missing from the lock. May refresh local files from the source.
 pub fn repair_skill_lock(
     home: &Path,
     cli: &mut dyn SkillsCli,
+    skill_names: &[String],
 ) -> Result<SkillLockRepairResult, OpenError> {
     let Some(plan) = plan_skill_lock_repair(home) else {
         return Err(OpenError::Skill("没有需要补全的锁项".into()));
@@ -533,7 +535,35 @@ pub fn repair_skill_lock(
             plan.source
         )));
     }
-    for name in &plan.skill_names {
+
+    let missing: HashSet<&str> = plan.skill_names.iter().map(String::as_str).collect();
+    let mut selected = Vec::new();
+    if skill_names.is_empty() {
+        selected = plan.skill_names.clone();
+    } else {
+        for raw in skill_names {
+            let n = raw.trim();
+            if n.is_empty() {
+                continue;
+            }
+            if !missing.contains(n) {
+                return Err(OpenError::Skill(format!(
+                    "「{n}」不在缺锁列表中，或已写入锁"
+                )));
+            }
+            if n.starts_with('-') || n.contains(['/', '\\']) || n == "." || n == ".." {
+                return Err(OpenError::Skill(format!("invalid skill name `{n}`")));
+            }
+            if !selected.iter().any(|x: &String| x == n) {
+                selected.push(n.to_string());
+            }
+        }
+        if selected.is_empty() {
+            return Err(OpenError::Skill("请选择要补全的 skill".into()));
+        }
+        selected.sort();
+    }
+    for name in &selected {
         let n = name.trim();
         if n.is_empty() || n.starts_with('-') || n.contains(['/', '\\']) || n == "." || n == ".." {
             return Err(OpenError::Skill(format!("invalid skill name `{name}`")));
@@ -546,7 +576,7 @@ pub fn repair_skill_lock(
         "-g".into(),
         "-y".into(),
     ];
-    for name in &plan.skill_names {
+    for name in &selected {
         args.push("-s".into());
         args.push(name.clone());
     }
@@ -572,7 +602,7 @@ pub fn repair_skill_lock(
     let locked = parse_lock_skill_names(&lock_text);
     let mut repaired = Vec::new();
     let mut still_missing = Vec::new();
-    for name in &plan.skill_names {
+    for name in &selected {
         if locked.contains(name) {
             repaired.push(name.clone());
         } else {
@@ -861,7 +891,7 @@ mod tests {
             lock_path: lock_path.clone(),
             inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
         };
-        let result = repair_skill_lock(home.path(), &mut cli).unwrap();
+        let result = repair_skill_lock(home.path(), &mut cli, &[]).unwrap();
         assert_eq!(result.source, "owner/repo");
         assert_eq!(result.repaired, vec!["kin".to_string()]);
         assert!(result.still_missing.is_empty());
@@ -876,5 +906,52 @@ mod tests {
                 "kin".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn repair_skill_lock_can_target_one_name() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("other/agents")).unwrap();
+        fs::write(slot.join("other/SKILL.md"), "# other\n").unwrap();
+        fs::write(slot.join("other/agents/openai.yaml"), "x\n").unwrap();
+        let lock_path = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#,
+        )
+        .unwrap();
+
+        struct RewriteCli {
+            lock_path: PathBuf,
+            inner: FakeCli,
+        }
+        impl SkillsCli for RewriteCli {
+            fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
+                let out = self.inner.run(args)?;
+                fs::write(
+                    &self.lock_path,
+                    r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
+                )
+                .unwrap();
+                Ok(out)
+            }
+        }
+
+        let mut cli = RewriteCli {
+            lock_path: lock_path.clone(),
+            inner: FakeCli::default().push_ok(0, "Added kin\n", ""),
+        };
+        let result =
+            repair_skill_lock(home.path(), &mut cli, &["kin".into()]).unwrap();
+        assert_eq!(result.repaired, vec!["kin".to_string()]);
+        assert!(cli.inner.calls[0].iter().any(|a| a == "kin"));
+        assert!(!cli.inner.calls[0].iter().any(|a| a == "other"));
     }
 }

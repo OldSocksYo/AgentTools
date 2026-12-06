@@ -91,6 +91,16 @@ body,
   background: rgba(255, 246, 246, 0.97);
 }
 
+.app-status-warn {
+  border-color: #e0d0a8;
+  background: rgba(255, 250, 240, 0.97);
+}
+
+.app-status-info {
+  border-color: #c5d8e6;
+  background: rgba(240, 248, 252, 0.97);
+}
+
 .app-status-text {
   flex: 1;
   min-width: 0;
@@ -103,6 +113,10 @@ body,
 
 .app-status-error .app-status-text {
   color: #8a3030;
+}
+
+.app-status-warn .app-status-text {
+  color: #7a5a18;
 }
 
 .app-status-close,

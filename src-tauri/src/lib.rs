@@ -203,9 +203,10 @@ fn upgrade_skills(skill_names: Vec<String>) -> Result<SkillUpgradeResult, String
 }
 
 #[tauri::command]
-fn repair_skill_lock() -> Result<SkillLockRepairResult, String> {
+fn repair_skill_lock(skill_names: Option<Vec<String>>) -> Result<SkillLockRepairResult, String> {
     let mut cli = SystemSkillsCli;
-    core_repair_skill_lock(&home_dir()?, &mut cli).map_err(|e| e.to_string())
+    let names = skill_names.unwrap_or_default();
+    core_repair_skill_lock(&home_dir()?, &mut cli, &names).map_err(|e| e.to_string())
 }
 
 /// Re-scan and mark checked names as `upgradable` (separate from `modified` / overwrite).
