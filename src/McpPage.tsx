@@ -48,8 +48,10 @@ function findEntry(
 
 export default function McpPage({
   onError,
+  onProgress,
 }: {
   onError: (message: string | null) => void;
+  onProgress?: (label: string | null) => void;
 }) {
   const [page, setPage] = useState<McpPageData | null>(null);
   const [view, setView] = useState<McpSidebarView>("library");

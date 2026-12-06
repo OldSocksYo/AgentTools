@@ -68,9 +68,11 @@ function findSkill(
 
 export default function SkillsPage({
   onError,
+  onProgress,
   focusSearchNonce = 0,
 }: {
   onError: (message: string | null) => void;
+  onProgress?: (label: string | null) => void;
   focusSearchNonce?: number;
 }) {
   const [page, setPage] = useState<SkillPage | null>(null);
@@ -138,18 +140,20 @@ export default function SkillsPage({
     [onError, upgradableNames],
   );
 
-  function beginBusy(): boolean {
+  function beginBusy(label = "处理中…"): boolean {
     if (busyRef.current) {
       return false;
     }
     busyRef.current = true;
     setBusy(true);
+    onProgress?.(label);
     return true;
   }
 
   function endBusy() {
     busyRef.current = false;
     setBusy(false);
+    onProgress?.(null);
   }
 
   const refreshDuplicates = useCallback(async () => {
@@ -1009,7 +1013,7 @@ export default function SkillsPage({
   }
 
   async function runCheckUpdates(selectedNames?: string[]) {
-    if (!beginBusy()) {
+    if (!beginBusy("正在检查更新…")) {
       return;
     }
     try {
@@ -1046,7 +1050,7 @@ export default function SkillsPage({
   }
 
   async function runRepairLock() {
-    if (!page?.lockRepair || !beginBusy()) {
+    if (!page?.lockRepair || !beginBusy("准备补全锁…")) {
       return;
     }
     const count = page.lockRepair.skillNames.length;
@@ -1058,6 +1062,7 @@ export default function SkillsPage({
       endBusy();
       return;
     }
+    onProgress?.(`正在补全锁（${count} 个）…`);
     try {
       const result = await invoke<SkillLockRepairResult>("repair_skill_lock");
       setCliWarnings(result.warnings);
@@ -1077,7 +1082,7 @@ export default function SkillsPage({
   }
 
   async function runUpgrade(names: string[]) {
-    if (names.length === 0 || !selectedSlot || !beginBusy()) {
+    if (names.length === 0 || !selectedSlot || !beginBusy(`正在升级（${names.length} 个）…`)) {
       return;
     }
     try {
