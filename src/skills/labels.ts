@@ -1,4 +1,4 @@
-import type { StatusFilter } from "./types";
+import type { ScopeFilter, SkillEntry, SkillScope, StatusFilter } from "./types";
 
 export function sourceLabel(source: string): string {
   if (source === "external") {
@@ -105,4 +105,66 @@ export function expectedScopeChip(
     tone: "scope-agent",
     title: `期望安装：${names.join("、")}`,
   };
+}
+
+export const SCOPE_FILTER_OPTIONS: { id: ScopeFilter; label: string }[] = [
+  { id: "all", label: "全部标记" },
+  { id: "global", label: "通用" },
+  { id: "project", label: "项目" },
+  { id: "temp", label: "临时" },
+];
+
+export function normalizeScope(scope: string | undefined | null): SkillScope {
+  if (scope === "project" || scope === "temp") {
+    return scope;
+  }
+  return "global";
+}
+
+/** Use-scope chip from library skill-meta (hidden for plain global). */
+export function useScopeChip(skill: {
+  scope?: string;
+  scopeProject?: string;
+  scopeNote?: string;
+  scopeExpires?: string;
+}): { label: string; tone: string; title: string } | null {
+  const scope = normalizeScope(skill.scope);
+  if (scope === "global") {
+    return null;
+  }
+  if (scope === "project") {
+    const project = (skill.scopeProject || "").trim();
+    return {
+      label: project ? `项目·${project}` : "项目",
+      tone: "use-project",
+      title: [
+        project ? `项目：${project}` : "项目专用",
+        skill.scopeNote?.trim() || "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    };
+  }
+  const expires = (skill.scopeExpires || "").trim();
+  return {
+    label: expires ? `临时·至${expires}` : "临时",
+    tone: "use-temp",
+    title: [
+      "临时使用",
+      expires ? `到期 ${expires}` : "",
+      skill.scopeNote?.trim() || "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+export function skillMatchesScopeFilter(
+  skill: Pick<SkillEntry, "scope"> | { scope?: string },
+  filter: ScopeFilter,
+): boolean {
+  if (filter === "all") {
+    return true;
+  }
+  return normalizeScope(skill.scope) === filter;
 }

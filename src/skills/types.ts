@@ -1,9 +1,15 @@
+export type SkillScope = "global" | "project" | "temp";
+
 export type SkillEntry = {
   name: string;
   alsoReadCollision: boolean;
   inLibrary: boolean;
   expectedAgents: string[];
   expectedMachines: string[];
+  scope: SkillScope | string;
+  scopeProject: string;
+  scopeNote: string;
+  scopeExpires: string;
 };
 
 export type SkillGroup = {
@@ -129,6 +135,8 @@ export type StatusFilter =
   | "upgradable"
   | "duplicate";
 
+export type ScopeFilter = "all" | SkillScope;
+
 export type DuplicateLocation = {
   agentId: string;
   agentDisplayName: string;
@@ -213,6 +221,10 @@ export type LibrarySkillRow = {
   expectedAgents: string[];
   expectedMachines: string[];
   alsoReadCollision: boolean;
+  scope: SkillScope | string;
+  scopeProject: string;
+  scopeNote: string;
+  scopeExpires: string;
   /** agentId → source label key (consistent / notInstalled / …) */
   agentStatuses: Record<string, string>;
   /** Highest-priority status across agents for filtering/summary. */

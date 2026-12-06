@@ -84,6 +84,10 @@ export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
               expectedAgents: skill.expectedAgents,
               expectedMachines: skill.expectedMachines,
               alsoReadCollision: skill.alsoReadCollision,
+              scope: skill.scope || "global",
+              scopeProject: skill.scopeProject || "",
+              scopeNote: skill.scopeNote || "",
+              scopeExpires: skill.scopeExpires || "",
               agentStatuses: {},
               summarySource: group.source,
             };
@@ -92,6 +96,10 @@ export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
             row.expectedAgents = skill.expectedAgents;
             row.expectedMachines = skill.expectedMachines;
             row.alsoReadCollision = row.alsoReadCollision || skill.alsoReadCollision;
+            row.scope = skill.scope || row.scope || "global";
+            row.scopeProject = skill.scopeProject || row.scopeProject || "";
+            row.scopeNote = skill.scopeNote || row.scopeNote || "";
+            row.scopeExpires = skill.scopeExpires || row.scopeExpires || "";
           }
         }
       }
@@ -118,5 +126,9 @@ export function libraryEntryAsSkill(row: LibrarySkillRow): SkillEntry {
     inLibrary: true,
     expectedAgents: row.expectedAgents,
     expectedMachines: row.expectedMachines,
+    scope: row.scope || "global",
+    scopeProject: row.scopeProject || "",
+    scopeNote: row.scopeNote || "",
+    scopeExpires: row.scopeExpires || "",
   };
 }
