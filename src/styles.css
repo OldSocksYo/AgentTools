@@ -769,7 +769,11 @@ body,
 }
 
 .skill-preview {
-  margin: 0 0 1rem;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .skill-preview-toolbar {
@@ -807,6 +811,10 @@ body,
 }
 
 .skill-preview-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line);
   border-radius: 12px;
   background:
@@ -901,8 +909,9 @@ body,
 }
 
 .skill-preview-prose {
+  flex: 1;
+  min-height: 0;
   padding: 0.95rem 1.1rem 1.15rem;
-  max-height: min(42vh, 100%);
   overflow: auto;
   font-size: 0.92rem;
   line-height: 1.65;
@@ -1609,7 +1618,8 @@ body,
 }
 
 .skills-drawer {
-  width: min(52rem, 100%);
+  width: 100%;
+  height: 100%;
   max-width: 100%;
   max-height: 100%;
   border-radius: 12px;
@@ -1649,6 +1659,8 @@ body,
 .skills-drawer .skills-detail-pane {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   border: 0;
   border-radius: 0;
@@ -1737,8 +1749,8 @@ body,
   }
 
   .skills-drawer {
-    width: min(52rem, 100%);
-    max-height: 100%;
+    width: 100%;
+    height: 100%;
   }
 
   .row-actions .btn {

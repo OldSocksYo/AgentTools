@@ -36,6 +36,7 @@
     "allow-cleanup-duplicates",
     "allow-check-skill-updates",
     "allow-upgrade-skills",
+    "allow-repair-skill-lock",
     "allow-scan-skills-with-upgradable",
     "allow-register-mcp-client",
     "allow-unregister-mcp-client",
