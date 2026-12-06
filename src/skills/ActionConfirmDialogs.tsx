@@ -91,22 +91,79 @@ function writableLocations(group: DuplicateGroup) {
   return group.locations.filter((loc) => loc.writable);
 }
 
+function agentColumns(groups: DuplicateGroup[]) {
+  const byId = new Map<string, { agentId: string; displayName: string }>();
+  for (const group of groups) {
+    for (const loc of writableLocations(group)) {
+      if (!byId.has(loc.agentId)) {
+        byId.set(loc.agentId, {
+          agentId: loc.agentId,
+          displayName: loc.agentDisplayName,
+        });
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => {
+    if (a.agentId === "general") return -1;
+    if (b.agentId === "general") return 1;
+    return a.displayName.localeCompare(b.displayName);
+  });
+}
+
+function summarizeRemovals(
+  groups: DuplicateGroup[],
+  remove: PendingDedupe["preview"]["remove"],
+) {
+  const labelBySlot = new Map<string, string>();
+  for (const group of groups) {
+    for (const loc of group.locations) {
+      labelBySlot.set(loc.slotPath, loc.agentDisplayName);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const rem of remove) {
+    const label = labelBySlot.get(rem.slotPath) ?? rem.slotPath;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+}
+
 export function DedupeConfirmDialog({
   pending,
   busy,
-  onChangeKeep,
+  onApplyKeep,
   onConfirm,
   onCancel,
 }: {
   pending: PendingDedupe;
   busy: boolean;
-  onChangeKeep: (skillName: string, slotPath: string) => void;
+  onApplyKeep: (keepBySkill: Record<string, string>) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const canKeepAllGeneral = pending.groups.every((group) =>
-    writableLocations(group).some((loc) => loc.agentId === "general"),
+  const columns = agentColumns(pending.groups);
+  const sortedGroups = [...pending.groups].sort((a, b) =>
+    a.key.localeCompare(b.key),
   );
+  const removalSummary = summarizeRemovals(pending.groups, pending.preview.remove);
+
+  function fillColumn(agentId: string) {
+    const next: Record<string, string> = { ...pending.keepBySkill };
+    for (const group of pending.groups) {
+      const loc = writableLocations(group).find((item) => item.agentId === agentId);
+      if (loc) {
+        next[group.key] = loc.slotPath;
+      }
+    }
+    onApplyKeep(next);
+  }
+
+  function setKeep(skillName: string, slotPath: string) {
+    onApplyKeep({
+      ...pending.keepBySkill,
+      [skillName]: slotPath,
+    });
+  }
 
   return (
     <div
@@ -125,76 +182,86 @@ export function DedupeConfirmDialog({
           去重清理
         </h3>
         <p className="modal-lead">
-          为每个重复 skill 选择要保留的 Agent（默认优先「通用 Agent」）；其它可写槽位上的同名副本会被删除。
+          共 {pending.groups.length} 个重复。每一行选保留哪边，其它可写副本会删掉。
         </p>
-        {canKeepAllGeneral ? (
-          <div className="modal-actions" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
+
+        <div className="dedupe-fill-bar">
+          <span className="hint">一键填满：</span>
+          {columns.map((col) => (
             <button
+              key={col.agentId}
               type="button"
               className="btn compact"
               disabled={busy}
-              onClick={() => {
-                for (const group of pending.groups) {
-                  const general = writableLocations(group).find(
-                    (loc) => loc.agentId === "general",
-                  );
-                  if (general) {
-                    onChangeKeep(group.key, general.slotPath);
-                  }
-                }
-              }}
+              onClick={() => fillColumn(col.agentId)}
             >
-              全部保留通用 Agent
+              全部{col.displayName}
             </button>
-          </div>
-        ) : null}
-        <ul className="dedupe-keep-list">
-          {pending.groups.map((group) => {
-            const options = writableLocations(group);
-            const selected =
-              pending.keepBySkill[group.key] ?? options[0]?.slotPath ?? "";
-            return (
-              <li key={group.key} className="dedupe-keep-item">
-                <div className="dedupe-keep-name">{group.key}</div>
-                <div className="dedupe-keep-options" role="radiogroup" aria-label={`保留 ${group.key}`}>
-                  {options.map((loc) => (
-                    <label key={loc.slotPath} className="dedupe-keep-option">
-                      <input
-                        type="radio"
-                        name={`keep-${group.key}`}
-                        checked={selected === loc.slotPath}
-                        disabled={busy}
-                        onChange={() => onChangeKeep(group.key, loc.slotPath)}
-                      />
-                      <span>
-                        {loc.agentDisplayName}
-                        {loc.agentId === "general" ? "（推荐）" : ""}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {pending.preview.remove.length > 0 ? (
-          <ul className="delete-warnings">
-            {pending.preview.remove.map((rem) => (
-              <li key={`${rem.slotPath}|${rem.skillName}`}>
-                将删除「{rem.skillName}」· {rem.slotPath}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="hint">没有需要删除的槽位副本。</p>
-        )}
-        {pending.preview.warnings.length > 0 ? (
-          <ul className="cli-warnings">
-            {pending.preview.warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        ) : null}
+          ))}
+        </div>
+
+        <div className="dedupe-table-wrap">
+          <table className="dedupe-table">
+            <thead>
+              <tr>
+                <th scope="col">Skill</th>
+                {columns.map((col) => (
+                  <th key={col.agentId} scope="col">
+                    {col.displayName}
+                    {col.agentId === "general" ? " · 荐" : ""}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sortedGroups.map((group) => {
+                const locs = writableLocations(group);
+                const selected =
+                  pending.keepBySkill[group.key] ?? locs[0]?.slotPath ?? "";
+                return (
+                  <tr key={group.key}>
+                    <th scope="row" title={group.key}>
+                      {group.key}
+                    </th>
+                    {columns.map((col) => {
+                      const loc = locs.find((item) => item.agentId === col.agentId);
+                      if (!loc) {
+                        return (
+                          <td key={col.agentId} className="dedupe-cell-empty">
+                            —
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key={col.agentId}>
+                          <label className="dedupe-cell-choice">
+                            <input
+                              type="radio"
+                              name={`keep-${group.key}`}
+                              checked={selected === loc.slotPath}
+                              disabled={busy}
+                              aria-label={`保留 ${group.key} 在 ${col.displayName}`}
+                              onChange={() => setKeep(group.key, loc.slotPath)}
+                            />
+                          </label>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <p className="hint dedupe-summary">
+          {pending.preview.remove.length === 0
+            ? "没有需要删除的副本。"
+            : `将删除 ${pending.preview.remove.length} 份重复：${removalSummary
+                .map(([label, count]) => `${label} ${count} 个`)
+                .join("、")}。`}
+        </p>
+
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>
             取消

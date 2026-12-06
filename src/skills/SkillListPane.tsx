@@ -52,6 +52,8 @@ type AgentProps = {
   duplicateNames: Set<string>;
   canDedupe: boolean;
   onDedupe: () => void;
+  duplicateCount: number;
+  onDedupeAll: () => void;
   onCheckAllUpdates: () => void;
   canRepairLock: boolean;
   onRepairLock: () => void;
@@ -187,6 +189,17 @@ export default function SkillListPane(props: Props) {
               ) : null}
               {props.mode === "agent" ? (
                 <div className="list-toolbar-trailing">
+                  {props.duplicateCount > 0 ? (
+                    <button
+                      type="button"
+                      className="btn compact"
+                      disabled={props.busy}
+                      title="清理跨 Agent 同名重复，可选择保留通用或其它 Agent"
+                      onClick={props.onDedupeAll}
+                    >
+                      清理重复 {props.duplicateCount}
+                    </button>
+                  ) : null}
                   {props.canRepairLock ? (
                     <button
                       type="button"

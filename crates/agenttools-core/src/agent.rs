@@ -243,6 +243,9 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     let profile = load_profile(&paths.config_dir)?;
     let query = name_query.trim().to_ascii_lowercase();
     let library = Path::new(&profile.library_path);
+    // Clear phantom「未安装」left after dedupe removed a local copy but kept
+    // the agent in expected-install (e.g. Cursor still expected while only 通用 has it).
+    let _ = crate::skill::reconcile_expected_to_installed_agents(paths);
     let expected = crate::skill::load_expected_install(library)?;
     let library_names: HashSet<String> = crate::skill::list_library_skill_names(library)?
         .into_iter()

@@ -28,10 +28,11 @@ pub use dedupe::{
 pub use skill::{
     adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_slot_skills,
     import_skill, import_skills, install_skill, install_skill_to_slots,
-    list_skill_copy_diff_files, list_skill_diff_files, migrate_skills,
+    list_skill_copy_diff_files, list_skill_diff_files, load_expected_install, migrate_skills,
     overwrite_from_library, preview_delete_slot_skills, read_skill_copy_diff_file,
-    read_skill_diff_file, read_skill_preview, set_expected_install, CopySkillsResult,
-    DeleteSkillsPreview, ExpectedSkill, SkillDiffSides, SkillPreview,
+    read_skill_diff_file, read_skill_preview, reconcile_expected_to_installed_agents,
+    set_expected_install, CopySkillsResult, DeleteSkillsPreview, ExpectedSkill, SkillDiffSides,
+    SkillPreview,
 };
 pub use skills_cli::{
     check_skill_updates, plan_skill_lock_repair, repair_skill_lock, upgrade_skills,

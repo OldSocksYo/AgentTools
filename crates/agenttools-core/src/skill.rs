@@ -1,6 +1,6 @@
 //! Import a single skill into the library, set expected install, and install into slots.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -300,7 +300,7 @@ pub fn install_skill_to_slots(
     Ok(())
 }
 
-pub(crate) fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>, OpenError> {
+pub fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>, OpenError> {
     let path = library.join(EXPECTED_INSTALL_FILE);
     if !path.exists() {
         return Ok(Vec::new());
@@ -309,6 +309,79 @@ pub(crate) fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>
     let doc: ExpectedInstallDoc =
         toml::from_str(&text).map_err(|e| OpenError::Skill(e.to_string()))?;
     Ok(doc.skill)
+}
+
+/// Drop expected-install agents that no longer have the skill on any registered slot.
+///
+/// If none of the expected agents still have it, but some other agent does, retarget
+/// expectation to those present agents (preferring `general`). Leaves rows alone when
+/// the skill is missing everywhere — those stay genuine「未安装」.
+pub fn reconcile_expected_to_installed_agents(paths: &OpenPaths) -> Result<usize, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Ok(0);
+    }
+    let expected = load_expected_install(&library)?;
+    if expected.is_empty() {
+        return Ok(0);
+    }
+
+    let mut present: HashMap<String, HashSet<String>> = HashMap::new();
+    for agent in &profile.agents {
+        for slot in &agent.slots {
+            let slot_path = Path::new(&slot.path);
+            if !slot_path.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(slot_path)? {
+                let entry = entry?;
+                let path = entry.path();
+                if !path.is_dir() || !path.join("SKILL.md").is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                    continue;
+                };
+                if name.starts_with(".agenttools-") {
+                    continue;
+                }
+                present.entry(name).or_default().insert(agent.id.clone());
+            }
+        }
+    }
+
+    let mut changed = 0usize;
+    for row in &expected {
+        let have = present.get(&row.name).cloned().unwrap_or_default();
+        if have.is_empty() {
+            continue;
+        }
+        let mut next: Vec<String> = row
+            .agents
+            .iter()
+            .filter(|id| have.contains(*id))
+            .cloned()
+            .collect();
+        if next.is_empty() {
+            if have.contains("general") {
+                next.push("general".into());
+            } else {
+                next.extend(have.iter().cloned());
+                next.sort();
+            }
+        } else {
+            next.sort();
+        }
+        let mut current = row.agents.clone();
+        current.sort();
+        if next == current {
+            continue;
+        }
+        upsert_expected(&library, &row.name, &next, &row.machines)?;
+        changed += 1;
+    }
+    Ok(changed)
 }
 
 pub(crate) fn expected_for<'a>(

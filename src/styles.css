@@ -1823,6 +1823,72 @@ body,
   overflow: auto;
 }
 
+.dedupe-fill-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.65rem;
+}
+
+.dedupe-table-wrap {
+  max-height: min(50vh, 22rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 0.65rem;
+}
+
+.dedupe-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.dedupe-table th,
+.dedupe-table td {
+  padding: 0.35rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.dedupe-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f7f8fa;
+  font-weight: 650;
+}
+
+.dedupe-table tbody th {
+  text-align: left;
+  font-weight: 550;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dedupe-table tbody tr:hover {
+  background: #fafbfc;
+}
+
+.dedupe-cell-empty {
+  color: var(--muted);
+}
+
+.dedupe-cell-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0.15rem;
+}
+
+.dedupe-summary {
+  margin: 0 0 0.35rem;
+}
+
 .modal-title {
   margin: 0 0 0.35rem;
   font-size: 1rem;

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::open::{load_profile, OpenError, OpenPaths};
 use crate::skill::{
     content_hash, delete_slot_skills, import_skill, install_skill, list_library_skill_names,
-    preview_delete_slot_skills, DeleteSkillsPreview,
+    load_expected_install, preview_delete_slot_skills, reconcile_expected_to_installed_agents,
+    set_expected_install, DeleteSkillsPreview,
 };
 
 /// One place a duplicated skill appears.
@@ -366,14 +367,9 @@ pub fn cleanup_duplicates(
                     "「{name}」没有可写槽位可用于收入库"
                 )));
             };
-            let agent_ids: Vec<String> = group
-                .locations
-                .iter()
-                .map(|l| l.agent_id.clone())
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect();
-            import_skill(paths, &keep.slot_path, name, &agent_ids)?;
+            // Expect only the kept agent — including every duplicate location would
+            // leave phantom「未安装」on the agents we are about to clear.
+            import_skill(paths, &keep.slot_path, name, &[keep.agent_id.clone()])?;
         }
     }
 
@@ -406,6 +402,33 @@ pub fn cleanup_duplicates(
         };
         install_skill(paths, &keep.slot_path, name)?;
     }
+
+    // Align expected-install with the kept agent so Cursor doesn't show「未安装」
+    // after we intentionally removed its local copy in favor of 通用 Agent.
+    let library = {
+        let profile = load_profile(&paths.config_dir)?;
+        PathBuf::from(&profile.library_path)
+    };
+    let existing_expected = load_expected_install(&library).unwrap_or_default();
+    for keep in &preview.keeps {
+        let Some(group) = name_groups.get(keep.skill_name.as_str()) else {
+            continue;
+        };
+        let Some(keep_loc) = group
+            .locations
+            .iter()
+            .find(|l| l.slot_path == keep.slot_path)
+        else {
+            continue;
+        };
+        let machines = existing_expected
+            .iter()
+            .find(|e| e.name == keep.skill_name)
+            .map(|e| e.machines.clone())
+            .unwrap_or_default();
+        set_expected_install(paths, &keep.skill_name, &[keep_loc.agent_id.clone()], &machines)?;
+    }
+    let _ = reconcile_expected_to_installed_agents(paths);
 
     Ok(())
 }
@@ -549,6 +572,58 @@ mod tests {
         assert!(cursor.path().join("shared/SKILL.md").is_file());
         assert!(!general.path().join("shared/SKILL.md").is_file());
         assert!(library.join("skills/shared/SKILL.md").is_file());
+        let expected = load_expected_install(&library).unwrap();
+        let row = expected.iter().find(|e| e.name == "shared").unwrap();
+        assert_eq!(row.agents, vec!["cursor".to_string()]);
+    }
+
+    #[test]
+    fn cleanup_expect_only_kept_agent_not_removed_ones() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+
+        let general = tempfile::tempdir().unwrap();
+        let cursor = tempfile::tempdir().unwrap();
+        write_skill(general.path(), "shared", "# general\n");
+        write_skill(cursor.path(), "shared", "# cursor\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: cursor.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: general.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        cleanup_duplicates(&paths, &["shared".into()], &[]).unwrap();
+        assert!(general.path().join("shared/SKILL.md").is_file());
+        assert!(!cursor.path().join("shared/SKILL.md").is_file());
+        let expected = load_expected_install(&library).unwrap();
+        let row = expected.iter().find(|e| e.name == "shared").unwrap();
+        assert_eq!(row.agents, vec!["general".to_string()]);
     }
 
     #[test]

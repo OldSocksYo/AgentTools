@@ -1049,21 +1049,20 @@ export default function SkillsPage({
     }
   }
 
-  async function updateDedupeKeep(skillName: string, slotPath: string) {
+  async function applyDedupeKeep(nextKeep: Record<string, string>) {
     if (!pendingDedupe || busy) {
       return;
     }
-    const keepBySkill = { ...pendingDedupe.keepBySkill, [skillName]: slotPath };
-    const keepChoices = Object.entries(keepBySkill).map(([name, path]) => ({
-      skillName: name,
-      slotPath: path,
+    const keepChoices = Object.entries(nextKeep).map(([skillName, slotPath]) => ({
+      skillName,
+      slotPath,
     }));
     try {
       const preview = await invoke<DedupeCleanupPreview>("preview_dedupe_cleanup", {
         skillNames: pendingDedupe.skillNames,
         keepChoices,
       });
-      setPendingDedupe({ ...pendingDedupe, keepBySkill, preview });
+      setPendingDedupe({ ...pendingDedupe, keepBySkill: nextKeep, preview });
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
@@ -1298,6 +1297,8 @@ export default function SkillsPage({
           duplicateNames={duplicateNames}
           canDedupe={checkedDuplicates.length > 0}
           onDedupe={() => void beginDedupe()}
+          duplicateCount={duplicateNames.size}
+          onDedupeAll={() => void beginDedupe([...duplicateNames])}
           onCheckAllUpdates={() => void runCheckUpdates()}
           canRepairLock={canRepairLock}
           onRepairLock={() => void runRepairLock()}
@@ -1424,6 +1425,7 @@ export default function SkillsPage({
         <DedupeConfirmDialog
           pending={pendingDedupe}
           busy={busy}
+          onApplyKeep={(keepBySkill) => void applyDedupeKeep(keepBySkill)}
           onConfirm={() => void confirmDedupe()}
           onCancel={() => {
             if (!busy) {
