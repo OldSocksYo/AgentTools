@@ -852,7 +852,7 @@ export default function SkillsPage({
   }
 
   async function confirmLibraryInstall(row: LibrarySkillRow, slotPaths: string[]) {
-    if (slotPaths.length === 0 || !beginBusy()) {
+    if (slotPaths.length === 0 || !beginBusy(`正在安装「${row.name}」…`)) {
       return;
     }
     try {
@@ -946,7 +946,7 @@ export default function SkillsPage({
       !selectedSlot ||
       !pendingImportNames ||
       pendingImportNames.length === 0 ||
-      !beginBusy()
+      !beginBusy(`正在收入库（${pendingImportNames.length} 个）…`)
     ) {
       return;
     }
@@ -975,7 +975,7 @@ export default function SkillsPage({
   }
 
   async function beginDedupe() {
-    if (checkedDuplicates.length === 0 || !beginBusy()) {
+    if (checkedDuplicates.length === 0 || !beginBusy("正在分析重复…")) {
       return;
     }
     try {
@@ -994,7 +994,7 @@ export default function SkillsPage({
   }
 
   async function confirmDedupe() {
-    if (!pendingDedupe || !beginBusy()) {
+    if (!pendingDedupe || !beginBusy("正在去重清理…")) {
       return;
     }
     try {

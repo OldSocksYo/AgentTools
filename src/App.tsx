@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import AppStatus from "./AppStatus";
+import AppStatus, { type StatusNotice, type StatusTone } from "./AppStatus";
 import { formatInvokeError } from "./formatError";
 import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
@@ -23,11 +23,6 @@ type ManualSyncResult = {
   message?: string | null;
 };
 
-type StatusNotice = {
-  id: number;
-  text: string;
-};
-
 /** Git needs a non-empty origin. WebDAV also needs an address. Off stays local and has no button. */
 function manualSyncVisible(mode: SyncMode, webdavUrl: string, gitRemoteUrl: string): boolean {
   if (mode === "git") {
@@ -41,7 +36,7 @@ function manualSyncVisible(mode: SyncMode, webdavUrl: string, gitRemoteUrl: stri
 
 export default function App() {
   const [opened, setOpened] = useState<OpenedApp | null>(null);
-  const [errors, setErrors] = useState<StatusNotice[]>([]);
+  const [notices, setNotices] = useState<StatusNotice[]>([]);
   const noticeIdRef = useRef(0);
   const [progress, setProgress] = useState<string | null>(null);
   const [page, setPage] = useState<AppPage>("skills");
@@ -53,15 +48,22 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [focusSearchNonce, setFocusSearchNonce] = useState(0);
 
-  const reportError = useCallback((message: string | null) => {
-    if (message == null) {
-      setErrors([]);
-      return;
-    }
+  const pushNotice = useCallback((message: string, tone: StatusTone) => {
     const id = ++noticeIdRef.current;
     const text = formatInvokeError(message);
-    setErrors((prev) => [...prev, { id, text }].slice(-3));
+    setNotices((prev) => [...prev, { id, text, tone }].slice(-3));
   }, []);
+
+  const reportError = useCallback(
+    (message: string | null, tone: StatusTone = "error") => {
+      if (message == null) {
+        setNotices([]);
+        return;
+      }
+      pushNotice(message, tone);
+    },
+    [pushNotice],
+  );
 
   const reportProgress = useCallback((label: string | null) => {
     setProgress(label);
@@ -100,12 +102,18 @@ export default function App() {
         setPage("skills");
         if (result.syncMessage) {
           const id = ++noticeIdRef.current;
-          setErrors([{ id, text: formatInvokeError(result.syncMessage) }]);
+          setNotices([
+            {
+              id,
+              text: formatInvokeError(result.syncMessage),
+              tone: "warn",
+            },
+          ]);
         }
       } catch (e) {
         if (!cancelled) {
           const id = ++noticeIdRef.current;
-          setErrors([{ id, text: formatInvokeError(e) }]);
+          setNotices([{ id, text: formatInvokeError(e), tone: "error" }]);
         }
       }
     })();
@@ -148,17 +156,12 @@ export default function App() {
       const result = await invoke<ManualSyncResult>("sync_now");
       setSyncStatus(result.statusLabel);
       if (result.message) {
-        const id = ++noticeIdRef.current;
-        setErrors((prev) => [
-          ...prev,
-          { id, text: formatInvokeError(result.message) },
-        ].slice(-3));
+        pushNotice(result.message, "warn");
       } else {
-        setErrors([]);
+        setNotices([]);
       }
     } catch (e) {
-      const id = ++noticeIdRef.current;
-      setErrors((prev) => [...prev, { id, text: formatInvokeError(e) }].slice(-3));
+      pushNotice(formatInvokeError(e), "error");
     } finally {
       setSyncing(false);
       setProgress(null);
@@ -223,11 +226,9 @@ export default function App() {
 
       <AppStatus
         progress={progress}
-        errors={errors.map((e) => e.text)}
-        onDismissError={(index) =>
-          setErrors((prev) => prev.filter((_, i) => i !== index))
-        }
-        onDismissAllErrors={() => setErrors([])}
+        notices={notices}
+        onDismiss={(id) => setNotices((prev) => prev.filter((n) => n.id !== id))}
+        onDismissAll={() => setNotices([])}
       />
 
       <main

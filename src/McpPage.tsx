@@ -197,8 +197,8 @@ export default function McpPage({
     return undefined;
   }, [selected, page?.clients, view]);
 
-  async function runBusy(action: () => Promise<void>) {
-    if (!beginBusy()) {
+  async function runBusy(action: () => Promise<void>, label = "处理中…") {
+    if (!beginBusy(label)) {
       return;
     }
     try {
@@ -351,7 +351,7 @@ export default function McpPage({
       }
       setChecked({});
       await refresh(nameQuery);
-    });
+    }, mode === "migrate" ? "正在迁移 MCP…" : "正在复制 MCP…");
   }
 
   async function confirmImportBatch(clientIds: string[]) {
@@ -572,7 +572,7 @@ export default function McpPage({
                   openLibraryRow(row);
                 }
               }
-            });
+            }, `正在安装「${serverName}」…`);
           }}
         />
       ) : null}
@@ -607,7 +607,7 @@ export default function McpPage({
                   openLibraryRow(row);
                 }
               }
-            });
+            }, "正在保存期望安装…");
           }}
         />
       ) : null}

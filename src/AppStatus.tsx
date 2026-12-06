@@ -1,17 +1,25 @@
+export type StatusTone = "error" | "warn" | "info";
+
+export type StatusNotice = {
+  id: number;
+  text: string;
+  tone: StatusTone;
+};
+
 type Props = {
   progress: string | null;
-  errors: string[];
-  onDismissError: (index: number) => void;
-  onDismissAllErrors: () => void;
+  notices: StatusNotice[];
+  onDismiss: (id: number) => void;
+  onDismissAll: () => void;
 };
 
 export default function AppStatus({
   progress,
-  errors,
-  onDismissError,
-  onDismissAllErrors,
+  notices,
+  onDismiss,
+  onDismissAll,
 }: Props) {
-  if (!progress && errors.length === 0) {
+  if (!progress && notices.length === 0) {
     return null;
   }
 
@@ -23,28 +31,28 @@ export default function AppStatus({
           <span className="app-status-text">{progress}</span>
         </div>
       ) : null}
-      {errors.map((message, index) => (
+      {notices.map((notice) => (
         <div
-          key={`${index}-${message.slice(0, 24)}`}
-          className="app-status-card app-status-error"
-          role="alert"
+          key={notice.id}
+          className={`app-status-card app-status-${notice.tone}`}
+          role={notice.tone === "error" ? "alert" : "status"}
         >
-          <span className="app-status-text">{message}</span>
+          <span className="app-status-text">{notice.text}</span>
           <button
             type="button"
             className="app-status-close"
-            aria-label="关闭报错"
-            onClick={() => onDismissError(index)}
+            aria-label="关闭"
+            onClick={() => onDismiss(notice.id)}
           >
             关闭
           </button>
         </div>
       ))}
-      {errors.length > 1 ? (
+      {notices.length > 1 ? (
         <button
           type="button"
           className="app-status-clear-all"
-          onClick={onDismissAllErrors}
+          onClick={onDismissAll}
         >
           全部关闭
         </button>
