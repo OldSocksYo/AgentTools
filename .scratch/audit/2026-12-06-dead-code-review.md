@@ -5,7 +5,9 @@
 - [x] P1 删未用 IPC：`list_preset_offers` / `import_skill` / `import_mcp` / `migrate_*` / `run_due_sync`（IPC）
 - [x] P1 前端死回调 / `foldedByDefault` / 死 CSS / 多余 export；MCP 详情类名对齐
 - [x] P1 Core：去掉 `folded_by_default`；收窄 `duplicate_skill_names` / 无凭据 `read_sync_settings` / `GitIdentity`
-- [ ] P2 共享 Checkbox 对话框 / `RowMoreMenu` 复用 / WebDAV 解码去重（待做）
+- [x] P2 WebDAV：`LISTING_INCOMPLETE_MSG` / `percent_decode_path` 壳层改用 core
+- [x] P2 `SkillListPane` 工具栏「更多」改用 `RowMoreMenu`
+- [ ] P2 共享 Checkbox 对话框（可选，未做）
 - [ ] P3 `scrub_retired_artifacts` 收窄（暂留）
 
 范围：`src/`、`crates/agenttools-core/`、`src-tauri/`（不含 `node_modules` / `target` / 已删除的 prompts 业务）。
