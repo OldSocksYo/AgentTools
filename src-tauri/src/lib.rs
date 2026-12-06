@@ -245,28 +245,49 @@ fn cleanup_duplicates(
     Ok(())
 }
 
-#[tauri::command]
-fn check_skill_updates() -> Result<SkillUpdateCheck, String> {
-    let mut cli = SystemSkillsCli;
-    core_check_skill_updates(&mut cli).map_err(|e| e.to_string())
+/// Long `npx skills …` calls must not run on the UI thread — sync `cmd.output()`
+/// otherwise freezes the window (Windows shows「未响应」).
+async fn run_blocking_cli<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("后台任务失败：{e}"))?
 }
 
 #[tauri::command]
-fn upgrade_skills(skill_names: Vec<String>) -> Result<SkillUpgradeResult, String> {
-    let mut cli = SystemSkillsCli;
-    core_upgrade_skills(&open_paths()?, &mut cli, &skill_names).map_err(|e| e.to_string())
+async fn check_skill_updates() -> Result<SkillUpdateCheck, String> {
+    run_blocking_cli(|| {
+        let mut cli = SystemSkillsCli;
+        core_check_skill_updates(&mut cli).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn repair_skill_lock(
+async fn upgrade_skills(skill_names: Vec<String>) -> Result<SkillUpgradeResult, String> {
+    run_blocking_cli(move || {
+        let mut cli = SystemSkillsCli;
+        core_upgrade_skills(&open_paths()?, &mut cli, &skill_names).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn repair_skill_lock(
     agent_id: String,
     skill_names: Option<Vec<String>>,
 ) -> Result<SkillLockRepairResult, String> {
-    let mut cli = SystemSkillsCli;
-    let names = skill_names.unwrap_or_default();
-    let slot = core_primary_slot_path(&open_paths()?, &agent_id).map_err(|e| e.to_string())?;
-    core_repair_skill_lock(&home_dir()?, &mut cli, &agent_id, &slot, &names)
-        .map_err(|e| e.to_string())
+    run_blocking_cli(move || {
+        let mut cli = SystemSkillsCli;
+        let names = skill_names.unwrap_or_default();
+        let slot = core_primary_slot_path(&open_paths()?, &agent_id).map_err(|e| e.to_string())?;
+        core_repair_skill_lock(&home_dir()?, &mut cli, &agent_id, &slot, &names)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

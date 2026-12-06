@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 export type StatusTone = "error" | "warn" | "info";
 
 export type StatusNotice = {
@@ -13,12 +15,55 @@ type Props = {
   onDismissAll: () => void;
 };
 
+function autoDismissMs(tone: StatusTone): number {
+  switch (tone) {
+    case "info":
+      return 5_000;
+    case "warn":
+      return 8_000;
+    case "error":
+      return 12_000;
+  }
+}
+
 export default function AppStatus({
   progress,
   notices,
   onDismiss,
   onDismissAll,
 }: Props) {
+  const scheduledRef = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    const scheduled = scheduledRef.current;
+    const live = new Set(notices.map((n) => n.id));
+    for (const [id, timer] of scheduled) {
+      if (!live.has(id)) {
+        window.clearTimeout(timer);
+        scheduled.delete(id);
+      }
+    }
+    for (const notice of notices) {
+      if (scheduled.has(notice.id)) {
+        continue;
+      }
+      const timer = window.setTimeout(() => {
+        scheduled.delete(notice.id);
+        onDismiss(notice.id);
+      }, autoDismissMs(notice.tone));
+      scheduled.set(notice.id, timer);
+    }
+  }, [notices, onDismiss]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of scheduledRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      scheduledRef.current.clear();
+    };
+  }, []);
+
   if (!progress && notices.length === 0) {
     return null;
   }
