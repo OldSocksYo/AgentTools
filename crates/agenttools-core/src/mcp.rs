@@ -2442,6 +2442,6 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
         assert!(load_library_body(&library, "two").unwrap().is_some());
 
         let err = import_mcp_many(&paths, &mut creds, "cursor", &[], &[]).unwrap_err();
-        assert!(err.to_string().contains("至少一个"));
+        assert!(err.to_string().contains("请至少选择一个"));
     }
 }
