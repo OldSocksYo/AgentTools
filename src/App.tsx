@@ -183,6 +183,36 @@ export default function App() {
     };
   }, []);
 
+  // Idle sync from the shell timer (after library saves).
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ statusLabel: string; message?: string | null }>(
+      "sync-status",
+      (event) => {
+        if (cancelled) {
+          return;
+        }
+        const { statusLabel, message } = event.payload;
+        setSyncStatus(statusLabel);
+        setOpened((prev) => (prev ? { ...prev, syncStatus: statusLabel } : prev));
+        if (message) {
+          pushNotice(message, "warn");
+        }
+      },
+    ).then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [pushNotice]);
+
   async function syncNow() {
     if (syncing || !manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl)) {
       return;
