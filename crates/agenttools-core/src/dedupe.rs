@@ -195,7 +195,8 @@ pub fn find_skill_duplicates(paths: &OpenPaths) -> Result<Vec<DuplicateGroup>, O
 }
 
 /// Skill names that appear in at least one name-duplicate group.
-pub fn duplicate_skill_names(groups: &[DuplicateGroup]) -> Vec<String> {
+#[cfg(test)]
+fn duplicate_skill_names(groups: &[DuplicateGroup]) -> Vec<String> {
     let mut names: Vec<String> = groups
         .iter()
         .filter(|g| g.kind == "name")

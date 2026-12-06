@@ -117,7 +117,6 @@ pub struct SlotScan {
 pub struct SkillGroup {
     /// `localOnly`, `external`, `upgradable`, `notInstalled`, `consistent`, or `modified`.
     pub source: String,
-    pub folded_by_default: bool,
     pub skills: Vec<SkillEntry>,
 }
 
@@ -546,32 +545,26 @@ fn scan_slot(
     Ok(vec![
         SkillGroup {
             source: "notInstalled".to_string(),
-            folded_by_default: false,
             skills: not_installed,
         },
         SkillGroup {
             source: "modified".to_string(),
-            folded_by_default: false,
             skills: modified,
         },
         SkillGroup {
             source: "consistent".to_string(),
-            folded_by_default: true,
             skills: consistent,
         },
         SkillGroup {
             source: "localOnly".to_string(),
-            folded_by_default: true,
             skills: local_only,
         },
         SkillGroup {
             source: "external".to_string(),
-            folded_by_default: true,
             skills: external,
         },
         SkillGroup {
             source: "upgradable".to_string(),
-            folded_by_default: false,
             skills: Vec::new(),
         },
     ])
@@ -609,7 +602,6 @@ pub fn apply_upgradable(page: &mut SkillPage, upgradable_names: &[String]) {
                 moving.sort_by(|a, b| a.name.cmp(&b.name));
                 slot.groups.push(SkillGroup {
                     source: "upgradable".into(),
-                    folded_by_default: false,
                     skills: moving,
                 });
             }
@@ -722,7 +714,6 @@ mod tests {
             .unwrap();
         assert_eq!(local.skills.len(), 1);
         assert_eq!(local.skills[0].name, "mine");
-        assert!(local.folded_by_default);
 
         // machine_name / library_path preserved
         let saved = load_profile(config.path()).unwrap();
@@ -762,8 +753,6 @@ mod tests {
         let local = groups.iter().find(|g| g.source == "localOnly").unwrap();
         assert_eq!(external.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["locked"]);
         assert_eq!(local.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["local"]);
-        assert!(external.folded_by_default);
-        assert!(local.folded_by_default);
     }
 
     #[test]

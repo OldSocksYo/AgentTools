@@ -31,16 +31,17 @@ function DetailBody(props: Props) {
   const source = selected.source;
 
   return (
-    <div className="detail-body">
-      <header className="detail-header">
-        <h3 className="detail-title">{selected.entry.name}</h3>
-        <span className={`status-tag tone-${sourceTone(source)}`}>
+    <div className="skill-detail">
+      <header className="detail-head">
+        <h2 className="skills-heading">{selected.entry.name}</h2>
+        <span className={`status-chip tone-${sourceTone(source)}`}>
+          <span className="status-dot" aria-hidden />
           {sourceLabel(source)}
         </span>
       </header>
 
       {viewMode === "client" && source === "notInstalled" ? (
-        <section className="detail-section">
+        <div className="skill-detail-block primary-actions">
           <button
             type="button"
             className="btn primary"
@@ -49,13 +50,13 @@ function DetailBody(props: Props) {
           >
             安装
           </button>
-        </section>
+        </div>
       ) : null}
 
       {viewMode === "client" && source === "modified" ? (
-        <section className="detail-section">
-          <h4 className="detail-section-title">有改动</h4>
-          <div className="detail-actions">
+        <div className="skill-detail-block skill-diff-block">
+          <h3 className="skills-subheading">有改动</h3>
+          <div className="diff-actions">
             <button
               type="button"
               className="btn primary"
@@ -76,26 +77,26 @@ function DetailBody(props: Props) {
           {props.diff ? (
             <div className="mcp-diff">
               <div>
-                <h5 className="detail-section-title">库</h5>
+                <h4 className="diff-panel-title">库</h4>
                 <pre className="mcp-json-preview">{props.diff.libraryText}</pre>
               </div>
               <div>
-                <h5 className="detail-section-title">客户端</h5>
+                <h4 className="diff-panel-title">客户端</h4>
                 <pre className="mcp-json-preview">{props.diff.clientText}</pre>
               </div>
             </div>
           ) : null}
-        </section>
+        </div>
       ) : null}
 
-      <section className="detail-section">
-        <h4 className="detail-section-title">定义预览（密钥已打码）</h4>
+      <div className="skill-detail-block">
+        <h3 className="skills-subheading">定义预览（密钥已打码）</h3>
         <pre className="mcp-json-preview">
           {viewMode === "library" && libraryRow
             ? libraryRow.maskedDefinition
             : selected.entry.maskedDefinition}
         </pre>
-      </section>
+      </div>
     </div>
   );
 }

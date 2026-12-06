@@ -6,7 +6,7 @@ import AgentRegister from "./skills/AgentRegister";
 import type { SkillPage } from "./skills/types";
 
 export type SyncMode = "off" | "git" | "webdav";
-export type WebDavTier = "free" | "paid";
+type WebDavTier = "free" | "paid";
 
 type SyncSettingsView = {
   mode: SyncMode;

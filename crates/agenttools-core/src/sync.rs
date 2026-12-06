@@ -55,7 +55,8 @@ pub fn status_for_profile(profile: &MachineProfile) -> SyncStatus {
 }
 
 /// Status string for the top bar (use-case return; the window must not invent it).
-pub fn sync_status(paths: &OpenPaths) -> Result<String, OpenError> {
+#[cfg(test)]
+fn sync_status(paths: &OpenPaths) -> Result<String, OpenError> {
     let _ = prepare(paths)?;
     let profile = load_profile(&paths.config_dir)?;
     Ok(status_for_profile(&profile).label())
@@ -90,16 +91,7 @@ fn settings_view(profile: &MachineProfile, status_label: String) -> SyncSettings
     }
 }
 
-pub fn read_sync_settings(paths: &OpenPaths) -> Result<SyncSettingsView, OpenError> {
-    let _ = prepare(paths)?;
-    let profile = load_profile(&paths.config_dir)?;
-    Ok(settings_view(
-        &profile,
-        status_for_profile(&profile).label(),
-    ))
-}
-
-/// Same as [`read_sync_settings`] but can upgrade WebDAV status when conflict copies exist.
+/// Read sync settings; can upgrade WebDAV status when conflict copies exist.
 pub fn read_sync_settings_with_credentials(
     paths: &OpenPaths,
     _credentials: &dyn CredentialStore,

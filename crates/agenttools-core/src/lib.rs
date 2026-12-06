@@ -22,8 +22,8 @@ pub use agent::{
     SkillPage, SlotScan,
 };
 pub use dedupe::{
-    cleanup_duplicates, duplicate_skill_names, find_skill_duplicates, preview_dedupe_cleanup,
-    DedupeCleanupPreview, DedupeKeepChoice, DedupeRemoval, DuplicateGroup, DuplicateLocation,
+    cleanup_duplicates, find_skill_duplicates, preview_dedupe_cleanup, DedupeCleanupPreview,
+    DedupeKeepChoice, DedupeRemoval, DuplicateGroup, DuplicateLocation,
 };
 pub use skill::{
     adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_slot_skills,
@@ -60,10 +60,9 @@ pub use profile::{
     MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot, SyncMode, WebDavTier,
 };
 pub use sync::{
-    note_library_saved, read_sync_settings, read_sync_settings_with_credentials,
-    reconcile_git_on_open, reconcile_webdav_on_open, run_due_sync, run_git_idle_sync,
-    set_sync_mode, sync_status, GitBackend, GitSyncOutcome, PullOutcome, SyncIdleState,
-    SyncSettingsView, SyncStatus, SYNC_IDLE_DELAY,
+    note_library_saved, read_sync_settings_with_credentials, reconcile_git_on_open,
+    reconcile_webdav_on_open, run_due_sync, run_git_idle_sync, set_sync_mode, GitBackend,
+    GitSyncOutcome, PullOutcome, SyncIdleState, SyncSettingsView, SyncStatus, SYNC_IDLE_DELAY,
 };
 pub use webdav::{
     conflict_copy_path, is_conflict_copy_name, library_has_conflict_copies,

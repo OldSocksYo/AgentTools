@@ -147,7 +147,6 @@ pub struct McpClientScan {
 pub struct McpGroup {
     /// `localOnly`, `notInstalled`, `consistent`, or `modified`.
     pub source: String,
-    pub folded_by_default: bool,
     pub servers: Vec<McpEntry>,
 }
 
@@ -389,7 +388,6 @@ pub fn scan_mcp(
                 servers.sort_by(|a, b| a.name.cmp(&b.name));
                 groups.push(McpGroup {
                     source: source.to_string(),
-                    folded_by_default: source == "consistent",
                     servers,
                 });
             }

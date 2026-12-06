@@ -106,6 +106,54 @@ fn mark_library_saved(state: &AppSyncState) {
     }
 }
 
+/// Shared idle-sync path used by the background timer (not an IPC command).
+/// Lock order matches former `run_due_sync`: `sync` then `idle`.
+fn try_run_due_sync(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppSyncState>() else {
+        return;
+    };
+    let Ok(_sync) = state.sync.lock() else {
+        return;
+    };
+    let Ok(mut idle) = state.idle.lock() else {
+        return;
+    };
+    let now = SystemTime::now();
+    let was_due = idle
+        .due_at()
+        .map(|due_at| now >= due_at)
+        .unwrap_or(false);
+    let Ok(paths) = open_paths() else {
+        return;
+    };
+    let creds = SystemCredentials::new();
+    let mut git = SystemGit::new();
+    let mut remote = webdav_remote_for(&paths, &creds).unwrap_or_else(|_| {
+        HttpWebDav::new(String::new(), String::new(), String::new())
+    });
+    let Ok(outcome) = core_run_due_sync(
+        &paths,
+        &mut idle,
+        now,
+        &local_time_label(),
+        &mut git,
+        &mut remote,
+        &creds,
+    ) else {
+        return;
+    };
+    if !was_due {
+        return;
+    }
+    let _ = app.emit(
+        "sync-status",
+        ManualSyncResult {
+            status_label: outcome.status_label(),
+            message: outcome.explanation,
+        },
+    );
+}
+
 fn webdav_remote_for(
     paths: &OpenPaths,
     creds: &SystemCredentials,
@@ -153,11 +201,6 @@ fn open_app(state: State<'_, AppSyncState>) -> Result<OpenedApp, String> {
         opened.sync_message = outcome.explanation;
     }
     Ok(opened)
-}
-
-#[tauri::command]
-fn list_preset_offers() -> Result<Vec<PresetOffer>, String> {
-    Ok(core_preset_offers(&home_dir()?))
 }
 
 #[tauri::command]
@@ -235,19 +278,6 @@ fn scan_skills_with_upgradable(
         core_scan_skills(&open_paths()?, &home_dir()?, &name_query).map_err(|e| e.to_string())?;
     core_apply_upgradable(&mut page, &upgradable_names);
     Ok(page)
-}
-
-#[tauri::command]
-fn import_skill(
-    state: State<'_, AppSyncState>,
-    slot_path: String,
-    skill_name: String,
-    agent_ids: Vec<String>,
-) -> Result<(), String> {
-    core_import_skill(&open_paths()?, &slot_path, &skill_name, &agent_ids)
-        .map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(())
 }
 
 #[tauri::command]
@@ -450,16 +480,6 @@ fn copy_skills_overwrite(
 }
 
 #[tauri::command]
-fn migrate_skills(
-    source_slot: String,
-    skill_names: Vec<String>,
-    target_slot: String,
-) -> Result<CopySkillsResult, String> {
-    core_migrate_skills(&open_paths()?, &source_slot, &skill_names, &target_slot)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn list_skill_copy_diff_files(
     source_slot: String,
     target_slot: String,
@@ -524,26 +544,6 @@ fn unregister_mcp_client(client_id: String) -> Result<(), String> {
 fn scan_mcp(name_query: String) -> Result<McpPage, String> {
     core_scan_mcp(&open_paths()?, &home_dir()?, &appdata_dir()?, &name_query)
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn import_mcp(
-    state: State<'_, AppSyncState>,
-    client_id: String,
-    server_name: String,
-    agent_ids: Vec<String>,
-) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_import_mcp(
-        &open_paths()?,
-        &mut creds,
-        &client_id,
-        &server_name,
-        &agent_ids,
-    )
-    .map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(())
 }
 
 #[tauri::command]
@@ -647,23 +647,6 @@ fn copy_mcp_overwrite(
 }
 
 #[tauri::command]
-fn migrate_mcp(
-    source_client_id: String,
-    server_names: Vec<String>,
-    target_client_id: String,
-) -> Result<CopyMcpResult, String> {
-    let mut creds = SystemCredentials::new();
-    core_migrate_mcp(
-        &open_paths()?,
-        &mut creds,
-        &source_client_id,
-        &server_names,
-        &target_client_id,
-    )
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn read_mcp_diff(client_id: String, server_name: String) -> Result<McpDiffSides, String> {
     core_read_mcp_diff(&open_paths()?, &client_id, &server_name).map_err(|e| e.to_string())
 }
@@ -739,7 +722,7 @@ fn save_webdav_settings(input: WebDavSettingsInput) -> Result<SyncSettingsView, 
     .map_err(|e| e.to_string())
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ManualSyncResult {
     status_label: String,
@@ -858,32 +841,6 @@ fn sync_now(state: State<'_, AppSyncState>) -> Result<ManualSyncResult, String> 
 }
 
 #[tauri::command]
-fn run_due_sync(state: State<'_, AppSyncState>) -> Result<String, String> {
-    let _sync = state.sync.lock().map_err(|e| e.to_string())?;
-    let mut idle = state.idle.lock().map_err(|e| e.to_string())?;
-    let mut git = SystemGit::new();
-    let paths = open_paths()?;
-    let creds = SystemCredentials::new();
-    let mut remote = webdav_remote_for(&paths, &creds).unwrap_or_else(|_| {
-        HttpWebDav::new(String::new(), String::new(), String::new())
-    });
-    let outcome = core_run_due_sync(
-        &paths,
-        &mut idle,
-        SystemTime::now(),
-        &local_time_label(),
-        &mut git,
-        &mut remote,
-        &creds,
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(msg) = outcome.explanation {
-        return Err(msg);
-    }
-    Ok(outcome.status_label())
-}
-
-#[tauri::command]
 fn read_hotkey() -> Result<String, String> {
     core_read_hotkey(&open_paths()?).map_err(|e| e.to_string())
 }
@@ -982,6 +939,12 @@ pub fn run() {
                     let _ = reregister_global_hotkey(app.handle(), &hotkey);
                 }
             }
+            // Poll idle sync off the UI thread; core no-ops when Off / not due.
+            let handle = app.handle().clone();
+            thread::spawn(move || loop {
+                thread::sleep(Duration::from_secs(5));
+                try_run_due_sync(&handle);
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -993,11 +956,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_app,
-            list_preset_offers,
             register_agent,
             unregister_agent,
             scan_skills,
-            import_skill,
             import_skills,
             preview_import_all_local_skills,
             import_all_local_skills,
@@ -1015,7 +976,6 @@ pub fn run() {
             open_external_url,
             copy_skills,
             copy_skills_overwrite,
-            migrate_skills,
             list_skill_copy_diff_files,
             read_skill_copy_diff_file,
             preview_delete_slot_skills,
@@ -1030,7 +990,6 @@ pub fn run() {
             register_mcp_client,
             unregister_mcp_client,
             scan_mcp,
-            import_mcp,
             import_mcp_many,
             set_mcp_expected_install,
             install_mcp,
@@ -1039,7 +998,6 @@ pub fn run() {
             adopt_mcp_from_client,
             copy_mcp,
             copy_mcp_overwrite,
-            migrate_mcp,
             read_mcp_diff,
             preview_delete_mcp,
             delete_mcp_from_client,
@@ -1049,7 +1007,6 @@ pub fn run() {
             read_git_remote,
             set_git_remote,
             sync_now,
-            run_due_sync,
             read_hotkey,
             set_hotkey
         ])

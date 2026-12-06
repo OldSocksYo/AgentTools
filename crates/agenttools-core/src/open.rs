@@ -71,8 +71,6 @@ pub enum OpenError {
     Mcp(String),
     #[error("sync network error: {0}")]
     SyncNetwork(String),
-    #[error("{0}")]
-    GitIdentity(String),
     #[error("git sync error: {0}")]
     Git(String),
 }
