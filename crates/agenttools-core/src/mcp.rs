@@ -239,11 +239,11 @@ pub fn register_mcp_client(
     paths: &OpenPaths,
     registration: McpClientRegistration,
 ) -> Result<(), OpenError> {
-    let id = registration.id.trim();
+    let id_raw = registration.id.trim();
     let display_name = registration.display_name.trim();
     let config_path_raw = registration.config_path.trim();
     let format = registration.format.trim();
-    if id.is_empty() {
+    if id_raw.is_empty() {
         return Err(OpenError::Mcp("MCP 客户端 id 不能为空".into()));
     }
     if display_name.is_empty() {
@@ -258,6 +258,16 @@ pub fn register_mcp_client(
     let absolute_str = absolute.to_string_lossy().into_owned();
 
     let mut profile = load_profile(&paths.config_dir)?;
+    // New `custom-*` registrations get a backend-generated id (nanos + pid).
+    // Presets, updates, and existing `custom-*` ids keep the caller value.
+    let id = if id_raw.starts_with("custom-")
+        && !profile.mcp_clients.iter().any(|c| c.id == id_raw)
+    {
+        format!("custom-{}-{}", unique_stamp(), std::process::id())
+    } else {
+        id_raw.to_string()
+    };
+
     if let Some(existing) = profile.mcp_clients.iter_mut().find(|c| c.id == id) {
         existing.display_name = display_name.to_string();
         existing.config_path = absolute_str;
@@ -265,12 +275,27 @@ pub fn register_mcp_client(
         existing.writable = registration.writable;
     } else {
         profile.mcp_clients.push(RegisteredMcpClient {
-            id: id.to_string(),
+            id,
             display_name: display_name.to_string(),
             config_path: absolute_str,
             format: format.to_string(),
             writable: registration.writable,
         });
+    }
+    save_profile(&paths.config_dir, &profile)
+}
+
+/// Remove one MCP client from the machine profile only (config / library untouched).
+pub fn unregister_mcp_client(paths: &OpenPaths, client_id: &str) -> Result<(), OpenError> {
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return Err(OpenError::Mcp("MCP 客户端 id 不能为空".into()));
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    let before = profile.mcp_clients.len();
+    profile.mcp_clients.retain(|c| c.id != client_id);
+    if profile.mcp_clients.len() == before {
+        return Err(OpenError::Mcp(format!("未登记 MCP 客户端「{client_id}」")));
     }
     save_profile(&paths.config_dir, &profile)
 }
@@ -286,9 +311,10 @@ pub fn scan_mcp(
     let query = name_query.trim().to_ascii_lowercase();
     let library = Path::new(&profile.library_path);
     let library_bodies = load_all_library_bodies(library)?;
-    let library_names: HashSet<String> = library_bodies.keys().cloned().collect();
 
+    // Parse each client config once; reuse the maps for library rows below.
     let mut clients = Vec::new();
+    let mut client_server_maps: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for client in &profile.mcp_clients {
         let servers_map =
             read_client_servers(&client.config_path, &client.format).unwrap_or_default();
@@ -377,6 +403,7 @@ pub fn scan_mcp(
             format: client.format.clone(),
             groups,
         });
+        client_server_maps.insert(client.id.clone(), servers_map);
     }
 
     let mut library_servers = Vec::new();
@@ -386,8 +413,8 @@ pub fn scan_mcp(
         }
         let mut client_statuses = BTreeMap::new();
         for client in &profile.mcp_clients {
-            let servers_map =
-                read_client_servers(&client.config_path, &client.format).unwrap_or_default();
+            let empty = BTreeMap::new();
+            let servers_map = client_server_maps.get(&client.id).unwrap_or(&empty);
             let status = match servers_map.get(name) {
                 Some(def) if definitions_match(&body.definition, &body.secret_keys, def) => {
                     "consistent"
@@ -418,7 +445,6 @@ pub fn scan_mcp(
         });
     }
     library_servers.sort_by(|a, b| a.name.cmp(&b.name));
-    let _ = library_names;
 
     Ok(McpPage {
         clients,
@@ -465,6 +491,23 @@ pub fn import_mcp(
     Ok(())
 }
 
+/// Import many servers from one client; stops at the first error.
+pub fn import_mcp_many(
+    paths: &OpenPaths,
+    credentials: &mut dyn CredentialStore,
+    client_id: &str,
+    server_names: &[String],
+    agent_ids: &[String],
+) -> Result<(), OpenError> {
+    if server_names.is_empty() {
+        return Err(OpenError::Mcp("请至少选择一个 server".into()));
+    }
+    for name in server_names {
+        import_mcp(paths, credentials, client_id, name, agent_ids)?;
+    }
+    Ok(())
+}
+
 /// Replace expected install for one library MCP server.
 pub fn set_mcp_expected_install(
     paths: &OpenPaths,
@@ -507,6 +550,22 @@ pub fn install_mcp(
     }
     let merged = merge_secrets(&body.definition, &body.secret_keys, &server_name, credentials)?;
     write_client_server(&client.config_path, &client.format, &server_name, merged)
+}
+
+/// Install one library server into many clients; stops at the first error.
+pub fn install_mcp_many(
+    paths: &OpenPaths,
+    credentials: &dyn CredentialStore,
+    server_name: &str,
+    client_ids: &[String],
+) -> Result<(), OpenError> {
+    if client_ids.is_empty() {
+        return Err(OpenError::Mcp("请至少选择一个客户端".into()));
+    }
+    for client_id in client_ids {
+        install_mcp(paths, credentials, client_id, server_name)?;
+    }
+    Ok(())
 }
 
 /// Same as install — explicit overwrite.
@@ -808,14 +867,6 @@ fn delete_mcp_from_client_inner(
 }
 
 /// Masked library vs client definition texts for the detail pane.
-pub fn list_mcp_diff(
-    paths: &OpenPaths,
-    client_id: &str,
-    server_name: &str,
-) -> Result<McpDiffSides, OpenError> {
-    read_mcp_diff(paths, client_id, server_name)
-}
-
 pub fn read_mcp_diff(
     paths: &OpenPaths,
     client_id: &str,
@@ -2192,5 +2243,205 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             .get_password(&mcp_secret_account_key("svc", "env.API_TOKEN"))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn scan_library_rows_match_once_parsed_client_maps() {
+        let (_c, _p, paths, home, appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{ "demo": { "command": "echo", "args": ["hi"] } }"#,
+        );
+
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        write_library_body(
+            &library,
+            "demo",
+            &McpServerBody {
+                definition: json!({"command": "echo", "args": ["hi"]}),
+                secret_keys: vec![],
+                expected_agents: vec!["cursor".into()],
+                expected_machines: vec![],
+            },
+        )
+        .unwrap();
+        write_library_body(
+            &library,
+            "missing",
+            &McpServerBody {
+                definition: json!({"command": "true"}),
+                secret_keys: vec![],
+                expected_agents: vec!["cursor".into()],
+                expected_machines: vec![],
+            },
+        )
+        .unwrap();
+
+        let page = scan_mcp(&paths, &home, &appdata, "").unwrap();
+        let demo = page
+            .library_servers
+            .iter()
+            .find(|r| r.name == "demo")
+            .unwrap();
+        assert_eq!(demo.client_statuses.get("cursor").map(String::as_str), Some("consistent"));
+        let missing = page
+            .library_servers
+            .iter()
+            .find(|r| r.name == "missing")
+            .unwrap();
+        assert_eq!(
+            missing.client_statuses.get("cursor").map(String::as_str),
+            Some("notInstalled")
+        );
+        let cursor = page.clients.iter().find(|c| c.id == "cursor").unwrap();
+        assert!(cursor
+            .groups
+            .iter()
+            .any(|g| g.source == "consistent"
+                && g.servers.iter().any(|s| s.name == "demo")));
+        assert!(cursor
+            .groups
+            .iter()
+            .any(|g| g.source == "notInstalled"
+                && g.servers.iter().any(|s| s.name == "missing")));
+    }
+
+    #[test]
+    fn unregister_mcp_client_removes_profile_keeps_config() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(&cursor_cfg, r#"{ "svc": { "command": "npx" } }"#);
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        unregister_mcp_client(&paths, "cursor").unwrap();
+        let profile = load_profile(&paths.config_dir).unwrap();
+        assert!(!profile.mcp_clients.iter().any(|c| c.id == "cursor"));
+        assert!(cursor_cfg.is_file());
+        assert!(read_client_servers(&cursor_cfg.to_string_lossy(), "json")
+            .unwrap()
+            .contains_key("svc"));
+
+        let err = unregister_mcp_client(&paths, "cursor").unwrap_err();
+        assert!(err.to_string().contains("未登记"));
+    }
+
+    #[test]
+    fn register_custom_mcp_client_generates_id() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cfg = home.join("custom-mcp.json");
+        write_mcp_json(&cfg, "{}");
+
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "custom-caller-raw".into(),
+                display_name: "Mine".into(),
+                config_path: cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        assert!(!profile.mcp_clients.iter().any(|c| c.id == "custom-caller-raw"));
+        let stored = profile
+            .mcp_clients
+            .iter()
+            .find(|c| c.display_name == "Mine")
+            .unwrap();
+        assert!(stored.id.starts_with("custom-"));
+        assert_ne!(stored.id, "custom-caller-raw");
+
+        // Updating an existing custom id keeps the caller value.
+        let existing_id = stored.id.clone();
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: existing_id.clone(),
+                display_name: "Mine 2".into(),
+                config_path: cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let profile2 = load_profile(&paths.config_dir).unwrap();
+        assert!(profile2.mcp_clients.iter().any(|c| c.id == existing_id));
+        assert_eq!(
+            profile2
+                .mcp_clients
+                .iter()
+                .find(|c| c.id == existing_id)
+                .unwrap()
+                .display_name,
+            "Mine 2"
+        );
+    }
+
+    #[test]
+    fn import_mcp_many_imports_each_name() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{
+    "one": { "command": "echo", "args": ["1"] },
+    "two": { "command": "echo", "args": ["2"] }
+  }"#,
+        );
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let mut creds = MemoryCredentials::new();
+        import_mcp_many(
+            &paths,
+            &mut creds,
+            "cursor",
+            &["one".into(), "two".into()],
+            &["cursor".into()],
+        )
+        .unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        assert!(load_library_body(&library, "one").unwrap().is_some());
+        assert!(load_library_body(&library, "two").unwrap().is_some());
+
+        let err = import_mcp_many(&paths, &mut creds, "cursor", &[], &[]).unwrap_err();
+        assert!(err.to_string().contains("至少一个"));
     }
 }

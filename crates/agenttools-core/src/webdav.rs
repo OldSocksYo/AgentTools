@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::open::{load_profile, prepare, save_profile, OpenError, OpenPaths};
+use crate::open::{atomic_write, load_profile, prepare, save_profile, OpenError, OpenPaths};
 use crate::profile::{MachineProfile, SyncMode, WebDavTier};
 use crate::sync::{GitSyncOutcome, SyncStatus};
 
@@ -166,7 +166,7 @@ fn save_baseline(config_dir: &Path, baseline: &BaselineFile) -> Result<(), OpenE
     fs::create_dir_all(config_dir)?;
     let text =
         toml::to_string_pretty(baseline).map_err(|e| OpenError::ProfileWrite(e.to_string()))?;
-    fs::write(baseline_path(config_dir), text)?;
+    atomic_write(&baseline_path(config_dir), text.as_bytes())?;
     Ok(())
 }
 
@@ -190,7 +190,7 @@ fn save_queue(config_dir: &Path, queue: &QueueFile) -> Result<(), OpenError> {
     }
     let text =
         toml::to_string_pretty(queue).map_err(|e| OpenError::ProfileWrite(e.to_string()))?;
-    fs::write(queue_path(config_dir), text)?;
+    atomic_write(&queue_path(config_dir), text.as_bytes())?;
     Ok(())
 }
 

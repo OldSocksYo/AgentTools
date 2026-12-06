@@ -1,4 +1,4 @@
-//! Call `npx skills` for external skill check/update. Inject a fake CLI in tests.
+//! Call pinned `npx skills@…` for external skill check/update. Inject a fake CLI in tests.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -22,14 +22,19 @@ pub trait SkillsCli {
     fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String>;
 }
 
-/// Real adapter: `npx skills <args…>`.
+/// Pinned package for `npx --yes <pkg> -- <args…>`. Do not use `@latest`.
+const SKILLS_NPX_PACKAGE: &str = "skills@1.3.7";
+
+/// Real adapter: `npx --yes skills@1.3.7 -- <args…>`.
 #[derive(Debug, Default)]
 pub struct SystemSkillsCli;
 
 impl SkillsCli for SystemSkillsCli {
     fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
         let mut cmd = Command::new("npx");
-        cmd.arg("skills");
+        cmd.arg("--yes");
+        cmd.arg(SKILLS_NPX_PACKAGE);
+        cmd.arg("--");
         for a in args {
             cmd.arg(a);
         }
@@ -60,10 +65,11 @@ pub struct SkillUpdateCheck {
     pub message: String,
 }
 
-/// Outcome of `npx skills update <names> -g -y`.
+/// Outcome of `npx skills update -- <names> -g -y`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUpgradeResult {
+    /// Names the CLI reported as updated (not the request list).
     pub upgraded: Vec<String>,
     pub warnings: Vec<String>,
     pub message: String,
@@ -94,7 +100,7 @@ pub fn check_skill_updates(cli: &mut dyn SkillsCli) -> Result<SkillUpdateCheck, 
     })
 }
 
-/// Run `npx skills update <names…> -g -y` (never `--bypass-audit`).
+/// Run `npx skills update -- <names…> -g -y` (never `--bypass-audit`).
 pub fn upgrade_skills(
     paths: &OpenPaths,
     cli: &mut dyn SkillsCli,
@@ -105,6 +111,9 @@ pub fn upgrade_skills(
         let n = raw.trim();
         if n.is_empty() {
             continue;
+        }
+        if n.starts_with('-') {
+            return Err(OpenError::Skill(format!("invalid skill name `{n}`")));
         }
         if n.contains(['/', '\\']) || n == "." || n == ".." {
             return Err(OpenError::Skill(format!("invalid skill name `{n}`")));
@@ -117,7 +126,7 @@ pub fn upgrade_skills(
         return Err(OpenError::Skill("skill names are required".into()));
     }
 
-    let mut args = vec!["update".into()];
+    let mut args = vec!["update".into(), "--".into()];
     args.extend(names.iter().cloned());
     args.push("-g".into());
     args.push("-y".into());
@@ -125,13 +134,15 @@ pub fn upgrade_skills(
     let out = cli.run(&args).map_err(OpenError::Skill)?;
     let message = combine_output(&out);
     let warnings = extract_warnings(&out.stdout, &out.stderr);
-    if out.exit_code != 0 && looks_like_hard_failure(&message) {
+    if out.exit_code != 0 {
         return Err(OpenError::Skill(format!(
             "升级失败（退出码 {}）：{}",
             out.exit_code,
             first_useful_line(&message).unwrap_or("npx skills update 失败")
         )));
     }
+
+    let upgraded = parse_updated_skill_names(&out.stdout, &out.stderr);
 
     let profile = load_profile(&paths.config_dir)?;
     let library = PathBuf::from(&profile.library_path);
@@ -148,7 +159,7 @@ pub fn upgrade_skills(
     }
 
     Ok(SkillUpgradeResult {
-        upgraded: names,
+        upgraded,
         warnings,
         message,
         library_same_names,
@@ -173,16 +184,32 @@ fn looks_like_missing_npx_package(message: &str) -> bool {
         || lower.contains("command not found")
 }
 
-fn looks_like_hard_failure(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("enoent")
-        || lower.contains("not found")
-        || lower.contains("error:")
-        || lower.contains("failed")
-}
-
 fn first_useful_line(message: &str) -> Option<&str> {
     message.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
+/// Names the CLI explicitly reported as updated (e.g. `Updated demo`).
+fn parse_updated_skill_names(stdout: &str, stderr: &str) -> Vec<String> {
+    let mut upgraded = Vec::new();
+    for line in strip_ansi(stdout)
+        .lines()
+        .chain(strip_ansi(stderr).lines())
+    {
+        let trimmed = line.trim();
+        if let Some(name) = parse_updated_marker_line(trimmed) {
+            push_unique(&mut upgraded, name);
+        }
+    }
+    upgraded
+}
+
+fn parse_updated_marker_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("Updated ")?;
+    let name = rest.split_whitespace().next().unwrap_or("");
+    if name.is_empty() {
+        return None;
+    }
+    Some(name.to_string())
 }
 
 /// Parse check stdout/stderr into upgradable names and warning lines.
@@ -422,14 +449,42 @@ mod tests {
             cli.calls[0],
             vec![
                 "update".to_string(),
+                "--".to_string(),
                 "demo".to_string(),
                 "-g".to_string(),
                 "-y".to_string()
             ]
         );
         assert!(!cli.calls[0].iter().any(|a| a.contains("bypass")));
+        assert_eq!(result.upgraded, vec!["demo"]);
         assert_eq!(result.library_same_names, vec!["demo"]);
         assert!(!result.warnings.is_empty());
+    }
+
+    #[test]
+    fn upgrade_rejects_name_starting_with_dash() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        let mut cli = FakeCli::default();
+        let err = upgrade_skills(&paths, &mut cli, &["-g".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid skill name"));
+        assert!(cli.calls.is_empty());
+    }
+
+    #[test]
+    fn upgrade_nonzero_exit_with_vague_message_is_error() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        let mut cli = FakeCli::default().push_ok(1, "please try again later\n", "");
+        let err = upgrade_skills(&paths, &mut cli, &["demo".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("升级失败"));
+        assert!(err.contains("退出码 1"));
     }
 
     #[test]

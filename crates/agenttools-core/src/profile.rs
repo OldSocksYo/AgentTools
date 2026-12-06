@@ -1,4 +1,6 @@
 // Later tickets add fields to this struct; do not invent a second machine-profile file.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Exactly one sync mode at a time. Default is off (不同步).
@@ -36,7 +38,7 @@ impl WebDavTier {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct MachineProfile {
     #[serde(default)]
     pub machine_name: String,
@@ -63,6 +65,9 @@ pub struct MachineProfile {
     /// Global hotkey accelerator string. Empty / missing means unset (do not register).
     #[serde(default)]
     pub hotkey: String,
+    /// Unknown TOML keys preserved across load/save so newer fields survive older builds.
+    #[serde(default, flatten)]
+    pub extra: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

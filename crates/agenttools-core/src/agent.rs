@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -154,6 +155,10 @@ pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
 }
 
 /// Persist an Agent (preset or custom) into the machine profile.
+///
+/// New ids that start with `custom-` are replaced with a generated
+/// `custom-{nanos}-{pid}` id. Updating an existing id keeps the caller's id.
+/// Preset ids that do not start with `custom-` stay unchanged.
 pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Result<(), OpenError> {
     let id = registration.id.trim();
     let display_name = registration.display_name.trim();
@@ -172,6 +177,11 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
     let absolute_str = absolute.to_string_lossy().into_owned();
 
     let mut profile = load_profile(&paths.config_dir)?;
+    let id = if id.starts_with("custom-") && !profile.agents.iter().any(|a| a.id == id) {
+        generate_custom_agent_id()
+    } else {
+        id.to_string()
+    };
     if let Some(existing) = profile.agents.iter_mut().find(|a| a.id == id) {
         existing.display_name = display_name.to_string();
         if let Some(slot) = existing.slots.iter_mut().find(|s| paths_equal(&s.path, &absolute_str))
@@ -185,7 +195,7 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
         }
     } else {
         profile.agents.push(RegisteredAgent {
-            id: id.to_string(),
+            id,
             display_name: display_name.to_string(),
             slots: vec![RegisteredSlot {
                 path: absolute_str,
@@ -195,6 +205,34 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
     }
 
     save_profile(&paths.config_dir, &profile)
+}
+
+/// Remove an Agent from the machine profile only. Does not delete slot
+/// directories or library skills. Unknown id is an error.
+pub fn unregister_agent(paths: &OpenPaths, agent_id: &str) -> Result<(), OpenError> {
+    let agent_id = agent_id.trim();
+    if agent_id.is_empty() {
+        return Err(OpenError::ProfileWrite("agent id is required".into()));
+    }
+
+    let mut profile = load_profile(&paths.config_dir)?;
+    let before = profile.agents.len();
+    profile.agents.retain(|a| a.id != agent_id);
+    if profile.agents.len() == before {
+        return Err(OpenError::ProfileWrite(format!(
+            "unknown agent id `{agent_id}`"
+        )));
+    }
+    save_profile(&paths.config_dir, &profile)
+}
+
+fn generate_custom_agent_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    format!("custom-{nanos}-{pid}")
 }
 
 /// Read-only scan of registered slots. Optional `name_query` filters skill names
@@ -901,5 +939,123 @@ mod tests {
         assert!(profile.agents.is_empty());
         // Offers still available for the UI
         assert!(!preset_offers(home.path()).is_empty());
+    }
+
+    #[test]
+    fn unregister_removes_agent_and_leaves_slot_directory() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "keep-me", "# keep\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: program.path().join("data").to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        unregister_agent(&paths, "cursor").unwrap();
+
+        let saved = load_profile(config.path()).unwrap();
+        assert!(saved.agents.is_empty());
+        assert!(slot.path().is_dir());
+        assert!(slot.path().join("keep-me/SKILL.md").is_file());
+
+        let err = unregister_agent(&paths, "cursor").unwrap_err();
+        assert!(
+            err.to_string().contains("unknown agent id"),
+            "expected clear unknown-id error, got {err}"
+        );
+    }
+
+    #[test]
+    fn new_custom_id_is_replaced_update_keeps_caller_id() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        fs::create_dir_all(slot.path()).unwrap();
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: program.path().join("data").to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        let caller_id = "custom-placeholder";
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: caller_id.into(),
+                display_name: "Mine".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let saved = load_profile(config.path()).unwrap();
+        assert_eq!(saved.agents.len(), 1);
+        let generated = &saved.agents[0].id;
+        assert!(generated.starts_with("custom-"));
+        assert_ne!(generated, caller_id);
+        // nanos + pid, not millisecond-only: more digits than ms since epoch (~13).
+        let rest = generated.strip_prefix("custom-").unwrap();
+        let parts: Vec<_> = rest.split('-').collect();
+        assert_eq!(parts.len(), 2, "expected custom-{{nanos}}-{{pid}}, got {generated}");
+        assert!(
+            parts[0].len() > 13,
+            "nanos stamp should be finer than milliseconds: {generated}"
+        );
+        assert_eq!(parts[1], std::process::id().to_string());
+
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: generated.clone(),
+                display_name: "Mine Updated".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: false,
+            },
+        )
+        .unwrap();
+        let updated = load_profile(config.path()).unwrap();
+        assert_eq!(updated.agents.len(), 1);
+        assert_eq!(updated.agents[0].id, *generated);
+        assert_eq!(updated.agents[0].display_name, "Mine Updated");
+        assert!(!updated.agents[0].slots[0].writable);
+
+        // Preset ids without custom- prefix stay unchanged.
+        let preset_slot = tempfile::tempdir().unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "claude".into(),
+                display_name: "Claude Code".into(),
+                slot_path: preset_slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let with_preset = load_profile(config.path()).unwrap();
+        assert!(with_preset.agents.iter().any(|a| a.id == "claude"));
     }
 }

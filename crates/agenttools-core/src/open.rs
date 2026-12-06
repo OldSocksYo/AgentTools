@@ -165,7 +165,39 @@ pub(crate) fn read_or_default_profile(path: &Path) -> Result<(MachineProfile, bo
 pub(crate) fn write_profile(path: &Path, profile: &MachineProfile) -> Result<(), OpenError> {
     let text =
         toml::to_string_pretty(profile).map_err(|e| OpenError::ProfileWrite(e.to_string()))?;
-    fs::write(path, text)?;
+    atomic_write(path, text.as_bytes())?;
+    Ok(())
+}
+
+/// Write `bytes` via a same-directory temp file, then rename over `path`.
+/// A crash while writing leaves the previous target file intact.
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "atomic_write: path has no file name",
+        )
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(
+        ".{}.{stamp}.tmp",
+        file_name.to_string_lossy()
+    ));
+    if let Err(e) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -197,10 +229,15 @@ pub(crate) fn canonicalize_or_absolute(path: &Path) -> Result<PathBuf, OpenError
 }
 
 /// `fs::canonicalize` on Windows may prefix `\\?\`; keep a normal absolute path string.
+/// `\\?\C:\foo` → `C:\foo`; `\\?\UNC\server\share` → `\\server\share`.
 fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\") {
-        PathBuf::from(rest)
+        if let Some(unc) = rest.strip_prefix(r"UNC\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else {
+            PathBuf::from(rest)
+        }
     } else {
         path
     }
@@ -313,6 +350,22 @@ mod tests {
         assert_eq!(opened.library_path, profile.library_path);
         assert!(!program.path().join("data").exists());
         assert_no_network_or_git_or_counts(custom_library.path(), program.path());
+    }
+
+    #[test]
+    fn strip_windows_verbatim_drive_and_unc() {
+        assert_eq!(
+            strip_windows_verbatim(PathBuf::from(r"\\?\C:\foo\bar")),
+            PathBuf::from(r"C:\foo\bar")
+        );
+        assert_eq!(
+            strip_windows_verbatim(PathBuf::from(r"\\?\UNC\server\share\dir")),
+            PathBuf::from(r"\\server\share\dir")
+        );
+        assert_eq!(
+            strip_windows_verbatim(PathBuf::from(r"C:\already\normal")),
+            PathBuf::from(r"C:\already\normal")
+        );
     }
 
     #[test]

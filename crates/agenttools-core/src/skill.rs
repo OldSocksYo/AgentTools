@@ -113,7 +113,7 @@ struct ExpectedInstallDoc {
 }
 
 /// Copy one skill directory from a slot into the library and write expected install.
-/// One skill name per call — there is no bulk-import API.
+/// For multiple names, use [`import_skills`].
 pub fn import_skill(
     paths: &OpenPaths,
     slot_path: &str,
@@ -149,6 +149,23 @@ pub fn import_skill(
         agent_ids,
         &[], // import: no machine filter — every PC with those Agents
     )?;
+    Ok(())
+}
+
+/// Import each skill name via [`import_skill`]. Empty `skill_names` is an error;
+/// stops at the first failure.
+pub fn import_skills(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_names: &[String],
+    agent_ids: &[String],
+) -> Result<(), OpenError> {
+    if skill_names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+    for name in skill_names {
+        import_skill(paths, slot_path, name, agent_ids)?;
+    }
     Ok(())
 }
 
@@ -264,6 +281,22 @@ pub fn install_skill(
         )));
     }
 
+    Ok(())
+}
+
+/// Install one skill into each slot via [`install_skill`]. Empty `slot_paths` is
+/// an error; stops at the first failure.
+pub fn install_skill_to_slots(
+    paths: &OpenPaths,
+    skill_name: &str,
+    slot_paths: &[String],
+) -> Result<(), OpenError> {
+    if slot_paths.is_empty() {
+        return Err(OpenError::Skill("slot paths are required".into()));
+    }
+    for slot_path in slot_paths {
+        install_skill(paths, slot_path, skill_name)?;
+    }
     Ok(())
 }
 
@@ -454,6 +487,22 @@ pub fn adopt_from_slot(
         )));
     }
     let _ = fs::remove_dir_all(&backup);
+    Ok(())
+}
+
+/// Adopt each skill name via [`adopt_from_slot`]. Empty `skill_names` is an
+/// error; stops at the first failure.
+pub fn adopt_skills(
+    paths: &OpenPaths,
+    slot_path: &str,
+    skill_names: &[String],
+) -> Result<(), OpenError> {
+    if skill_names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+    for name in skill_names {
+        adopt_from_slot(paths, slot_path, name)?;
+    }
     Ok(())
 }
 
@@ -1647,6 +1696,103 @@ mod tests {
     fn no_bulk_import_api_compiles_as_single_name_only() {
         // import_skill takes one &str skill name — covered by the signature and other tests.
         let _ = import_skill as fn(&OpenPaths, &str, &str, &[String]) -> Result<(), OpenError>;
+    }
+
+    #[test]
+    fn import_skills_imports_each_name() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "alpha", "# a\n");
+        write_skill(slot.path(), "beta", "# b\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        import_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &["alpha".into(), "beta".into()],
+            &["cursor".into()],
+        )
+        .unwrap();
+
+        assert!(library.join("skills/alpha/SKILL.md").is_file());
+        assert!(library.join("skills/beta/SKILL.md").is_file());
+        let entries = load_expected_install(&library).unwrap();
+        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "beta"]);
+
+        let err = import_skills(
+            &paths,
+            &slot.path().to_string_lossy(),
+            &[],
+            &["cursor".into()],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("skill names are required"), "{err}");
+    }
+
+    #[test]
+    fn install_skill_to_slots_installs_each_given_slot() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot_a.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: slot_b.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        install_skill_to_slots(
+            &paths,
+            "demo",
+            &[
+                slot_a.path().to_string_lossy().into_owned(),
+                slot_b.path().to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+
+        assert!(slot_a.path().join("demo/SKILL.md").is_file());
+        assert!(slot_b.path().join("demo/SKILL.md").is_file());
+
+        let err = install_skill_to_slots(&paths, "demo", &[]).unwrap_err();
+        assert!(err.to_string().contains("slot paths are required"), "{err}");
     }
 
     fn seed_modified_pair(
