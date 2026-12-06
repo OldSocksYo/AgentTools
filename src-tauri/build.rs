@@ -33,6 +33,7 @@ fn main() {
                 "check_skill_updates",
                 "upgrade_skills",
                 "repair_skill_lock",
+                "merge_skill_lock_from_peer",
                 "scan_skills_with_upgradable",
                 "register_mcp_client",
                 "unregister_mcp_client",

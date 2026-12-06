@@ -905,6 +905,7 @@ pub fn merge_skill_lock_from_peer(
         ));
     }
 
+    let repaired_count = repaired.len();
     Ok(SkillLockRepairResult {
         agent_id: plan.agent_id,
         cli_agent: plan.cli_agent,
@@ -913,8 +914,7 @@ pub fn merge_skill_lock_from_peer(
         still_missing,
         warnings,
         message: format!(
-            "已从对端合并 {} 个锁条目到 {}",
-            repaired.len(),
+            "已从对端合并 {repaired_count} 个锁条目到 {}",
             local_path.display()
         ),
     })
@@ -1274,10 +1274,86 @@ mod tests {
         let err = repair_skill_lock(home.path(), &mut cli, "general", &slot, &[])
             .unwrap_err()
             .to_string();
-        assert!(err.contains("找不到这些 skill"), "{err}");
+        assert!(err.contains("发现集里找不到"), "{err}");
         assert!(err.contains("mattpocock/skills"), "{err}");
         assert!(err.contains("kin"), "{err}");
+        assert!(err.contains("对端合并锁"), "{err}");
         assert!(!err.contains("[38;5"), "{err}");
+    }
+
+    #[test]
+    fn merge_skill_lock_from_peer_upserts_only_requested_names() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("other/agents")).unwrap();
+        fs::write(slot.join("other/SKILL.md"), "# other\n").unwrap();
+        fs::write(slot.join("other/agents/openai.yaml"), "x\n").unwrap();
+        let local_lock = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &local_lock,
+            r#"{"version":3,"skills":{"locked":{"source":"mattpocock/skills","keep":true},"stranger":{"source":"vercel-labs/skills"}}}"#,
+        )
+        .unwrap();
+        let peer = tempfile::NamedTempFile::new().unwrap();
+        fs::write(
+            peer.path(),
+            r#"{"version":3,"skills":{"kin":{"source":"mattpocock/skills","skillPath":"skills/in-progress/kin/SKILL.md"},"other":{"source":"mattpocock/skills"},"extra":{"source":"nope"}}}"#,
+        )
+        .unwrap();
+
+        let result = merge_skill_lock_from_peer(
+            home.path(),
+            "general",
+            &slot,
+            peer.path(),
+            &["kin".into()],
+        )
+        .unwrap();
+        assert_eq!(result.repaired, vec!["kin".to_string()]);
+        assert!(result.still_missing.is_empty());
+
+        let after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&local_lock).unwrap()).unwrap();
+        let skills = after.get("skills").unwrap().as_object().unwrap();
+        assert!(skills.contains_key("locked"));
+        assert!(skills.contains_key("stranger"));
+        assert!(skills.contains_key("kin"));
+        assert!(!skills.contains_key("other"));
+        assert!(!skills.contains_key("extra"));
+        assert_eq!(
+            skills["kin"]["skillPath"],
+            "skills/in-progress/kin/SKILL.md"
+        );
+    }
+
+    #[test]
+    fn merge_skill_lock_from_peer_errors_when_peer_lacks_names() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/SKILL.md"), "# locked\n").unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/SKILL.md"), "# kin\n").unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"locked":{"source":"mattpocock/skills"}}}"#,
+        )
+        .unwrap();
+        let peer = tempfile::NamedTempFile::new().unwrap();
+        fs::write(peer.path(), r#"{"version":3,"skills":{"unrelated":{"source":"x"}}}"#).unwrap();
+
+        let err = merge_skill_lock_from_peer(home.path(), "general", &slot, peer.path(), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("对端锁里没有"), "{err}");
     }
 
     #[test]

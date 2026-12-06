@@ -249,7 +249,7 @@ export default function SkillListPane(props: Props) {
     if (props.canRepairLock) {
       maintenanceItems.push({
         id: "repair-lock",
-        label: `一键补锁${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
+        label: `处理缺锁${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
         onSelect: props.onRepairLock,
         disabled: props.busy,
       });
@@ -356,10 +356,10 @@ export default function SkillListPane(props: Props) {
                   type="button"
                   className="todo-action warn"
                   disabled={props.busy}
-                  title="这些 skill 像是工具装的，但锁文件里没有记录。点此一键补写。"
+                  title="这些 skill 像是工具装的，但锁文件里没有记录。可合并对端锁，或用 CLI 按名安装。"
                   onClick={props.onRepairLock}
                 >
-                  一键补锁 {missingLockCount}
+                  处理缺锁 {missingLockCount}
                 </button>
               ) : null}
             </div>
@@ -783,7 +783,7 @@ function AgentSkillList({
               if (missingLock) {
                 moreItems.push({
                   id: "repair",
-                  label: "补写锁记录",
+                  label: "处理缺锁",
                   onSelect: () => onRepairLockName(skill.name),
                   disabled: busy,
                 });

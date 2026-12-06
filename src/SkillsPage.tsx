@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { pickSkillLockFile } from "./pickPath";
 import {
   buildLibraryRows,
   findModifiedSlot,
@@ -127,6 +128,9 @@ export default function SkillsPage({
     useState<PendingUpgradeAdopt | null>(null);
   const [pendingLockRepair, setPendingLockRepair] =
     useState<PendingLockRepair | null>(null);
+  const [lockRepairBusyMode, setLockRepairBusyMode] = useState<"merge" | "cli" | null>(
+    null,
+  );
   const [upgradableNames, setUpgradableNames] = useState<string[]>([]);
   const [duplicateNames, setDuplicateNames] = useState<Set<string>>(new Set());
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
@@ -269,6 +273,7 @@ export default function SkillsPage({
     setPendingDedupe(null);
     setPendingUpgradeAdopt(null);
     setPendingLockRepair(null);
+    setLockRepairBusyMode(null);
     setCopyDiffSkill(null);
     setCopyDiffFiles([]);
     setCopyDiffPath(null);
@@ -1322,43 +1327,90 @@ export default function SkillsPage({
     onError(null);
   }
 
-  async function confirmRepairLock() {
+  async function finishLockRepair(
+    result: SkillLockRepairResult,
+    targets: string[],
+    source: string,
+    via: "merge" | "cli",
+  ) {
+    setCliWarnings(result.warnings);
+    setCliMessage(result.message);
+    const next = await refresh(nameQuery);
+    await refreshDuplicates();
+    const nextPlan =
+      next.agents.find((a) => a.id === result.agentId)?.lockRepair ?? null;
+    const stillMissing =
+      result.stillMissing.length > 0
+        ? result.stillMissing
+        : (nextPlan?.skillNames ?? []).filter((name) => targets.includes(name));
+    if (stillMissing.length > 0) {
+      onError(
+        via === "merge"
+          ? `已合并 ${result.repaired.length} 个；仍有 ${stillMissing.length} 个未入锁：${stillMissing.join("、")}。对端没有这些条目时，可改用 CLI 按名安装，或标为未解决/只在本机。`
+          : `已处理 ${result.repaired.length} 个；仍有 ${stillMissing.length} 个未入锁：${stillMissing.join("、")}。当前 CLI 发现集可能仍不含它们，或需从对端合并锁。来源推断为 ${source}。`,
+        "warn",
+      );
+    } else {
+      onError(
+        via === "merge"
+          ? `已从对端合并 ${result.repaired.length} 个锁条目。`
+          : `已用 CLI 补全 ${result.repaired.length} 个，锁已对齐。`,
+        "info",
+      );
+    }
+  }
+
+  async function confirmMergeLockFromPeer() {
+    if (!pendingLockRepair) {
+      return;
+    }
+    const peerPath = await pickSkillLockFile("选择对端 .skill-lock.json / skills-lock.json");
+    if (!peerPath) {
+      return;
+    }
+    const { agentId, agentLabel, source, skillNames: targets } = pendingLockRepair;
+    const count = targets.length;
+    if (!beginBusy(`正在合并对端锁（${agentLabel} · ${count} 个）…`)) {
+      return;
+    }
+    setLockRepairBusyMode("merge");
+    try {
+      const result = await invoke<SkillLockRepairResult>("merge_skill_lock_from_peer", {
+        agentId,
+        peerLockPath: peerPath,
+        skillNames: targets,
+      });
+      await finishLockRepair(result, targets, source, "merge");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPendingLockRepair(null);
+      setLockRepairBusyMode(null);
+      endBusy();
+    }
+  }
+
+  async function confirmRepairLockViaCli() {
     if (!pendingLockRepair) {
       return;
     }
     const { agentId, agentLabel, source, skillNames: targets } = pendingLockRepair;
     const count = targets.length;
-    if (!beginBusy(`正在补写锁记录（${agentLabel} · ${count} 个）…`)) {
+    if (!beginBusy(`正在用 CLI 按名安装（${agentLabel} · ${count} 个）…`)) {
       return;
     }
+    setLockRepairBusyMode("cli");
     try {
       const result = await invoke<SkillLockRepairResult>("repair_skill_lock", {
         agentId,
         skillNames: targets,
       });
-      setCliWarnings(result.warnings);
-      setCliMessage(result.message);
-      const next = await refresh(nameQuery);
-      await refreshDuplicates();
-      const nextPlan =
-        next.agents.find((a) => a.id === agentId)?.lockRepair ?? null;
-      const stillMissing =
-        result.stillMissing.length > 0
-          ? result.stillMissing
-          : (nextPlan?.skillNames ?? []).filter((name) => targets.includes(name));
-      if (stillMissing.length > 0) {
-        onError(
-          `已补全 ${result.repaired.length} 个；仍有 ${stillMissing.length} 个未入锁：${stillMissing.join("、")}。它们可能不属于 ${source}，需换来源再补。`,
-          "warn",
-        );
-      } else {
-        onError(`已补全 ${result.repaired.length} 个，锁已对齐。`, "info");
-      }
+      await finishLockRepair(result, targets, source, "cli");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      // Close after finish so the result banner never stacks under the confirm.
       setPendingLockRepair(null);
+      setLockRepairBusyMode(null);
       endBusy();
     }
   }
@@ -1673,10 +1725,13 @@ export default function SkillsPage({
         <LockRepairConfirmDialog
           pending={pendingLockRepair}
           busy={busy}
-          onConfirm={() => void confirmRepairLock()}
+          busyMode={lockRepairBusyMode}
+          onMergePeer={() => void confirmMergeLockFromPeer()}
+          onInstallCli={() => void confirmRepairLockViaCli()}
           onCancel={() => {
             if (!busy) {
               setPendingLockRepair(null);
+              setLockRepairBusyMode(null);
             }
           }}
         />

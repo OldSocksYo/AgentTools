@@ -333,12 +333,17 @@ export function UpgradeAdoptDialog({
 export function LockRepairConfirmDialog({
   pending,
   busy,
-  onConfirm,
+  busyMode = null,
+  onMergePeer,
+  onInstallCli,
   onCancel,
 }: {
   pending: PendingLockRepair;
   busy: boolean;
-  onConfirm: () => void;
+  /** Which action is running, for button labels. */
+  busyMode?: "merge" | "cli" | null;
+  onMergePeer: () => void;
+  onInstallCli: () => void;
   onCancel: () => void;
 }) {
   const count = pending.skillNames.length;
@@ -359,14 +364,19 @@ export function LockRepairConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="skill-lock-repair-title" className="modal-title">
-          一键补锁
+          处理缺锁
         </h3>
         <p className="modal-lead">
-          将仅为「{pending.agentLabel}」补全 {nameHint}，不会写入其它 Agent 目录。
+          「{pending.agentLabel}」上有 {nameHint}：目录在、锁里没有。可靠做法只有两条，不要本机拼写假锁。
         </p>
         <p className="hint">
-          命令：
+          1. 合并对端锁：选择另一台机器上的{" "}
+          <code>.skill-lock.json</code> / <code>skills-lock.json</code>
+          ，只写入所选名字的条目。
+          <br />
+          2. 用 CLI 按名安装：可能覆盖本地文件。命令：
           <code>{command}</code>
+          （另加各 skill 的 <code>-s</code>）。
         </p>
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>
@@ -374,11 +384,19 @@ export function LockRepairConfirmDialog({
           </button>
           <button
             type="button"
+            className="btn secondary"
+            disabled={busy}
+            onClick={onInstallCli}
+          >
+            {busy && busyMode === "cli" ? "安装中…" : "用 CLI 按名安装"}
+          </button>
+          <button
+            type="button"
             className="btn primary"
             disabled={busy}
-            onClick={onConfirm}
+            onClick={onMergePeer}
           >
-            {busy ? "补锁中…" : "确认补锁"}
+            {busy && busyMode === "merge" ? "合并中…" : "合并对端锁"}
           </button>
         </div>
       </div>

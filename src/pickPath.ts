@@ -28,3 +28,19 @@ export async function pickMcpConfigFile(title: string): Promise<string | null> {
   }
   return null;
 }
+
+/** Native file picker for peer skill lock JSON; returns absolute path or null. */
+export async function pickSkillLockFile(title: string): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    title,
+    filters: [
+      { name: "Skill 锁", extensions: ["json"] },
+      { name: "全部文件", extensions: ["*"] },
+    ],
+  });
+  if (typeof selected === "string" && selected.length > 0) {
+    return selected;
+  }
+  return null;
+}
