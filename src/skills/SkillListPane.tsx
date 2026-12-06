@@ -425,7 +425,9 @@ function AgentSkillList({
       next[group.source] = group.foldedByDefault;
     }
     setFolded(next);
-  }, [slot.path, groups]);
+    // Reset fold defaults when switching slots; keep user toggles across refreshes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slot.path]);
 
   const visibleGroups = groups
     .map((group) => ({
