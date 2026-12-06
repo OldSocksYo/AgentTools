@@ -15,6 +15,7 @@ import {
   UpgradeAdoptDialog,
 } from "./skills/ActionConfirmDialogs";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
+import ImportAllLocalDialog from "./skills/ImportAllLocalDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
 import LibraryInstallDialog from "./skills/LibraryInstallDialog";
 import TransferTargetDialog from "./skills/TransferTargetDialog";
@@ -35,6 +36,8 @@ import type {
   SkillDiffSides,
   SkillEntry,
   SkillPage,
+  ImportAllLocalPreview,
+  ImportAllLocalResult,
   SkillLockRepairResult,
   SkillPreviewData,
   SkillUpdateCheck,
