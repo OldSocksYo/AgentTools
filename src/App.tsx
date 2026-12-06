@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import AppStatus from "./AppStatus";
 import { formatInvokeError } from "./formatError";
 import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
@@ -22,6 +23,11 @@ type ManualSyncResult = {
   message?: string | null;
 };
 
+type StatusNotice = {
+  id: number;
+  text: string;
+};
+
 /** Git needs a non-empty origin. WebDAV also needs an address. Off stays local and has no button. */
 function manualSyncVisible(mode: SyncMode, webdavUrl: string, gitRemoteUrl: string): boolean {
   if (mode === "git") {
@@ -35,8 +41,9 @@ function manualSyncVisible(mode: SyncMode, webdavUrl: string, gitRemoteUrl: stri
 
 export default function App() {
   const [opened, setOpened] = useState<OpenedApp | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<StatusNotice[]>([]);
+  const noticeIdRef = useRef(0);
+  const [progress, setProgress] = useState<string | null>(null);
   const [page, setPage] = useState<AppPage>("skills");
   const [showSyncSettings, setShowSyncSettings] = useState(false);
   const [syncStatus, setSyncStatus] = useState("不同步");
@@ -45,9 +52,21 @@ export default function App() {
   const [gitRemoteUrl, setGitRemoteUrl] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [focusSearchNonce, setFocusSearchNonce] = useState(0);
+
   const reportError = useCallback((message: string | null) => {
-    setActionError(message == null ? null : formatInvokeError(message));
+    if (message == null) {
+      setErrors([]);
+      return;
+    }
+    const id = ++noticeIdRef.current;
+    const text = formatInvokeError(message);
+    setErrors((prev) => [...prev, { id, text }].slice(-3));
   }, []);
+
+  const reportProgress = useCallback((label: string | null) => {
+    setProgress(label);
+  }, []);
+
   const onSyncStatusChange = useCallback(
     (label: string, mode: SyncMode, url: string, remoteUrl?: string) => {
       setSyncStatus(label);
@@ -79,10 +98,14 @@ export default function App() {
         setWebdavUrl(settings.webdavUrl ?? "");
         setGitRemoteUrl(remote);
         setPage("skills");
-        setSyncError(result.syncMessage ?? null);
+        if (result.syncMessage) {
+          const id = ++noticeIdRef.current;
+          setErrors([{ id, text: formatInvokeError(result.syncMessage) }]);
+        }
       } catch (e) {
         if (!cancelled) {
-          setActionError(formatInvokeError(e));
+          const id = ++noticeIdRef.current;
+          setErrors([{ id, text: formatInvokeError(e) }]);
         }
       }
     })();
@@ -120,24 +143,29 @@ export default function App() {
       return;
     }
     setSyncing(true);
+    setProgress("正在同步…");
     try {
       const result = await invoke<ManualSyncResult>("sync_now");
       setSyncStatus(result.statusLabel);
-      setSyncError(result.message ?? null);
+      if (result.message) {
+        const id = ++noticeIdRef.current;
+        setErrors((prev) => [
+          ...prev,
+          { id, text: formatInvokeError(result.message) },
+        ].slice(-3));
+      } else {
+        setErrors([]);
+      }
     } catch (e) {
-      setSyncError(formatInvokeError(e));
+      const id = ++noticeIdRef.current;
+      setErrors((prev) => [...prev, { id, text: formatInvokeError(e) }].slice(-3));
     } finally {
       setSyncing(false);
+      setProgress(null);
     }
   }
 
   const brand = opened?.windowTitle ?? "AgentTools";
-  const errorBlock = (
-    <>
-      {syncError ? <p className="error">{syncError}</p> : null}
-      {actionError ? <p className="error">{actionError}</p> : null}
-    </>
-  );
 
   return (
     <div className="app">
@@ -193,20 +221,30 @@ export default function App() {
         </div>
       </header>
 
+      <AppStatus
+        progress={progress}
+        errors={errors.map((e) => e.text)}
+        onDismissError={(index) =>
+          setErrors((prev) => prev.filter((_, i) => i !== index))
+        }
+        onDismissAllErrors={() => setErrors([])}
+      />
+
       <main
         className="skills-workspace"
         hidden={showSyncSettings || page !== "skills"}
       >
-        {errorBlock}
-        <SkillsPage onError={reportError} focusSearchNonce={focusSearchNonce} />
+        <SkillsPage
+          onError={reportError}
+          onProgress={reportProgress}
+          focusSearchNonce={focusSearchNonce}
+        />
       </main>
       <main className="skills-workspace" hidden={showSyncSettings || page !== "mcp"}>
-        {errorBlock}
-        <McpPage onError={reportError} />
+        <McpPage onError={reportError} onProgress={reportProgress} />
       </main>
       {showSyncSettings ? (
         <main className="sync-settings-workspace">
-          {errorBlock}
           <SyncSettings
             libraryPath={opened?.libraryPath ?? ""}
             machineName={opened?.machineName ?? ""}
