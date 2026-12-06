@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::open::{load_profile, OpenError, OpenPaths};
 use crate::skill::{
-    content_hash, delete_slot_skills, import_skill, install_skill, list_library_skill_names,
+    content_hash, delete_slot_skills, install_skill, list_library_skill_names,
     load_expected_install, preview_delete_slot_skills, reconcile_expected_to_installed_agents,
     set_expected_install, DeleteSkillsPreview,
 };
@@ -209,8 +209,9 @@ pub fn duplicate_skill_names(groups: &[DuplicateGroup]) -> Vec<String> {
 /// Preview cleanup for selected skill names that are cross-slot name duplicates.
 ///
 /// Keep slot: use `keep_choices` when provided and valid; otherwise prefer 通用
-/// Agent, then the first writable location. Library body is kept / imported as
-/// before. Other writable copies are removed; read-only slots stay untouched.
+/// Agent, then the first writable location. Other writable copies are removed;
+/// read-only slots stay untouched. Never imports into the library — 收入库 stays
+/// an explicit user action.
 pub fn preview_dedupe_cleanup(
     paths: &OpenPaths,
     skill_names: &[String],
@@ -284,11 +285,11 @@ pub fn preview_dedupe_cleanup(
             let keep_label = &keep.agent_display_name;
             if in_library {
                 warnings.push(format!(
-                    "「{name}」保留「{keep_label}」与库正文，卸其它可写槽位，再从库重装到保留槽位。"
+                    "「{name}」保留「{keep_label}」，卸其它可写槽位；库中已有正文时会用库版本对齐保留槽位。"
                 ));
             } else {
                 warnings.push(format!(
-                    "「{name}」库中无正文；将保留「{keep_label}」并收入库，再卸其它槽位。"
+                    "「{name}」库中无正文；仅保留「{keep_label}」上的本机副本，卸其它槽位，不会自动收入库。"
                 ));
             }
         }
@@ -335,8 +336,8 @@ pub fn preview_dedupe_cleanup(
     })
 }
 
-/// Execute the dedupe plan: optional import from keep slot, delete extras, install from library
-/// onto keep slot when library already had the body.
+/// Execute the dedupe plan: delete extras; if the library already has the body,
+/// reinstall onto the keep slot. Does **not** import into the library.
 pub fn cleanup_duplicates(
     paths: &OpenPaths,
     skill_names: &[String],
@@ -354,24 +355,6 @@ pub fn cleanup_duplicates(
         .iter()
         .map(|k| (k.skill_name.as_str(), k.slot_path.as_str()))
         .collect();
-
-    for name in &preview.skill_names {
-        let Some(group) = name_groups.get(name.as_str()) else {
-            continue;
-        };
-        let in_library = group.locations.iter().any(|l| l.in_library);
-        if !in_library {
-            let Some(keep) = resolve_keep_location(group, keep_by_name.get(name.as_str()).copied())
-            else {
-                return Err(OpenError::Skill(format!(
-                    "「{name}」没有可写槽位可用于收入库"
-                )));
-            };
-            // Expect only the kept agent — including every duplicate location would
-            // leave phantom「未安装」on the agents we are about to clear.
-            import_skill(paths, &keep.slot_path, name, &[keep.agent_id.clone()])?;
-        }
-    }
 
     // Group removals by slot. Preview already omits the keep slot.
     let mut by_slot: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -397,14 +380,13 @@ pub fn cleanup_duplicates(
         }
         let Some(keep) = resolve_keep_location(group, keep_by_name.get(name.as_str()).copied())
         else {
-            // No writable slot: leave read-only copies alone; do not invent a slot.
             continue;
         };
         install_skill(paths, &keep.slot_path, name)?;
     }
 
-    // Align expected-install with the kept agent so Cursor doesn't show「未安装」
-    // after we intentionally removed its local copy in favor of 通用 Agent.
+    // Only adjust expected-install when the skill is already in the library.
+    // Never create library/expected rows as a side effect of dedupe.
     let library = {
         let profile = load_profile(&paths.config_dir)?;
         PathBuf::from(&profile.library_path)
@@ -414,6 +396,9 @@ pub fn cleanup_duplicates(
         let Some(group) = name_groups.get(keep.skill_name.as_str()) else {
             continue;
         };
+        if !group.locations.iter().any(|l| l.in_library) {
+            continue;
+        }
         let Some(keep_loc) = group
             .locations
             .iter()
@@ -502,7 +487,7 @@ mod tests {
         assert_eq!(preview.remove.len(), 1);
         assert_eq!(preview.remove[0].slot_path, slot_b.path().to_string_lossy());
         assert!(preview.warnings.iter().any(|w| {
-            w.contains("保留「A」") && w.contains("库正文") && w.contains("从库重装")
+            w.contains("保留「A」") && w.contains("库中已有正文")
         }));
         cleanup_duplicates(&paths, &["shared".into()], &[]).unwrap();
         // First writable slot is kept and reinstalled from the library body.
@@ -570,15 +555,19 @@ mod tests {
         };
         cleanup_duplicates(&paths, &["shared".into()], &[keep_cursor]).unwrap();
         assert!(cursor.path().join("shared/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_to_string(cursor.path().join("shared/SKILL.md")).unwrap(),
+            "# cursor\n"
+        );
         assert!(!general.path().join("shared/SKILL.md").is_file());
-        assert!(library.join("skills/shared/SKILL.md").is_file());
+        // Dedupe must not import into the library on its own.
+        assert!(!library.join("skills/shared/SKILL.md").is_file());
         let expected = load_expected_install(&library).unwrap();
-        let row = expected.iter().find(|e| e.name == "shared").unwrap();
-        assert_eq!(row.agents, vec!["cursor".to_string()]);
+        assert!(expected.iter().all(|e| e.name != "shared"));
     }
 
     #[test]
-    fn cleanup_expect_only_kept_agent_not_removed_ones() {
+    fn cleanup_without_library_only_deletes_extras() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
         let library = program.path().join("data");
@@ -618,12 +607,19 @@ mod tests {
         )
         .unwrap();
 
+        let preview = preview_dedupe_cleanup(&paths, &["shared".into()], &[]).unwrap();
+        assert!(preview.warnings.iter().any(|w| w.contains("不会自动收入库")));
+
         cleanup_duplicates(&paths, &["shared".into()], &[]).unwrap();
         assert!(general.path().join("shared/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_to_string(general.path().join("shared/SKILL.md")).unwrap(),
+            "# general\n"
+        );
         assert!(!cursor.path().join("shared/SKILL.md").is_file());
+        assert!(!library.join("skills/shared/SKILL.md").is_file());
         let expected = load_expected_install(&library).unwrap();
-        let row = expected.iter().find(|e| e.name == "shared").unwrap();
-        assert_eq!(row.agents, vec!["general".to_string()]);
+        assert!(expected.iter().all(|e| e.name != "shared"));
     }
 
     #[test]
