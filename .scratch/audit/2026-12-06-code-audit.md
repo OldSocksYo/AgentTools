@@ -4,7 +4,8 @@
 
 状态：`待修复` / `修复中` / `待测试` / `已修复` / `不改`。
 
-2026-12-06 统一测试：`cargo test --workspace` 105 通过，`tsc --noEmit` 通过。第二轮测试尚未开始。
+2026-12-06 第一轮：`cargo test --workspace` 105 通过，`tsc --noEmit` 通过。
+2026-12-06 第二轮：`cargo test --workspace` 117 通过（core 116 + shell 1），`tsc --noEmit` 通过。
 
 | ID | 状态 | 问题 | 建议 |
 |---|---|---|---|
@@ -19,16 +20,16 @@
 | P1-9 | 已修复 | Git push 失败变成无说明的离线；无 upstream 显示已对齐；idle 不 pull；同步无统一锁；git 可能弹出凭据提示 | push 失败为离线并带 stderr；无远端/无 upstream 有说明；idle 为提交后 pull 再 push；进程级锁；`GIT_TERMINAL_PROMPT=0`，约 60 秒超时 |
 | P1-10 | 已修复 | MCP 配置解析失败时用空 map 覆盖整文件 | 解析失败则中止、不写文件；只改 `mcpServers` / `mcp_servers` 子树 |
 | P1-11 | 已修复 | 密钥靠 key 名子串抽取；`args` / URL 明文进库；`auth` 误伤 `author`；`headers[0]` 路径写不回；复制覆盖共享 keyring | 不把 `author` 当密钥；扫描 args 与 URL userinfo；路径支持 `[index]`；复制不覆盖已有库密钥；删库正文时清对应凭据 |
-| P1-12 | 待测试 | `npx skills` 未钉版本；升级结果用请求列表冒充成功 | 已钉 `skills@1.3.7`，`--` 分隔名字，按 `Updated <name>` 判断成功。代码已改 |
+| P1-12 | 已修复 | `npx skills` 未钉版本；升级结果用请求列表冒充成功 | 已钉 `skills@1.3.7`，`--` 分隔名字，按 `Updated <name>` 判断成功 |
 | P1-13 | 已修复 | 库里已有正文时去重会卸掉全部可写槽且不装回 | 保留第一个可写槽，删掉其余可写副本，再 `install_skill` 装回该槽 |
-| P1-14 | 待测试 | `scan_mcp` 对每个库 server 重复解析客户端配置 | 每客户端解析一次，库视图复用已解析的 map。代码已改，并去掉已删除的 `list_mcp_diff` 出口 |
-| P1-15 | 待测试 | profile / baseline / queue 非原子写；未知 TOML 键会丢；UNC `\\?\` 前缀处理错 | 同目录临时文件再改名；`extra` 保留未知键；`\\?\UNC\` 还原成 `\\server\share`。代码已改 |
-| P1-16 | 修复中 | 搜索竞态、筛掉的勾选仍参与批量、忙碌时遮罩可关 | 请求代号；只提交可见勾选；忙碌时不关遮罩 |
-| P1-17 | 修复中 | 库视图和安装目标只认 `slots[0]` | 按槽聚合；安装列出槽位 |
-| P1-18 | 修复中 | 全局一条 error；Markdown 链接在 WebView 内导航；CSP 为空 | 同步与操作错误分开；系统浏览器打开链接；收紧 CSP |
-| P2-19 | 修复中 | Git 模式没有远端配置 UI，顶栏仍有同步 | 可填 origin；不写 git 身份；没有远端时隐藏同步 |
-| P2-20 | 修复中 | Agent/MCP 只能登记不能注销；自定义 id 用 `Date.now()` | 核心已有 `unregister_agent` / `unregister_mcp_client`，新 `custom-` id 由后端生成。界面还在改 |
-| P2-21 | 修复中 | 批量多次 IPC；设置卸载工作台；打包双次前端构建 | Skill/MCP 批量函数已加上。设置浮层、页面保持挂载、去掉重复构建还在改 |
-| P2-22 | 修复中 | 快捷键录制不全；检查更新不按勾选过滤 | 补键；失焦不取消；有勾选时只显示勾选范围内的可更新项 |
-| P2-23 | 修复中 | MCP 只选一个时总会出现「同时从库删除」，库里没有正文时整次删除失败 | 仅库里有正文时显示该勾选 |
-| P2-24 | 修复中 | 未使用的 `list_mcp_diff`、`library_names`、`compact`；`foldedByDefault` 界面不读 | 去掉死代码；列表按 `foldedByDefault` 折叠。不要合并 Skill 与 MCP 两套页面。`OpenPaths::portable_package` 仍在使用，不要删 |
+| P1-14 | 已修复 | `scan_mcp` 对每个库 server 重复解析客户端配置 | 每客户端解析一次，库视图复用已解析的 map；去掉已删除的 `list_mcp_diff` 出口 |
+| P1-15 | 已修复 | profile / baseline / queue 非原子写；未知 TOML 键会丢；UNC `\\?\` 前缀处理错 | 同目录临时文件再改名；`extra` 保留未知键；`\\?\UNC\` 还原成 `\\server\share` |
+| P1-16 | 已修复 | 搜索竞态、筛掉的勾选仍参与批量、忙碌时遮罩可关 | 请求代号；只提交可见勾选；忙碌时不关遮罩 |
+| P1-17 | 已修复 | 库视图和安装目标只认 `slots[0]` | 按槽聚合；安装列出槽位 |
+| P1-18 | 已修复 | 全局一条 error；Markdown 链接在 WebView 内导航；CSP 为空 | 同步与操作错误分开；系统浏览器打开链接；收紧 CSP |
+| P2-19 | 已修复 | Git 模式没有远端配置 UI，顶栏仍有同步 | 可填 origin；不写 git 身份；没有远端时隐藏同步 |
+| P2-20 | 已修复 | Agent/MCP 只能登记不能注销；自定义 id 用 `Date.now()` | `unregister_agent` / `unregister_mcp_client`；新 `custom-` id 由后端生成 |
+| P2-21 | 已修复 | 批量多次 IPC；设置卸载工作台；打包双次前端构建 | Skill/MCP 批量命令；设置浮层、页面保持挂载；打包脚本不再单独 `npm run build` |
+| P2-22 | 已修复 | 快捷键录制不全；检查更新不按勾选过滤 | 补键；失焦不取消；有勾选时只显示勾选范围内的可更新项 |
+| P2-23 | 已修复 | MCP 只选一个时总会出现「同时从库删除」，库里没有正文时整次删除失败 | 仅库里有正文时显示该勾选 |
+| P2-24 | 已修复 | 未使用的 `list_mcp_diff`、`library_names`、`compact`；`foldedByDefault` 界面不读 | 去掉死代码；列表按 `foldedByDefault` 折叠。Skill 与 MCP 两套页面保持分开。`OpenPaths::portable_package` 仍在使用 |
