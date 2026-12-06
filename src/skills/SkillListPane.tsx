@@ -1,6 +1,8 @@
-import { type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
 import {
   expectedScopeChip,
+  primaryActionLabel,
   SCOPE_FILTER_OPTIONS,
   skillMatchesScopeFilter,
   sourceLabel,
@@ -69,6 +71,8 @@ type AgentProps = {
   onCheckUpdates: () => void;
   canUpgrade: boolean;
   onUpgrade: () => void;
+  upgradableNames: string[];
+  onUpgradeNames: (names: string[]) => void;
 };
 
 type SharedProps = {
@@ -124,11 +128,38 @@ function flattenGroups(groups: SkillGroup[]): FlatRow[] {
   return rows;
 }
 
+type TodoChip = {
+  id: StatusFilter;
+  label: string;
+  count: number;
+  tone: string;
+};
+
 export default function SkillListPane(props: Props) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const flatAgentRows =
+    props.mode === "agent" ? flattenGroups(props.groups) : [];
+
+  useEffect(() => {
+    if (!moreOpen) {
+      return;
+    }
+    function onPointerDown(event: PointerEvent) {
+      const root = moreRef.current;
+      if (!root || root.contains(event.target as Node)) {
+        return;
+      }
+      setMoreOpen(false);
+    }
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [moreOpen]);
+
   const visibleNameSet =
     props.mode === "agent"
       ? new Set(
-          flattenGroups(props.groups)
+          flatAgentRows
             .filter(
               (row) =>
                 passesFilter(
@@ -150,131 +181,207 @@ export default function SkillListPane(props: Props) {
       : [];
   const checkedCount = checkedNames.length;
 
-  const notInstalledCount =
-    props.mode === "library"
-      ? props.rows.filter((row) => row.summarySource === "notInstalled").length
-      : props.mode === "agent"
-        ? flattenGroups(props.groups).filter((row) => row.source === "notInstalled")
-            .length
-        : 0;
+  const todoChips = useMemo(() => {
+    const chips: TodoChip[] = [];
+    if (props.mode === "library") {
+      const counts = countBySource(props.rows.map((row) => row.summarySource));
+      pushChip(chips, "notInstalled", "未安装", counts.notInstalled, "miss");
+      pushChip(chips, "modified", "有改动", counts.modified, "warn");
+      pushChip(chips, "localOnly", "未入库", counts.localOnly, "local");
+      pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
+      if (props.duplicateNames.size > 0) {
+        chips.push({
+          id: "duplicate",
+          label: "重复",
+          count: props.rows.filter((row) => props.duplicateNames.has(row.name)).length,
+          tone: "warn",
+        });
+      }
+      return chips.filter((chip) => chip.count > 0);
+    }
+    const counts = countBySource(flatAgentRows.map((row) => row.source));
+    pushChip(chips, "notInstalled", "未安装", counts.notInstalled, "miss");
+    pushChip(chips, "modified", "有改动", counts.modified, "warn");
+    pushChip(chips, "localOnly", "未入库", counts.localOnly, "local");
+    pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
+    pushChip(chips, "external", "npx 安装", counts.external, "ext");
+    if (props.duplicateCount > 0) {
+      chips.push({
+        id: "duplicate",
+        label: "重复",
+        count: props.duplicateCount,
+        tone: "warn",
+      });
+    }
+    return chips.filter((chip) => chip.count > 0);
+  }, [flatAgentRows, props]);
+
+  const missingLockCount =
+    props.mode === "agent" ? props.missingLockNames.size : 0;
+
+  const maintenanceItems: RowMenuItem[] = [];
+  maintenanceItems.push({
+    id: "import-all",
+    label: "一键收入库",
+    onSelect: props.onImportAllLocal,
+    disabled: props.busy,
+  });
+  if (props.mode === "agent") {
+    if (props.duplicateCount > 0) {
+      maintenanceItems.push({
+        id: "dedupe-all",
+        label: `清理重复 ${props.duplicateCount}`,
+        onSelect: props.onDedupeAll,
+        disabled: props.busy,
+      });
+    }
+    if (props.canRepairLock) {
+      maintenanceItems.push({
+        id: "repair-lock",
+        label: `一键补锁${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
+        onSelect: props.onRepairLock,
+        disabled: props.busy,
+      });
+    }
+  }
 
   return (
     <section className="skills-list-pane">
       <div className="skills-command">
-        <div className="list-toolbar">
-          <div className="list-toolbar-main">
-            {props.mode === "agent" && props.slot ? (
-              <div className="slot-path" title={props.slot.path}>
-                {props.slot.path}
-                {props.slot.writable ? "" : " · 只读"}
-              </div>
-            ) : (
-              <div className="slot-path">技能库</div>
-            )}
-            <div className="list-toolbar-controls">
-              <input
-                ref={props.nameFilterRef}
-                className="name-filter-inline"
-                value={props.nameQuery}
-                onChange={(event) => props.onNameQuery(event.target.value)}
-                placeholder="搜索 skill 名"
-                aria-label="搜索 skill 名"
-              />
-              <select
-                className="status-select"
-                value={props.statusFilter}
-                onChange={(event) =>
-                  props.onStatusFilter(event.target.value as StatusFilter)
-                }
-                aria-label="状态筛选"
-              >
-                {STATUS_FILTER_OPTIONS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="status-select"
-                value={props.scopeFilter}
-                onChange={(event) =>
-                  props.onScopeFilter(event.target.value as ScopeFilter)
-                }
-                aria-label="用途标记筛选"
-              >
-                {SCOPE_FILTER_OPTIONS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              {notInstalledCount > 0 ? (
+        <div className="list-toolbar-main">
+          {props.mode === "agent" && props.slot ? (
+            <div className="slot-path" title={props.slot.path}>
+              {props.slot.path}
+              {props.slot.writable ? "" : " · 只读"}
+            </div>
+          ) : (
+            <div className="slot-path">技能库</div>
+          )}
+
+          <div className="list-toolbar-row">
+            <input
+              ref={props.nameFilterRef}
+              className="name-filter-inline"
+              value={props.nameQuery}
+              onChange={(event) => props.onNameQuery(event.target.value)}
+              placeholder="搜索 skill 名"
+              aria-label="搜索 skill 名"
+            />
+            <select
+              className="status-select"
+              value={props.statusFilter}
+              onChange={(event) =>
+                props.onStatusFilter(event.target.value as StatusFilter)
+              }
+              aria-label="状态筛选"
+            >
+              {STATUS_FILTER_OPTIONS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <select
+              className="status-select"
+              value={props.scopeFilter}
+              onChange={(event) =>
+                props.onScopeFilter(event.target.value as ScopeFilter)
+              }
+              aria-label="用途标记筛选"
+            >
+              {SCOPE_FILTER_OPTIONS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <div className="list-toolbar-trailing">
+              {props.mode === "agent" ? (
                 <button
                   type="button"
-                  className={
-                    props.statusFilter === "notInstalled"
-                      ? "not-installed-badge current"
-                      : "not-installed-badge"
-                  }
-                  onClick={() =>
-                    props.onStatusFilter(
-                      props.statusFilter === "notInstalled" ? "all" : "notInstalled",
-                    )
-                  }
+                  className="btn secondary compact"
+                  disabled={props.busy}
+                  onClick={props.onCheckAllUpdates}
                 >
-                  未安装 {notInstalledCount}
+                  检查更新
                 </button>
               ) : null}
-              <div className="list-toolbar-trailing">
-                <button
-                  type="button"
-                  className="btn compact"
-                  disabled={props.busy}
-                  title="将本机各 Agent 与通用槽位中、库里还没有的 skill 收入库"
-                  onClick={props.onImportAllLocal}
-                >
-                  一键收入库
-                </button>
-                {props.mode === "agent" ? (
-                  <>
-                    {props.duplicateCount > 0 ? (
-                      <button
-                        type="button"
-                        className="btn compact"
-                        disabled={props.busy}
-                        title="清理跨 Agent 同名重复，可选择保留通用或其它 Agent"
-                        onClick={props.onDedupeAll}
-                      >
-                        清理重复 {props.duplicateCount}
-                      </button>
-                    ) : null}
-                    {props.canRepairLock ? (
-                      <button
-                        type="button"
-                        className="btn compact"
-                        disabled={props.busy}
-                        title="仅把当前 Agent 槽位里标记为缺锁的项补进锁，不写入其它 Agent"
-                        onClick={props.onRepairLock}
-                      >
-                        补全锁
-                        {props.missingLockNames.size > 0
-                          ? ` ${props.missingLockNames.size}`
-                          : ""}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn compact"
-                      disabled={props.busy}
-                      onClick={props.onCheckAllUpdates}
-                    >
-                      检查更新
-                    </button>
-                  </>
-                ) : null}
-              </div>
+              {maintenanceItems.length > 0 ? (
+                <div className="toolbar-more" ref={moreRef}>
+                  <button
+                    type="button"
+                    className="btn ghost compact"
+                    aria-expanded={moreOpen}
+                    aria-haspopup="menu"
+                    disabled={props.busy}
+                    onClick={() => setMoreOpen((open) => !open)}
+                  >
+                    更多
+                  </button>
+                  {moreOpen ? (
+                    <ul className="row-more-menu toolbar-more-menu" role="menu">
+                      {maintenanceItems.map((item) => (
+                        <li key={item.id} role="none">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="row-more-item"
+                            disabled={item.disabled}
+                            onClick={() => {
+                              setMoreOpen(false);
+                              item.onSelect();
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
+
+          {todoChips.length > 0 || missingLockCount > 0 ? (
+            <div className="todo-chip-row" aria-label="待办筛选">
+              <div className="todo-chip-filters">
+                {todoChips.map((chip) => {
+                  const active = props.statusFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      className={
+                        active
+                          ? `todo-chip tone-${chip.tone} current`
+                          : `todo-chip tone-${chip.tone}`
+                      }
+                      title={`筛选：${chip.label}`}
+                      onClick={() =>
+                        props.onStatusFilter(
+                          props.statusFilter === chip.id ? "all" : chip.id,
+                        )
+                      }
+                    >
+                      {chip.label} {chip.count}
+                    </button>
+                  );
+                })}
+              </div>
+              {props.mode === "agent" && missingLockCount > 0 ? (
+                <button
+                  type="button"
+                  className="todo-action warn"
+                  disabled={props.busy}
+                  title="这些 skill 像是工具装的，但锁文件里没有记录。点此一键补写。"
+                  onClick={props.onRepairLock}
+                >
+                  一键补锁 {missingLockCount}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -316,9 +423,10 @@ export default function SkillListPane(props: Props) {
             duplicateNames={props.duplicateNames}
             missingLockNames={props.missingLockNames}
             onRepairLockName={(name) => props.onRepairLockNames([name])}
+            onUpgradeNames={props.onUpgradeNames}
           />
         ) : (
-          <p className="empty">在左侧选择 Agent，或先到顶栏「设置」登记</p>
+          <p className="empty">在左侧选择 Agent，或先到顶栏设置登记</p>
         )}
       </div>
 
@@ -339,10 +447,33 @@ export default function SkillListPane(props: Props) {
           onCheckUpdates={props.onCheckUpdates}
           canUpgrade={props.canUpgrade}
           onUpgrade={props.onUpgrade}
+          upgradableCount={props.upgradableNames.length}
+          onUpgradeAll={() => props.onUpgradeNames(props.upgradableNames)}
         />
       ) : null}
     </section>
   );
+}
+
+function countBySource(sources: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const source of sources) {
+    counts[source] = (counts[source] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function pushChip(
+  chips: TodoChip[],
+  id: StatusFilter,
+  label: string,
+  count: number | undefined,
+  tone: string,
+) {
+  if (!count) {
+    return;
+  }
+  chips.push({ id, label, count, tone });
 }
 
 function LibraryList({
@@ -383,8 +514,11 @@ function LibraryList({
   if (visible.length === 0) {
     if (rows.length === 0) {
       return (
-        <p className="empty">
-          库里还没有 skill。从 Agent「收入库」，或把正文放进库的 skills/。
+        <p className="empty empty-hero">
+          库里还没有 skill。
+          <span className="empty-sub">
+            从 Agent「收入库」，或把正文放进库的 skills/。
+          </span>
         </p>
       );
     }
@@ -403,6 +537,42 @@ function LibraryList({
           (id) => agents.find((agent) => agent.id === id)?.displayName ?? id,
         );
         const useScope = useScopeChip(row);
+        const primary =
+          canInstall
+            ? "安装"
+            : canDiff
+              ? "差异"
+              : primaryActionLabel(row.summarySource);
+        const moreItems: RowMenuItem[] = [
+          {
+            id: "meta",
+            label: "用途标记",
+            onSelect: () => onMetaRow(row),
+            disabled: busy,
+          },
+          {
+            id: "expected",
+            label: "安装目标",
+            onSelect: () => onExpectedRow(row),
+            disabled: busy,
+          },
+        ];
+        if (canInstall && primary !== "安装") {
+          moreItems.unshift({
+            id: "install",
+            label: "安装",
+            onSelect: () => onInstallRow(row),
+            disabled: busy,
+          });
+        }
+        if (canDiff && primary !== "差异") {
+          moreItems.unshift({
+            id: "diff",
+            label: "差异",
+            onSelect: () => onDiffRow(row),
+            disabled: busy,
+          });
+        }
         return (
           <li key={row.name} className="skill-flat-row">
             <button
@@ -412,6 +582,10 @@ function LibraryList({
             >
               <span className="skill-row-main">
                 <span className="skill-name">{row.name}</span>
+                <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
+                  <span className="status-dot" aria-hidden />
+                  {sourceLabel(row.summarySource)}
+                </span>
                 {useScope ? (
                   <span
                     className={`status-chip tone-${useScope.tone}`}
@@ -420,21 +594,16 @@ function LibraryList({
                     {useScope.label}
                   </span>
                 ) : null}
-                <span
-                  className={`status-chip tone-${scope.tone}`}
-                  title={scope.title}
-                >
-                  {scope.label}
-                </span>
-                <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
-                  <span className="status-dot" aria-hidden />
-                  {sourceLabel(row.summarySource)}
-                </span>
-                {duplicateNames.has(row.name) ? (
-                  <span className="status-chip tone-warn">
-                    <span className="status-dot" aria-hidden />
-                    重复
+                {scope ? (
+                  <span
+                    className={`status-chip soft tone-${scope.tone}`}
+                    title={scope.title}
+                  >
+                    {scope.label}
                   </span>
+                ) : null}
+                {duplicateNames.has(row.name) ? (
+                  <span className="status-chip tone-warn">重复</span>
                 ) : null}
                 {row.alsoReadCollision ? (
                   <span className="collision-mark">同名也会被读取</span>
@@ -463,42 +632,27 @@ function LibraryList({
               </span>
             </button>
             <div className="row-actions">
-              {canInstall ? (
+              {primary === "安装" ? (
                 <button
                   type="button"
-                  className="btn ghost compact"
+                  className="btn secondary compact"
                   disabled={busy}
                   onClick={() => onInstallRow(row)}
                 >
                   安装
                 </button>
               ) : null}
-              {canDiff ? (
+              {primary === "差异" ? (
                 <button
                   type="button"
-                  className="btn ghost compact"
+                  className="btn secondary compact"
                   disabled={busy}
                   onClick={() => onDiffRow(row)}
                 >
                   差异
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="btn ghost compact"
-                disabled={busy}
-                onClick={() => onMetaRow(row)}
-              >
-                标记
-              </button>
-              <button
-                type="button"
-                className="btn ghost compact"
-                disabled={busy}
-                onClick={() => onExpectedRow(row)}
-              >
-                期望安装
-              </button>
+              <RowMoreMenu items={moreItems} disabled={busy} />
             </div>
           </li>
         );
@@ -527,6 +681,7 @@ function AgentSkillList({
   duplicateNames,
   missingLockNames,
   onRepairLockName,
+  onUpgradeNames,
 }: {
   agent: AgentScan | null;
   slot: SlotScan;
@@ -547,6 +702,7 @@ function AgentSkillList({
   duplicateNames: Set<string>;
   missingLockNames: Set<string>;
   onRepairLockName: (name: string) => void;
+  onUpgradeNames: (names: string[]) => void;
 }) {
   const rows = flattenGroups(groups).filter(
     (row) =>
@@ -595,9 +751,51 @@ function AgentSkillList({
               const active = selectedSkill?.skill.name === skill.name;
               const canSelect = source !== "notInstalled";
               const showCheck = canSelect && (canTransfer || slot.writable);
-              const showActions = canSelect && source !== "notInstalled";
               const missingLock = missingLockNames.has(skill.name);
               const useScope = skill.inLibrary ? useScopeChip(skill) : null;
+              const primary = primaryActionLabel(source);
+              const moreItems: RowMenuItem[] = [];
+              if (missingLock) {
+                moreItems.push({
+                  id: "repair",
+                  label: "补写锁记录",
+                  onSelect: () => onRepairLockName(skill.name),
+                  disabled: busy,
+                });
+              }
+              if (source === "localOnly" && primary !== "收入库") {
+                moreItems.push({
+                  id: "import",
+                  label: "收入库",
+                  onSelect: () => onImportNames([skill.name]),
+                  disabled: busy,
+                });
+              }
+              if (canTransfer) {
+                moreItems.push(
+                  {
+                    id: "migrate",
+                    label: "迁移",
+                    onSelect: () => onMigrateNames([skill.name]),
+                    disabled: busy,
+                  },
+                  {
+                    id: "copy",
+                    label: "复制",
+                    onSelect: () => onCopyNames([skill.name]),
+                    disabled: busy,
+                  },
+                );
+              }
+              if (slot.writable && canSelect) {
+                moreItems.push({
+                  id: "delete",
+                  label: "删除",
+                  onSelect: () => onDeleteNames([skill.name]),
+                  disabled: busy,
+                  danger: true,
+                });
+              }
               return (
                 <li key={`${source}-${skill.name}`} className="skill-flat-row">
                   {showCheck ? (
@@ -620,89 +818,77 @@ function AgentSkillList({
                   >
                     <span className="skill-row-main">
                       <span className="skill-name">{skill.name}</span>
+                      <span className={`status-chip tone-${sourceTone(source)}`}>
+                        <span className="status-dot" aria-hidden />
+                        {sourceLabel(source)}
+                      </span>
                       {useScope ? (
                         <span
-                          className={`status-chip tone-${useScope.tone}`}
+                          className={`status-chip soft tone-${useScope.tone}`}
                           title={useScope.title}
                         >
                           {useScope.label}
                         </span>
                       ) : null}
-                      <span className={`status-chip tone-${sourceTone(source)}`}>
-                        <span className="status-dot" aria-hidden />
-                        {sourceLabel(source)}
-                      </span>
                       {missingLock ? (
-                        <span className="status-chip tone-warn" title="工具安装特征在，但全局锁里没有">
-                          <span className="status-dot" aria-hidden />
-                          缺锁
+                        <span
+                          className="status-chip tone-warn"
+                          title="像是工具装的，但锁文件里没有记录"
+                        >
+                          锁缺失
                         </span>
                       ) : null}
                       {duplicateNames.has(skill.name) ? (
-                        <span className="status-chip tone-warn">
-                          <span className="status-dot" aria-hidden />
-                          重复
-                        </span>
+                        <span className="status-chip tone-warn">重复</span>
                       ) : null}
                       {skill.alsoReadCollision ? (
                         <span className="collision-mark">同名也会被读取</span>
                       ) : null}
                     </span>
                   </button>
-                  {showActions ? (
-                    <div className="row-actions">
-                      {missingLock ? (
-                        <button
-                          type="button"
-                          className="btn ghost compact"
-                          disabled={busy}
-                          onClick={() => onRepairLockName(skill.name)}
-                        >
-                          补锁
-                        </button>
-                      ) : null}
-                      {source === "localOnly" ? (
-                        <button
-                          type="button"
-                          className="btn ghost compact"
-                          disabled={busy}
-                          onClick={() => onImportNames([skill.name])}
-                        >
-                          收入库
-                        </button>
-                      ) : null}
-                      {canTransfer ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn ghost compact"
-                            disabled={busy}
-                            onClick={() => onMigrateNames([skill.name])}
-                          >
-                            迁移
-                          </button>
-                          <button
-                            type="button"
-                            className="btn ghost compact"
-                            disabled={busy}
-                            onClick={() => onCopyNames([skill.name])}
-                          >
-                            复制
-                          </button>
-                        </>
-                      ) : null}
-                      {slot.writable ? (
-                        <button
-                          type="button"
-                          className="btn ghost danger compact"
-                          disabled={busy}
-                          onClick={() => onDeleteNames([skill.name])}
-                        >
-                          删除
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  <div className="row-actions">
+                    {primary === "收入库" ? (
+                      <button
+                        type="button"
+                        className="btn secondary compact"
+                        disabled={busy}
+                        onClick={() => onImportNames([skill.name])}
+                      >
+                        收入库
+                      </button>
+                    ) : null}
+                    {primary === "升级" ? (
+                      <button
+                        type="button"
+                        className="btn primary compact"
+                        disabled={busy}
+                        onClick={() => onUpgradeNames([skill.name])}
+                      >
+                        升级
+                      </button>
+                    ) : null}
+                    {primary === "差异" ? (
+                      <button
+                        type="button"
+                        className="btn secondary compact"
+                        disabled={busy}
+                        onClick={() => onOpenSkill(skill, source)}
+                      >
+                        差异
+                      </button>
+                    ) : null}
+                    {primary === "安装" && slot.writable ? (
+                      <button
+                        type="button"
+                        className="btn secondary compact"
+                        disabled={busy}
+                        onClick={() => onOpenSkill(skill, source)}
+                      >
+                        安装
+                      </button>
+                    ) : null}
+                    <RowMoreMenu items={moreItems} disabled={busy} />
+                  </div>
                 </li>
               );
             })}

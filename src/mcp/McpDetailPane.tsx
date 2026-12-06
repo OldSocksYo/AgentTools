@@ -62,15 +62,15 @@ function DetailBody(props: Props) {
               disabled={props.busy || !props.selectedClient?.writable}
               onClick={props.onOverwrite}
             >
-              用库覆盖
+              用库覆盖客户端
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn secondary"
               disabled={props.busy}
               onClick={props.onAdopt}
             >
-              采纳进库
+              用客户端更新库
             </button>
           </div>
           {props.diff ? (

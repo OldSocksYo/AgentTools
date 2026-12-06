@@ -289,7 +289,7 @@ export default function McpPage({
 
   function openImportNames(serverNames: string[]) {
     if (serverNames.length === 0) {
-      onError("请勾选「只在本机」的 MCP 再收入库");
+      onError("请勾选「未入库」的 MCP 再收入库");
       return;
     }
     setPendingDelete(null);
@@ -688,7 +688,7 @@ export default function McpPage({
                   openLibraryRow(row);
                 }
               }
-            }, "正在保存期望安装…");
+            }, "正在保存安装目标…");
           }}
         />
       ) : null}

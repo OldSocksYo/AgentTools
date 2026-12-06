@@ -46,9 +46,9 @@ export default function McpExpectedInstallDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="mcp-expected-title" className="modal-title">
-          期望安装 · {row.name}
+          安装目标 · {row.name}
         </h3>
-        <p className="modal-lead">勾选期望安装到哪些客户端；机器名可选。</p>
+        <p className="modal-lead">勾选希望安装到哪些客户端；机器名可选。</p>
         {clients.length === 0 ? (
           <p className="empty">还没有已登记客户端。</p>
         ) : (

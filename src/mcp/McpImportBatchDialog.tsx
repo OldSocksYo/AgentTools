@@ -49,7 +49,7 @@ export default function McpImportBatchDialog({
           批量收入库
         </h3>
         <p className="modal-lead">
-          将 {serverNames.length} 个「只在本机」MCP 写入库正文，并勾选期望安装到哪些客户端（当前客户端默认勾上）。密钥留在本机凭据。
+          将 {serverNames.length} 个「未入库」MCP 写入库正文，并勾选安装目标客户端（当前客户端默认勾上）。密钥留在本机凭据。
         </p>
         {clients.length === 0 ? (
           <p className="empty">还没有已登记客户端。</p>

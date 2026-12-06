@@ -308,7 +308,7 @@ export function UpgradeAdoptDialog({
           升级完成
         </h3>
         <p className="modal-lead">
-          库中也有同名正文：{pending.skillNames.join("、")}。是否把槽位上的新版本采纳进库？
+          库中也有同名正文：{pending.skillNames.join("、")}。是否用槽位上的新版本更新库？
         </p>
         <p className="hint">选择「保持库不动」则只保留槽位升级结果，库正文不变。</p>
         <div className="modal-actions">
@@ -321,7 +321,7 @@ export function UpgradeAdoptDialog({
             disabled={busy}
             onClick={onConfirm}
           >
-            {busy ? "处理中…" : "采纳进库"}
+            {busy ? "处理中…" : "用槽位更新库"}
           </button>
         </div>
       </div>

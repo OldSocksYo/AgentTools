@@ -46,10 +46,10 @@ export default function ExpectedInstallDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="expected-install-title" className="modal-title">
-          期望安装 · {row.name}
+          安装目标 · {row.name}
         </h3>
         <p className="modal-lead">
-          只写 Agent 与可选机器名，不含绝对路径。机器名留空表示每台登记了该 Agent 的电脑都算。
+          勾选希望安装到哪些 Agent；机器名可选。不含绝对路径。机器名留空表示每台登记了该 Agent 的电脑都算。
         </p>
         {agents.length === 0 ? (
           <p className="empty">还没有已登记 Agent。</p>

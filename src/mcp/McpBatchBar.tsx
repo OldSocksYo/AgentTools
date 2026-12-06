@@ -39,12 +39,12 @@ export default function McpBatchBar({
       ) : null}
       {canTransfer ? (
         <>
-          <button type="button" className="btn" disabled={busy} onClick={onCopy}>
+          <button type="button" className="btn secondary" disabled={busy} onClick={onCopy}>
             复制
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn secondary"
             disabled={busy || !writable}
             onClick={onMigrate}
           >

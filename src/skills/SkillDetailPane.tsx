@@ -73,7 +73,7 @@ function SkillDetailBody(props: Props) {
         <div className="skill-detail-block primary-actions">
           <p className="hint">
             可升级表示上游有新版本；动作为 <code>npx skills update</code>
-            ，不是用库覆盖。
+            ，不是用库覆盖槽位。
           </p>
           <button
             type="button"
@@ -139,14 +139,19 @@ function SkillDetailBody(props: Props) {
           <div className="diff-actions">
             <button
               type="button"
-              className="btn"
+              className="btn primary"
               disabled={props.busy || !props.selectedSlot?.writable}
               onClick={props.onOverwrite}
             >
-              用库覆盖
+              用库覆盖槽位
             </button>
-            <button type="button" className="btn" disabled={props.busy} onClick={props.onAdopt}>
-              采纳
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={props.busy}
+              onClick={props.onAdopt}
+            >
+              用槽位更新库
             </button>
           </div>
         </div>

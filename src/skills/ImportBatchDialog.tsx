@@ -49,8 +49,8 @@ export default function ImportBatchDialog({
           批量收入库
         </h3>
         <p className="modal-lead">
-          将 {skillNames.length} 个「只在本机」skill 写入技能库，并勾选期望安装到哪些
-          Agent（当前 Agent 默认勾上）。
+          将 {skillNames.length} 个「未入库」skill 写入技能库，并勾选安装目标 Agent（当前
+          Agent 默认勾上）。
         </p>
         {agents.length === 0 ? (
           <p className="empty">还没有已登记 Agent。</p>

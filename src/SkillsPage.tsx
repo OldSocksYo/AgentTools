@@ -980,6 +980,21 @@ export default function SkillsPage({
   const checkedUpgradable = checkedNames.filter(
     (name) => sourceOfChecked(name) === "upgradable",
   );
+  const slotUpgradableNames = useMemo(() => {
+    if (!selectedSlot) {
+      return [] as string[];
+    }
+    const names: string[] = [];
+    for (const group of selectedSlot.groups) {
+      if (group.source !== "upgradable") {
+        continue;
+      }
+      for (const skill of group.skills) {
+        names.push(skill.name);
+      }
+    }
+    return names;
+  }, [selectedSlot]);
   const selectedLockRepair = selectedAgent?.lockRepair ?? null;
   const missingLockNames = useMemo(
     () => new Set(selectedLockRepair?.skillNames ?? []),
@@ -993,7 +1008,7 @@ export default function SkillsPage({
 
   function openImportNames(skillNames: string[]) {
     if (skillNames.length === 0) {
-      onError("请勾选「只在本机」的 skill 再收入库");
+      onError("请勾选「未入库」的 skill 再收入库");
       return;
     }
     setPendingDelete(null);
@@ -1257,7 +1272,7 @@ export default function SkillsPage({
     if (!ok) {
       return;
     }
-    if (!beginBusy(`正在补全锁（${agentLabel} · ${count} 个）…`)) {
+    if (!beginBusy(`正在补写锁记录（${agentLabel} · ${count} 个）…`)) {
       return;
     }
     try {
@@ -1417,6 +1432,8 @@ export default function SkillsPage({
           onCheckUpdates={() => void runCheckUpdates(checkedNames)}
           canUpgrade={checkedUpgradable.length > 0}
           onUpgrade={() => void runUpgrade(checkedUpgradable)}
+          upgradableNames={slotUpgradableNames}
+          onUpgradeNames={(names) => void runUpgrade(names)}
         />
       )}
 

@@ -69,7 +69,7 @@ export default function SkillSidebar({
                           <button
                             type="button"
                             className={
-                              active && view !== "library" && view.slotPath === slot.path
+                              active && view.slotPath === slot.path
                                 ? "slot-row selected"
                                 : "slot-row"
                             }
