@@ -926,9 +926,10 @@ export default function SkillsPage({
   const checkedUpgradable = checkedNames.filter(
     (name) => sourceOfChecked(name) === "upgradable",
   );
+  const selectedLockRepair = selectedAgent?.lockRepair ?? null;
   const missingLockNames = useMemo(
-    () => new Set(page?.lockRepair?.skillNames ?? []),
-    [page?.lockRepair?.skillNames],
+    () => new Set(selectedLockRepair?.skillNames ?? []),
+    [selectedLockRepair?.skillNames],
   );
   const canRepairLock = missingLockNames.size > 0;
   const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
@@ -1060,8 +1061,9 @@ export default function SkillsPage({
   }
 
   async function runRepairLock(skillNames?: string[]) {
-    const plan = page?.lockRepair;
-    if (!plan || plan.skillNames.length === 0) {
+    const plan = selectedAgent?.lockRepair;
+    const agentId = selectedAgent?.id;
+    if (!plan || !agentId || plan.skillNames.length === 0) {
       return;
     }
     const targets =
@@ -1074,31 +1076,33 @@ export default function SkillsPage({
     // Confirm before busy, and snapshot so a second click can't reuse stale counts.
     const count = targets.length;
     const source = plan.source;
+    const agentLabel = selectedAgent?.displayName ?? agentId;
     const nameHint =
       count === 1 ? `「${targets[0]}」` : `${count} 个未入锁的工具安装 skill`;
     const ok = window.confirm(
-      `将调用 npx skills add ${source}，补全 ${nameHint}。\n可能从上游刷新本地目录。继续？`,
+      `将仅对「${agentLabel}」调用 npx skills add ${source} -a ${plan.cliAgent}，补全 ${nameHint}。\n不会写入其它 Agent 目录。可能从上游刷新该槽位。继续？`,
     );
     if (!ok) {
       return;
     }
-    if (!beginBusy(`正在补全锁（${count} 个）…`)) {
+    if (!beginBusy(`正在补全锁（${agentLabel} · ${count} 个）…`)) {
       return;
     }
     try {
       const result = await invoke<SkillLockRepairResult>("repair_skill_lock", {
+        agentId,
         skillNames: targets,
       });
       setCliWarnings(result.warnings);
       setCliMessage(result.message);
       const next = await refresh(nameQuery);
       await refreshDuplicates();
+      const nextPlan =
+        next.agents.find((a) => a.id === agentId)?.lockRepair ?? null;
       const stillMissing =
         result.stillMissing.length > 0
           ? result.stillMissing
-          : (next.lockRepair?.skillNames ?? []).filter((name) =>
-              targets.includes(name),
-            );
+          : (nextPlan?.skillNames ?? []).filter((name) => targets.includes(name));
       if (stillMissing.length > 0) {
         onError(
           `已补全 ${result.repaired.length} 个；仍有 ${stillMissing.length} 个未入锁：${stillMissing.join("、")}。它们可能不属于 ${source}，需换来源再补。`,

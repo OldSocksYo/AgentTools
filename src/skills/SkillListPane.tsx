@@ -192,7 +192,7 @@ export default function SkillListPane(props: Props) {
                       type="button"
                       className="btn compact"
                       disabled={props.busy}
-                      title="把列表里标记为缺锁的工具安装 skill 补进全局锁"
+                      title="仅把当前 Agent 槽位里标记为缺锁的项补进锁，不写入其它 Agent"
                       onClick={props.onRepairLock}
                     >
                       补全锁
