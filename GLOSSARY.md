@@ -23,6 +23,10 @@ _Avoid_: 把密钥写进库
 某份库内 skill（或 MCP server）应当出现在哪些 Agent / 客户端上。不含绝对路径。
 _Avoid_: 同步方向, 订阅
 
+**用途标记**:
+库侧对 skill 的管理属性：通用、项目、临时。写在 `skill-meta.toml`，不是 SKILL.md 正文。
+_Avoid_: 标签云, 写进正文
+
 ## 本机上的东西
 
 **Agent**:

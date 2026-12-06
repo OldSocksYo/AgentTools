@@ -1,14 +1,18 @@
 import { type RefObject } from "react";
 import {
   expectedScopeChip,
+  SCOPE_FILTER_OPTIONS,
+  skillMatchesScopeFilter,
   sourceLabel,
   sourceTone,
   STATUS_FILTER_OPTIONS,
+  useScopeChip,
 } from "./labels";
 import { writableNotInstalledSlots } from "./library";
 import type {
   AgentScan,
   LibrarySkillRow,
+  ScopeFilter,
   SelectedSkill,
   SkillEntry,
   SkillGroup,
@@ -28,6 +32,7 @@ type LibraryProps = {
   busy: boolean;
   onInstallRow: (row: LibrarySkillRow) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
+  onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 };
@@ -72,6 +77,8 @@ type SharedProps = {
   nameFilterRef: RefObject<HTMLInputElement | null>;
   statusFilter: StatusFilter;
   onStatusFilter: (filter: StatusFilter) => void;
+  scopeFilter: ScopeFilter;
+  onScopeFilter: (filter: ScopeFilter) => void;
   onImportAllLocal: () => void;
 };
 
@@ -92,6 +99,20 @@ function passesFilter(
   return source === filter;
 }
 
+function passesScope(
+  skill: { scope?: string },
+  filter: ScopeFilter,
+  inLibrary: boolean,
+): boolean {
+  if (filter === "all") {
+    return true;
+  }
+  if (!inLibrary) {
+    return false;
+  }
+  return skillMatchesScopeFilter(skill, filter);
+}
+
 function flattenGroups(groups: SkillGroup[]): FlatRow[] {
   const rows: FlatRow[] = [];
   for (const group of groups) {
@@ -108,13 +129,15 @@ export default function SkillListPane(props: Props) {
     props.mode === "agent"
       ? new Set(
           flattenGroups(props.groups)
-            .filter((row) =>
-              passesFilter(
-                row.source,
-                row.skill.name,
-                props.statusFilter,
-                props.duplicateNames,
-              ),
+            .filter(
+              (row) =>
+                passesFilter(
+                  row.source,
+                  row.skill.name,
+                  props.statusFilter,
+                  props.duplicateNames,
+                ) &&
+                passesScope(row.skill, props.scopeFilter, row.skill.inLibrary),
             )
             .map((row) => row.skill.name),
         )
@@ -166,6 +189,20 @@ export default function SkillListPane(props: Props) {
                 aria-label="状态筛选"
               >
                 {STATUS_FILTER_OPTIONS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="status-select"
+                value={props.scopeFilter}
+                onChange={(event) =>
+                  props.onScopeFilter(event.target.value as ScopeFilter)
+                }
+                aria-label="用途标记筛选"
+              >
+                {SCOPE_FILTER_OPTIONS.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
                   </option>
@@ -252,7 +289,9 @@ export default function SkillListPane(props: Props) {
             busy={props.busy}
             onInstallRow={props.onInstallRow}
             onExpectedRow={props.onExpectedRow}
+            onMetaRow={props.onMetaRow}
             onDiffRow={props.onDiffRow}
+            scopeFilter={props.scopeFilter}
             duplicateNames={props.duplicateNames}
           />
         ) : props.slot ? (
@@ -262,6 +301,7 @@ export default function SkillListPane(props: Props) {
             slot={props.slot}
             groups={props.groups}
             filter={props.statusFilter}
+            scopeFilter={props.scopeFilter}
             selectedSkill={props.selectedSkill}
             checkedSkills={props.checkedSkills}
             onToggleChecked={props.onToggleChecked}
@@ -309,27 +349,35 @@ function LibraryList({
   rows,
   agents,
   filter,
+  scopeFilter,
   selectedName,
   onOpen,
   busy,
   onInstallRow,
   onExpectedRow,
+  onMetaRow,
   onDiffRow,
   duplicateNames,
 }: {
   rows: LibrarySkillRow[];
   agents: AgentScan[];
   filter: StatusFilter;
+  scopeFilter: ScopeFilter;
   selectedName: string | null;
   onOpen: (row: LibrarySkillRow) => void;
   busy: boolean;
   onInstallRow: (row: LibrarySkillRow) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
+  onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 }) {
   const visible = rows
-    .filter((row) => passesFilter(row.summarySource, row.name, filter, duplicateNames))
+    .filter(
+      (row) =>
+        passesFilter(row.summarySource, row.name, filter, duplicateNames) &&
+        passesScope(row, scopeFilter, true),
+    )
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name));
   if (visible.length === 0) {
@@ -354,6 +402,7 @@ function LibraryList({
           row.expectedAgents,
           (id) => agents.find((agent) => agent.id === id)?.displayName ?? id,
         );
+        const useScope = useScopeChip(row);
         return (
           <li key={row.name} className="skill-flat-row">
             <button
@@ -363,6 +412,14 @@ function LibraryList({
             >
               <span className="skill-row-main">
                 <span className="skill-name">{row.name}</span>
+                {useScope ? (
+                  <span
+                    className={`status-chip tone-${useScope.tone}`}
+                    title={useScope.title}
+                  >
+                    {useScope.label}
+                  </span>
+                ) : null}
                 <span
                   className={`status-chip tone-${scope.tone}`}
                   title={scope.title}
@@ -430,6 +487,14 @@ function LibraryList({
                 type="button"
                 className="btn ghost compact"
                 disabled={busy}
+                onClick={() => onMetaRow(row)}
+              >
+                标记
+              </button>
+              <button
+                type="button"
+                className="btn ghost compact"
+                disabled={busy}
                 onClick={() => onExpectedRow(row)}
               >
                 期望安装
@@ -447,6 +512,7 @@ function AgentSkillList({
   slot,
   groups,
   filter,
+  scopeFilter,
   selectedSkill,
   checkedSkills,
   onToggleChecked,
@@ -466,6 +532,7 @@ function AgentSkillList({
   slot: SlotScan;
   groups: SkillGroup[];
   filter: StatusFilter;
+  scopeFilter: ScopeFilter;
   selectedSkill: SelectedSkill | null;
   checkedSkills: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
@@ -481,8 +548,10 @@ function AgentSkillList({
   missingLockNames: Set<string>;
   onRepairLockName: (name: string) => void;
 }) {
-  const rows = flattenGroups(groups).filter((row) =>
-    passesFilter(row.source, row.skill.name, filter, duplicateNames),
+  const rows = flattenGroups(groups).filter(
+    (row) =>
+      passesFilter(row.source, row.skill.name, filter, duplicateNames) &&
+      passesScope(row.skill, scopeFilter, row.skill.inLibrary),
   );
   const selectableNames = rows
     .filter((row) => row.source !== "notInstalled" && (canTransfer || slot.writable))
@@ -528,6 +597,7 @@ function AgentSkillList({
               const showCheck = canSelect && (canTransfer || slot.writable);
               const showActions = canSelect && source !== "notInstalled";
               const missingLock = missingLockNames.has(skill.name);
+              const useScope = skill.inLibrary ? useScopeChip(skill) : null;
               return (
                 <li key={`${source}-${skill.name}`} className="skill-flat-row">
                   {showCheck ? (
@@ -550,6 +620,14 @@ function AgentSkillList({
                   >
                     <span className="skill-row-main">
                       <span className="skill-name">{skill.name}</span>
+                      {useScope ? (
+                        <span
+                          className={`status-chip tone-${useScope.tone}`}
+                          title={useScope.title}
+                        >
+                          {useScope.label}
+                        </span>
+                      ) : null}
                       <span className={`status-chip tone-${sourceTone(source)}`}>
                         <span className="status-dot" aria-hidden />
                         {sourceLabel(source)}

@@ -2,7 +2,7 @@ import type { McpStatusFilter } from "./types";
 
 export function sourceLabel(source: string): string {
   if (source === "localOnly") {
-    return "只在本机";
+    return "未入库";
   }
   if (source === "notInstalled") {
     return "未安装";
@@ -35,21 +35,17 @@ export const MCP_STATUS_FILTER_OPTIONS: { id: McpStatusFilter; label: string }[]
   { id: "all", label: "全部状态" },
   { id: "consistent", label: "一致" },
   { id: "modified", label: "有改动" },
-  { id: "localOnly", label: "只在本机" },
+  { id: "localOnly", label: "未入库" },
   { id: "notInstalled", label: "未安装" },
 ];
 
-/** Library-row chip from expected client ids. */
+/** Library-row chip from expected client ids. Hidden when unset. */
 export function expectedScopeChip(
   expectedIds: string[],
   resolveName: (id: string) => string,
-): { label: string; tone: string; title: string } {
+): { label: string; tone: string; title: string } | null {
   if (expectedIds.length === 0) {
-    return {
-      label: "未设期望",
-      tone: "neutral",
-      title: "还没有勾选期望安装的客户端",
-    };
+    return null;
   }
   const names = expectedIds.map(resolveName);
   const label =
@@ -57,6 +53,19 @@ export function expectedScopeChip(
   return {
     label,
     tone: names.length === 1 ? "scope-agent" : "scope-multi",
-    title: `期望安装：${names.join("、")}`,
+    title: `安装目标：${names.join("、")}`,
   };
+}
+
+export function primaryActionLabel(source: string): string | null {
+  switch (source) {
+    case "notInstalled":
+      return "安装";
+    case "localOnly":
+      return "收入库";
+    case "modified":
+      return "差异";
+    default:
+      return null;
+  }
 }

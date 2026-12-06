@@ -18,6 +18,7 @@ import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
 import ImportAllLocalDialog from "./skills/ImportAllLocalDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
 import LibraryInstallDialog from "./skills/LibraryInstallDialog";
+import SkillMetaDialog from "./skills/SkillMetaDialog";
 import TransferTargetDialog from "./skills/TransferTargetDialog";
 import type {
   AgentScan,
@@ -31,6 +32,7 @@ import type {
   PendingDelete,
   PendingTransfer,
   PendingUpgradeAdopt,
+  ScopeFilter,
   SelectedSkill,
   SidebarView,
   SkillDiffSides,
@@ -40,6 +42,7 @@ import type {
   ImportAllLocalResult,
   SkillLockRepairResult,
   SkillPreviewData,
+  SkillScope,
   SkillUpdateCheck,
   SkillUpgradeResult,
   StatusFilter,
@@ -89,6 +92,7 @@ export default function SkillsPage({
   const [nameQuery, setNameQuery] = useState("");
   const nameFilterRef = useRef<HTMLInputElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const scanRequestIdRef = useRef(0);
@@ -109,6 +113,8 @@ export default function SkillsPage({
   const [pendingLibraryInstall, setPendingLibraryInstall] =
     useState<LibrarySkillRow | null>(null);
   const [pendingLibraryExpected, setPendingLibraryExpected] =
+    useState<LibrarySkillRow | null>(null);
+  const [pendingLibraryMeta, setPendingLibraryMeta] =
     useState<LibrarySkillRow | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
@@ -261,6 +267,8 @@ export default function SkillsPage({
     setCopyDiffPath(null);
     setCopyDiffSides(null);
     setStatusFilter("all");
+    setScopeFilter("all");
+    setPendingLibraryMeta(null);
     if (pending) {
       const current = pageRef.current;
       setSelectedSkill(
@@ -473,6 +481,44 @@ export default function SkillsPage({
       await refresh(query);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function saveLibraryMeta(
+    row: LibrarySkillRow,
+    input: {
+      scope: SkillScope;
+      project: string;
+      note: string;
+      expires: string;
+    },
+  ) {
+    if (!beginBusy()) {
+      return;
+    }
+    try {
+      await invoke("set_skill_meta", {
+        skillName: row.name,
+        scope: input.scope,
+        project: input.project,
+        note: input.note,
+        expires: input.expires,
+      });
+      setPendingLibraryMeta(null);
+      const result = await refresh(nameQuery);
+      if (view === "library" && selectedSkill?.skill.name === row.name) {
+        const rows = buildLibraryRows(result);
+        const next = rows.find((r) => r.name === row.name) ?? null;
+        if (next) {
+          openLibrarySkill(next);
+        } else {
+          setSelectedSkill(null);
+        }
+      }
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
     }
   }
 
@@ -1318,6 +1364,7 @@ export default function SkillsPage({
           busy={busy}
           onInstallRow={setPendingLibraryInstall}
           onExpectedRow={setPendingLibraryExpected}
+          onMetaRow={setPendingLibraryMeta}
           onDiffRow={openLibraryDiff}
           onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}
@@ -1325,6 +1372,8 @@ export default function SkillsPage({
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
+          scopeFilter={scopeFilter}
+          onScopeFilter={setScopeFilter}
           duplicateNames={duplicateNames}
         />
       ) : (
@@ -1352,6 +1401,8 @@ export default function SkillsPage({
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
+          scopeFilter={scopeFilter}
+          onScopeFilter={setScopeFilter}
           duplicateNames={duplicateNames}
           canDedupe={checkedDuplicates.length > 0}
           onDedupe={() => void beginDedupe()}
@@ -1426,6 +1477,19 @@ export default function SkillsPage({
           onConfirm={(ids, machinesText) =>
             void saveLibraryExpected(pendingLibraryExpected, ids, machinesText)
           }
+        />
+      ) : null}
+
+      {pendingLibraryMeta ? (
+        <SkillMetaDialog
+          row={pendingLibraryMeta}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) {
+              setPendingLibraryMeta(null);
+            }
+          }}
+          onConfirm={(input) => void saveLibraryMeta(pendingLibraryMeta, input)}
         />
       ) : null}
 

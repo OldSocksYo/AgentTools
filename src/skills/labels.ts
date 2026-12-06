@@ -2,13 +2,13 @@ import type { ScopeFilter, SkillEntry, SkillScope, StatusFilter } from "./types"
 
 export function sourceLabel(source: string): string {
   if (source === "external") {
-    return "工具安装";
+    return "来自工具";
   }
   if (source === "upgradable") {
     return "可升级";
   }
   if (source === "localOnly") {
-    return "只在本机";
+    return "未入库";
   }
   if (source === "notInstalled") {
     return "未安装";
@@ -42,13 +42,13 @@ export function sourceTone(source: string): string {
   }
 }
 
-/** Dropdown filters (未安装走右上角入口). */
+/** Dropdown filters. */
 export const STATUS_FILTER_OPTIONS: { id: StatusFilter; label: string }[] = [
   { id: "all", label: "全部状态" },
   { id: "consistent", label: "一致" },
   { id: "modified", label: "有改动" },
-  { id: "localOnly", label: "只在本机" },
-  { id: "external", label: "工具安装" },
+  { id: "localOnly", label: "未入库" },
+  { id: "external", label: "来自工具" },
   { id: "upgradable", label: "可升级" },
   { id: "duplicate", label: "重复" },
   { id: "notInstalled", label: "未安装" },
@@ -77,13 +77,9 @@ export function pickSummarySource(sources: string[]): string {
 export function expectedScopeChip(
   expectedIds: string[],
   resolveName: (id: string) => string,
-): { label: string; tone: string; title: string } {
+): { label: string; tone: string; title: string } | null {
   if (expectedIds.length === 0) {
-    return {
-      label: "未设期望",
-      tone: "neutral",
-      title: "还没有勾选期望安装的目标",
-    };
+    return null;
   }
   if (expectedIds.includes("general")) {
     const others = expectedIds
@@ -93,8 +89,8 @@ export function expectedScopeChip(
       label: "通用",
       tone: "scope-general",
       title: others.length
-        ? `通用 Agent；另期望：${others.join("、")}`
-        : "期望安装到通用 Agent（还会读取通用的 Agent 会看到这份）",
+        ? `安装目标含通用 Agent；另：${others.join("、")}`
+        : "安装目标：通用 Agent（还会读取通用的 Agent 会看到这份）",
     };
   }
   const names = expectedIds.map(resolveName);
@@ -103,7 +99,7 @@ export function expectedScopeChip(
   return {
     label,
     tone: "scope-agent",
-    title: `期望安装：${names.join("、")}`,
+    title: `安装目标：${names.join("、")}`,
   };
 }
 
@@ -167,4 +163,20 @@ export function skillMatchesScopeFilter(
     return true;
   }
   return normalizeScope(skill.scope) === filter;
+}
+
+/** Primary row action label for a status. */
+export function primaryActionLabel(source: string): string | null {
+  switch (source) {
+    case "notInstalled":
+      return "安装";
+    case "localOnly":
+      return "收入库";
+    case "modified":
+      return "差异";
+    case "upgradable":
+      return "升级";
+    default:
+      return null;
+  }
 }

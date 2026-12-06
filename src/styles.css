@@ -781,6 +781,24 @@ body,
   color: #5b4578;
 }
 
+.tone-use-project {
+  background: #eef6ef;
+  color: #2f6b3a;
+}
+
+.tone-use-temp {
+  background: #fbf1e4;
+  color: #8a5a1c;
+}
+
+.scope-radio-group {
+  border: 0;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
 .status-matrix {
   display: inline-flex;
   gap: 0.22rem;

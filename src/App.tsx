@@ -34,6 +34,43 @@ function manualSyncVisible(mode: SyncMode, webdavUrl: string, gitRemoteUrl: stri
   return false;
 }
 
+function syncStatusTone(label: string): "ok" | "warn" | "miss" | "neutral" {
+  const text = label.trim();
+  if (!text || text === "不同步") {
+    return "neutral";
+  }
+  if (text.includes("对齐") || text.includes("已同步") || text === "同步完成") {
+    return "ok";
+  }
+  if (text.includes("离线") || text.includes("冲突") || text.includes("失败")) {
+    return "warn";
+  }
+  if (text.includes("同步中") || text.includes("拉取") || text.includes("推送")) {
+    return "miss";
+  }
+  return "neutral";
+}
+
+function SettingsGlyph() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M6.4 1.6h3.2l.35 1.55a4.8 4.8 0 0 1 1.35.78l1.52-.55 1.6 2.77-1.18 1.1c.08.36.12.73.12 1.1s-.04.74-.12 1.1l1.18 1.1-1.6 2.77-1.52-.55a4.8 4.8 0 0 1-1.35.78L9.6 14.4H6.4l-.35-1.55a4.8 4.8 0 0 1-1.35-.78l-1.52.55-1.6-2.77 1.18-1.1A4.9 4.9 0 0 1 2.64 8c0-.37.04-.74.12-1.1L1.58 5.8l1.6-2.77 1.52.55a4.8 4.8 0 0 1 1.35-.78L6.4 1.6Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <circle cx="8" cy="8" r="2.1" stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [opened, setOpened] = useState<OpenedApp | null>(null);
   const [notices, setNotices] = useState<StatusNotice[]>([]);
@@ -169,6 +206,7 @@ export default function App() {
   }
 
   const brand = opened?.windowTitle ?? "AgentTools";
+  const syncTone = syncStatusTone(syncStatus);
 
   return (
     <div className="app">
@@ -202,24 +240,32 @@ export default function App() {
           {manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl) ? (
             <button
               type="button"
-              className="sync-now"
+              className="btn secondary compact"
               disabled={syncing}
               onClick={() => void syncNow()}
             >
               {syncing ? "同步中" : "同步"}
             </button>
           ) : null}
-          <span className="sync-status-label" title="同步状态">
+          <span
+            className={`status-pill tone-${syncTone}`}
+            title="同步状态"
+            role="status"
+          >
+            <span className="status-dot" aria-hidden />
             {syncStatus}
           </span>
           <button
             type="button"
-            className={showSyncSettings ? "sync-status current" : "sync-status"}
+            className={
+              showSyncSettings ? "icon-btn current" : "icon-btn"
+            }
             aria-label="设置"
             aria-pressed={showSyncSettings}
+            title="设置"
             onClick={() => setShowSyncSettings((open) => !open)}
           >
-            设置
+            <SettingsGlyph />
           </button>
         </div>
       </header>
