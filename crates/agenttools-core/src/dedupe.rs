@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::open::{load_profile, OpenError, OpenPaths};
 use crate::skill::{
-    content_hash, delete_slot_skills, import_skill, list_library_skill_names,
+    content_hash, delete_slot_skills, import_skill, install_skill, list_library_skill_names,
     preview_delete_slot_skills, DeleteSkillsPreview,
 };
 
@@ -40,7 +40,7 @@ pub struct DuplicateGroup {
 #[serde(rename_all = "camelCase")]
 pub struct DedupeCleanupPreview {
     pub skill_names: Vec<String>,
-    /// Slot paths that will keep a copy (empty when library body is enough).
+    /// Slot paths that keep an installed copy (first writable location when present).
     pub keep_slots: Vec<String>,
     /// Slot path + skill name pairs that will be deleted.
     pub remove: Vec<DedupeRemoval>,
@@ -158,8 +158,10 @@ pub fn duplicate_skill_names(groups: &[DuplicateGroup]) -> Vec<String> {
 }
 
 /// Preview cleanup for selected skill names that are cross-slot name duplicates.
-/// Strategy: keep library body when present; otherwise keep the first writable slot
-/// (import later). Remove the skill from every other registered writable slot.
+/// Strategy: always keep the first writable slot when one exists. If the library
+/// already has the body, that slot is retained and later reinstalled from the
+/// library; otherwise it is imported into the library. Remove the skill from
+/// every other registered writable slot. Read-only slots stay untouched.
 pub fn preview_dedupe_cleanup(
     paths: &OpenPaths,
     skill_names: &[String],
@@ -197,24 +199,26 @@ pub fn preview_dedupe_cleanup(
             continue;
         };
         let in_library = group.locations.iter().any(|l| l.in_library);
-        let keep_slot = if in_library {
-            None
-        } else {
-            group
-                .locations
-                .iter()
-                .find(|l| l.writable)
-                .map(|l| l.slot_path.clone())
-        };
+        // Same keep-slot rule whether or not the library already has the body:
+        // first writable location in the group (or none if all are read-only).
+        let keep_slot = group
+            .locations
+            .iter()
+            .find(|l| l.writable)
+            .map(|l| l.slot_path.clone());
         if let Some(ref slot) = keep_slot {
             if !keep_slots.iter().any(|s| s == slot) {
                 keep_slots.push(slot.clone());
             }
-            warnings.push(format!(
-                "「{name}」库中无正文；将保留槽位 `{slot}` 并收入库，再卸其它槽位。"
-            ));
-        } else if in_library {
-            warnings.push(format!("「{name}」保留库正文，并从多余槽位删除。"));
+            if in_library {
+                warnings.push(format!(
+                    "「{name}」保留库正文与槽位 `{slot}`，卸其它可写槽位，再从库重装到保留槽位。"
+                ));
+            } else {
+                warnings.push(format!(
+                    "「{name}」库中无正文；将保留槽位 `{slot}` 并收入库，再卸其它槽位。"
+                ));
+            }
         }
 
         for loc in &group.locations {
@@ -294,7 +298,7 @@ pub fn cleanup_duplicates(
         }
     }
 
-    // Group removals by slot.
+    // Group removals by slot. Preview already omits the keep slot.
     let mut by_slot: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for rem in &preview.remove {
         by_slot
@@ -305,6 +309,24 @@ pub fn cleanup_duplicates(
     for (slot, names) in by_slot {
         delete_slot_skills(paths, &slot, &names, false)?;
     }
+
+    // When the library already had the body, reinstall onto the keep slot so it
+    // matches the library after extras were deleted.
+    for name in &preview.skill_names {
+        let Some(group) = name_groups.get(name.as_str()) else {
+            continue;
+        };
+        let in_library = group.locations.iter().any(|l| l.in_library);
+        if !in_library {
+            continue;
+        }
+        let Some(keep) = group.locations.iter().find(|l| l.writable) else {
+            // No writable slot: leave read-only copies alone; do not invent a slot.
+            continue;
+        };
+        install_skill(paths, &keep.slot_path, name)?;
+    }
+
     Ok(())
 }
 
@@ -372,9 +394,20 @@ mod tests {
         assert!(duplicate_skill_names(&groups).contains(&"shared".to_string()));
 
         let preview = preview_dedupe_cleanup(&paths, &["shared".into()]).unwrap();
-        assert_eq!(preview.remove.len(), 2);
+        let keep_a = slot_a.path().to_string_lossy().into_owned();
+        assert_eq!(preview.keep_slots, vec![keep_a.clone()]);
+        assert_eq!(preview.remove.len(), 1);
+        assert_eq!(preview.remove[0].slot_path, slot_b.path().to_string_lossy());
+        assert!(preview.warnings.iter().any(|w| {
+            w.contains("保留库正文") && w.contains(&keep_a) && w.contains("从库重装")
+        }));
         cleanup_duplicates(&paths, &["shared".into()]).unwrap();
-        assert!(!slot_a.path().join("shared/SKILL.md").is_file());
+        // First writable slot is kept and reinstalled from the library body.
+        assert!(slot_a.path().join("shared/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_to_string(slot_a.path().join("shared/SKILL.md")).unwrap(),
+            "# shared lib\n"
+        );
         assert!(!slot_b.path().join("shared/SKILL.md").is_file());
         assert!(library.join("skills/shared/SKILL.md").is_file());
     }
