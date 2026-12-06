@@ -361,12 +361,18 @@ fn list_skill_names(slot: &Path) -> Result<BTreeSet<String>, OpenError> {
 }
 
 /// Slot `skills-lock.json` plus, for the global agents skills dir, `~/.agents/.skill-lock.json`.
+/// When the global lock tracks tool sources, also include sibling dirs that share the
+/// same install marker as lock-tracked skills (no hardcoded skill names).
 fn load_lock_names(slot: &Path, home: &Path) -> HashSet<String> {
     let mut names = crate::skills_cli::load_lock_skill_names(&slot.join("skills-lock.json"));
     let global_skills = home.join(".agents").join("skills");
     if paths_equal_path(slot, &global_skills) {
-        names.extend(crate::skills_cli::load_lock_skill_names(
-            &crate::skills_cli::global_skill_lock_path(home),
+        let global_lock = crate::skills_cli::global_skill_lock_path(home);
+        let lock_text = std::fs::read_to_string(&global_lock).unwrap_or_default();
+        let locked = crate::skills_cli::parse_lock_skill_names(&lock_text);
+        names.extend(locked.iter().cloned());
+        names.extend(crate::skills_cli::expand_tool_installed_by_lock_kin(
+            slot, &locked, &lock_text,
         ));
     }
     names
@@ -736,6 +742,48 @@ mod tests {
         let local = groups.iter().find(|g| g.source == "localOnly").unwrap();
         assert!(external.skills.iter().any(|s| s.name == "from-global"));
         assert!(local.skills.iter().any(|s| s.name == "local"));
+    }
+
+    #[test]
+    fn global_lock_source_kin_marks_sibling_tool_skills_external() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        write_skill(&slot, "locked", "# locked\n");
+        write_skill(&slot, "kin", "# kin\n");
+        write_skill(&slot, "mine", "# mine\n");
+        fs::create_dir_all(slot.join("locked/agents")).unwrap();
+        fs::write(slot.join("locked/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(slot.join("kin/agents")).unwrap();
+        fs::write(slot.join("kin/agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(home.path().join(".agents")).unwrap();
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"locked":{"source":"mattpocock/skills","sourceType":"github"}}}"#,
+        )
+        .unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: slot.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let groups = &page.agents[0].slots[0].groups;
+        let external = groups.iter().find(|g| g.source == "external").unwrap();
+        let local = groups.iter().find(|g| g.source == "localOnly").unwrap();
+        let external_names: Vec<_> = external.skills.iter().map(|s| s.name.as_str()).collect();
+        assert!(external_names.contains(&"locked"));
+        assert!(external_names.contains(&"kin"));
+        assert!(local.skills.iter().any(|s| s.name == "mine"));
     }
 
     #[test]

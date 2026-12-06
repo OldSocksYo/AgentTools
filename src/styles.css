@@ -472,23 +472,15 @@ body,
   gap: 0.4rem;
 }
 
-.list-toolbar-heading {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.list-toolbar-heading .slot-path {
-  flex: 1;
-  min-width: 0;
-}
-
 .list-toolbar-controls {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
   align-items: center;
+}
+
+.list-check-updates {
+  margin-left: auto;
 }
 
 .slot-path {
@@ -501,7 +493,6 @@ body,
 }
 
 .not-installed-badge {
-  margin-left: auto;
   border: 1px solid #e0c4c4;
   background: #fbf4f4;
   color: #8a3b3b;

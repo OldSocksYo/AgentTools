@@ -22,19 +22,22 @@ pub trait SkillsCli {
     fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String>;
 }
 
-/// Pinned package for `npx --yes <pkg> -- <args…>`. Do not use `@latest`.
+/// Pinned package for `npx --yes <pkg> <args…>`. Do not use `@latest`.
 const SKILLS_NPX_PACKAGE: &str = "skills@1.3.7";
 
-/// Real adapter: `npx --yes skills@1.3.7 -- <args…>`.
+/// Marker relative to a skill dir that lock-tracked package installs often share
+/// (e.g. Cursor/`npx skills` packages that ship `agents/openai.yaml`).
+const TOOL_INSTALL_MARKER: &str = "agents/openai.yaml";
+
+/// Real adapter: `npx --yes skills@1.3.7 <args…>`.
+///
+/// On Windows, `Command::new("npx")` cannot launch `npx.cmd`; go through `cmd /C`.
 #[derive(Debug, Default)]
 pub struct SystemSkillsCli;
 
 impl SkillsCli for SystemSkillsCli {
     fn run(&mut self, args: &[String]) -> Result<SkillsCliOutput, String> {
-        let mut cmd = Command::new("npx");
-        cmd.arg("--yes");
-        cmd.arg(SKILLS_NPX_PACKAGE);
-        cmd.arg("--");
+        let mut cmd = npx_skills_command();
         for a in args {
             cmd.arg(a);
         }
@@ -51,6 +54,30 @@ impl SkillsCli for SystemSkillsCli {
             ),
             Err(e) => Err(format!("无法启动 npx: {e}")),
         }
+    }
+}
+
+fn npx_skills_command() -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // `npx` on Windows is typically `npx.cmd`; CreateProcess cannot run it directly.
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/D");
+        cmd.arg("/C");
+        cmd.arg("npx");
+        cmd.arg("--yes");
+        cmd.arg(SKILLS_NPX_PACKAGE);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("npx");
+        cmd.arg("--yes");
+        cmd.arg(SKILLS_NPX_PACKAGE);
+        cmd
     }
 }
 
@@ -126,7 +153,9 @@ pub fn upgrade_skills(
         return Err(OpenError::Skill("skill names are required".into()));
     }
 
-    let mut args = vec!["update".into(), "--".into()];
+    // No `--` before names: `skills` treats a leading `--` as an unknown command.
+    // Names are validated above not to start with `-`.
+    let mut args = vec!["update".into()];
     args.extend(names.iter().cloned());
     args.push("-g".into());
     args.push("-y".into());
@@ -339,6 +368,71 @@ pub fn parse_lock_skill_names(text: &str) -> HashSet<String> {
     }
 }
 
+/// True when the lock object form records at least one entry with a `source` field.
+pub fn lock_has_tool_sources(text: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    let Some(serde_json::Value::Object(map)) = value.get("skills") else {
+        return false;
+    };
+    map.values().any(|entry| {
+        entry
+            .get("source")
+            .and_then(|s| s.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    })
+}
+
+fn skill_has_tool_install_marker(skill_dir: &Path) -> bool {
+    skill_dir.join(TOOL_INSTALL_MARKER).is_file()
+}
+
+/// When the lock tracks tool sources, also treat sibling skill dirs that share the
+/// same install marker as lock-tracked ones as tool-installed — without hardcoding names.
+///
+/// Example: lock lists `tdd` from `mattpocock/skills` and that dir has
+/// `agents/openai.yaml`; then `ask-matt` with the same marker is recognized too.
+pub fn expand_tool_installed_by_lock_kin(
+    slot: &Path,
+    lock_names: &HashSet<String>,
+    lock_text: &str,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if lock_names.is_empty() || !lock_has_tool_sources(lock_text) {
+        return out;
+    }
+    let locked_has_marker = lock_names.iter().any(|name| {
+        skill_has_tool_install_marker(&slot.join(name))
+    });
+    if !locked_has_marker {
+        return out;
+    }
+    let Ok(entries) = std::fs::read_dir(slot) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if lock_names.contains(&name) {
+            continue;
+        }
+        if !path.join("SKILL.md").is_file() {
+            continue;
+        }
+        if skill_has_tool_install_marker(&path) {
+            out.insert(name);
+        }
+    }
+    out
+}
+
 /// Path to the global agents lock file under `home`.
 pub fn global_skill_lock_path(home: &Path) -> PathBuf {
     home.join(".agents").join(".skill-lock.json")
@@ -449,7 +543,6 @@ mod tests {
             cli.calls[0],
             vec![
                 "update".to_string(),
-                "--".to_string(),
                 "demo".to_string(),
                 "-g".to_string(),
                 "-y".to_string()
@@ -493,5 +586,60 @@ mod tests {
         assert!(a.contains("x") && a.contains("y"));
         let b = parse_lock_skill_names(r#"{"version":3,"skills":{"z":{"skillFolderHash":"abc"}}}"#);
         assert!(b.contains("z"));
+    }
+
+    #[test]
+    fn lock_has_tool_sources_requires_source_field() {
+        assert!(!lock_has_tool_sources(r#"{"skills":["a"]}"#));
+        assert!(!lock_has_tool_sources(
+            r#"{"version":3,"skills":{"a":{"skillFolderHash":"x"}}}"#,
+        ));
+        assert!(lock_has_tool_sources(
+            r#"{"version":3,"skills":{"a":{"source":"mattpocock/skills"}}}"#,
+        ));
+    }
+
+    #[test]
+    fn expand_by_lock_kin_uses_shared_marker_not_name_list() {
+        let slot = tempfile::tempdir().unwrap();
+        let locked = slot.path().join("locked");
+        let kin = slot.path().join("kin");
+        let mine = slot.path().join("mine");
+        fs::create_dir_all(locked.join("agents")).unwrap();
+        fs::write(locked.join("SKILL.md"), "# locked\n").unwrap();
+        fs::write(locked.join("agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(kin.join("agents")).unwrap();
+        fs::write(kin.join("SKILL.md"), "# kin\n").unwrap();
+        fs::write(kin.join("agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(&mine).unwrap();
+        fs::write(mine.join("SKILL.md"), "# mine\n").unwrap();
+
+        let lock_names = HashSet::from(["locked".into()]);
+        let lock_text = r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#;
+        let expanded = expand_tool_installed_by_lock_kin(slot.path(), &lock_names, lock_text);
+        assert!(expanded.contains("kin"));
+        assert!(!expanded.contains("mine"));
+        assert!(!expanded.contains("locked"));
+    }
+
+    #[test]
+    fn expand_by_lock_kin_skips_when_lock_has_no_sources() {
+        let slot = tempfile::tempdir().unwrap();
+        let locked = slot.path().join("locked");
+        let kin = slot.path().join("kin");
+        fs::create_dir_all(locked.join("agents")).unwrap();
+        fs::write(locked.join("SKILL.md"), "# locked\n").unwrap();
+        fs::write(locked.join("agents/openai.yaml"), "x\n").unwrap();
+        fs::create_dir_all(kin.join("agents")).unwrap();
+        fs::write(kin.join("SKILL.md"), "# kin\n").unwrap();
+        fs::write(kin.join("agents/openai.yaml"), "x\n").unwrap();
+
+        let lock_names = HashSet::from(["locked".into()]);
+        let expanded = expand_tool_installed_by_lock_kin(
+            slot.path(),
+            &lock_names,
+            r#"{"skills":["locked"]}"#,
+        );
+        assert!(expanded.is_empty());
     }
 }

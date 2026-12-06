@@ -133,26 +133,14 @@ export default function SkillListPane(props: Props) {
       <div className="skills-command">
         <div className="list-toolbar">
           <div className="list-toolbar-main">
-            <div className="list-toolbar-heading">
-              {props.mode === "agent" && props.slot ? (
-                <div className="slot-path" title={props.slot.path}>
-                  {props.slot.path}
-                  {props.slot.writable ? "" : " · 只读"}
-                </div>
-              ) : (
-                <div className="slot-path">技能库</div>
-              )}
-              {props.mode === "agent" && props.canCheckAllUpdates ? (
-                <button
-                  type="button"
-                  className="btn compact"
-                  disabled={props.busy}
-                  onClick={props.onCheckAllUpdates}
-                >
-                  检查更新
-                </button>
-              ) : null}
-            </div>
+            {props.mode === "agent" && props.slot ? (
+              <div className="slot-path" title={props.slot.path}>
+                {props.slot.path}
+                {props.slot.writable ? "" : " · 只读"}
+              </div>
+            ) : (
+              <div className="slot-path">技能库</div>
+            )}
             <div className="list-toolbar-controls">
               <input
                 ref={props.nameFilterRef}
@@ -191,6 +179,16 @@ export default function SkillListPane(props: Props) {
                   }
                 >
                   未安装 {notInstalledCount}
+                </button>
+              ) : null}
+              {props.mode === "agent" && props.canCheckAllUpdates ? (
+                <button
+                  type="button"
+                  className="btn compact list-check-updates"
+                  disabled={props.busy}
+                  onClick={props.onCheckAllUpdates}
+                >
+                  检查更新
                 </button>
               ) : null}
             </div>
