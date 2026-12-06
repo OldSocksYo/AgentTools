@@ -1,12 +1,14 @@
-import type { AgentScan, SidebarView, SkillPage } from "./types";
+import type { AgentScan, PresetOffer, SidebarView, SkillPage } from "./types";
 
 type Props = {
   page: SkillPage | null;
   view: SidebarView;
   libraryCount: number;
   libraryNotInstalled: number;
+  busy?: boolean;
   onSelectLibrary: () => void;
   onSelectAgent: (agent: AgentScan, slotPath?: string) => void;
+  onRegisterOffer?: (offer: PresetOffer) => void;
 };
 
 export default function SkillSidebar({
@@ -14,11 +16,15 @@ export default function SkillSidebar({
   view,
   libraryCount,
   libraryNotInstalled,
+  busy = false,
   onSelectLibrary,
   onSelectAgent,
+  onRegisterOffer,
 }: Props) {
   const librarySelected = view === "library";
   const agents = page?.agents ?? [];
+  const registeredIds = new Set(agents.map((agent) => agent.id));
+  const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
 
   return (
     <aside className="skills-sidebar">
@@ -41,8 +47,27 @@ export default function SkillSidebar({
         </button>
 
         <p className="side-section-label side-section-spaced">Agent</p>
-        {agents.length === 0 ? (
-          <p className="empty side-empty">还没有登记 Agent。打开顶栏设置添加。</p>
+        {page === null ? (
+          <p className="empty side-empty">读取中…</p>
+        ) : agents.length === 0 ? (
+          <ul className="side-offer-list">
+            {offers.map((offer) => (
+              <li key={offer.id}>
+                <button
+                  type="button"
+                  className="side-offer"
+                  title={offer.slotPath}
+                  disabled={busy || !onRegisterOffer}
+                  onClick={() => onRegisterOffer?.(offer)}
+                >
+                  <span className="side-nav-title">登记 {offer.displayName}</span>
+                  <span className="side-nav-meta">
+                    {offer.slotExists ? "目录已在" : "将创建目录"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul className="agent-list">
             {agents.map((agent) => {

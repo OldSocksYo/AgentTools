@@ -19,6 +19,7 @@ import type {
   McpEntry,
   McpLibraryRow,
   McpPage as McpPageData,
+  McpPresetOffer,
   McpSidebarView,
   McpStatusFilter,
   OtherMcpTarget,
@@ -53,9 +54,12 @@ function findEntry(
 export default function McpPage({
   onError,
   onProgress,
+  scanEpoch = 0,
 }: {
   onError: (message: string | null) => void;
   onProgress?: (label: string | null) => void;
+  /** Increments after open and after the library folder changes. 0 waits for open. */
+  scanEpoch?: number;
 }) {
   const [page, setPage] = useState<McpPageData | null>(null);
   const [view, setView] = useState<McpSidebarView>("library");
@@ -113,7 +117,33 @@ export default function McpPage({
     onProgress?.(null);
   }
 
+  async function registerOffer(offer: McpPresetOffer) {
+    if (!beginBusy("登记中…")) {
+      return;
+    }
+    try {
+      await invoke("register_mcp_client", {
+        registration: {
+          id: offer.id,
+          displayName: offer.displayName,
+          configPath: offer.configPath,
+          format: offer.format,
+          writable: offer.writable,
+        },
+      });
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
   useEffect(() => {
+    if (scanEpoch <= 0) {
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -131,7 +161,7 @@ export default function McpPage({
     return () => {
       cancelled = true;
     };
-  }, [onError]);
+  }, [onError, scanEpoch]);
 
   const selectedClient =
     view === "library"
@@ -521,10 +551,12 @@ export default function McpPage({
             (row) => row.summarySource === "notInstalled",
           ).length
         }
+        busy={busy}
         onSelectLibrary={() => setView("library")}
         onSelectClient={(client: McpClientScan) =>
           setView({ clientId: client.id })
         }
+        onRegisterOffer={(offer) => void registerOffer(offer)}
       />
       {view === "library" ? (
         <McpListPane

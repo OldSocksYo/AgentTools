@@ -65,6 +65,14 @@ pub struct MachineProfile {
     /// Global hotkey accelerator string. Empty / missing means unset (do not register).
     #[serde(default)]
     pub hotkey: String,
+    /// One-time preset seed has run. Stays true after the user unregisters every agent,
+    /// so a later launch does not put those agents back.
+    #[serde(default)]
+    pub presets_seeded: bool,
+    /// Canonical `<exe>/data` the user chose to leave unused while `library_path` points elsewhere.
+    /// Empty means that choice is still open. Not a library manifest.
+    #[serde(default)]
+    pub ignored_portable_library: String,
     /// Unknown TOML keys preserved across load/save so newer fields survive older builds.
     #[serde(default, flatten)]
     pub extra: BTreeMap<String, toml::Value>,

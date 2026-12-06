@@ -18,8 +18,8 @@ mod webdav;
 
 pub use agent::{
     apply_upgradable, preset_offers, primary_slot_path, register_agent, scan_skills,
-    unregister_agent, AgentRegistration, AgentScan, PresetOffer, SkillEntry, SkillGroup,
-    SkillPage, SlotScan,
+    seed_existing_agent_presets, unregister_agent, AgentRegistration, AgentScan, PresetOffer,
+    SkillEntry, SkillGroup, SkillPage, SlotScan,
 };
 pub use dedupe::{
     cleanup_duplicates, find_skill_duplicates, preview_dedupe_cleanup, DedupeCleanupPreview,
@@ -55,7 +55,10 @@ pub use mcp::{
     McpClientRegistration, McpClientScan, McpDiffSides, McpEntry, McpGroup, McpPage,
     McpPresetOffer, McpServerBody,
 };
-pub use open::{library_path, open_app, OpenError, OpenPaths, OpenedApp};
+pub use open::{
+    keep_current_library, library_path, library_place, open_app, use_portable_library, OpenError,
+    OpenPaths, OpenedApp, OpenedLibraryPlace,
+};
 pub use profile::{
     MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot, SyncMode, WebDavTier,
 };

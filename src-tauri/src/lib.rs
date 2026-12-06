@@ -23,8 +23,11 @@ use agenttools_core::{
     install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
     list_skill_diff_files as core_list_skill_diff_files,
+    keep_current_library as core_keep_current_library,
     library_path as core_library_path, note_library_saved as core_note_library_saved,
     open_app as core_open_app,
+    seed_existing_agent_presets as core_seed_existing_agent_presets,
+    use_portable_library as core_use_portable_library,
     overwrite_from_library as core_overwrite_from_library,
     overwrite_mcp_from_library as core_overwrite_mcp_from_library,
     preview_dedupe_cleanup as core_preview_dedupe_cleanup,
@@ -52,7 +55,7 @@ use agenttools_core::{
     webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
     DedupeCleanupPreview, DedupeKeepChoice, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
     MachineProfile,
-    McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp,
+    McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, OpenedLibraryPlace,
     ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillLockRepairResult, SkillPage,
     SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
     SyncMode,
@@ -178,6 +181,7 @@ fn webdav_remote_for(
 fn open_app(state: State<'_, AppSyncState>) -> Result<OpenedApp, String> {
     let paths = open_paths()?;
     let mut opened = core_open_app(&paths).map_err(|e| e.to_string())?;
+    core_seed_existing_agent_presets(&paths, &home_dir()?).map_err(|e| e.to_string())?;
     let creds = SystemCredentials::new();
     let settings = core_read_sync_settings(&paths, &creds).map_err(|e| e.to_string())?;
     if settings.mode == SyncMode::Git {
@@ -202,6 +206,16 @@ fn open_app(state: State<'_, AppSyncState>) -> Result<OpenedApp, String> {
         opened.sync_message = outcome.explanation;
     }
     Ok(opened)
+}
+
+#[tauri::command]
+fn keep_current_library() -> Result<OpenedLibraryPlace, String> {
+    core_keep_current_library(&open_paths()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn use_portable_library() -> Result<OpenedLibraryPlace, String> {
+    core_use_portable_library(&open_paths()?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -996,6 +1010,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_app,
+            keep_current_library,
+            use_portable_library,
             register_agent,
             unregister_agent,
             scan_skills,

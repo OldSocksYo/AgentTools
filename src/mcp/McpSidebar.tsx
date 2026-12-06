@@ -1,12 +1,14 @@
-import type { McpClientScan, McpPage, McpSidebarView } from "./types";
+import type { McpClientScan, McpPage, McpPresetOffer, McpSidebarView } from "./types";
 
 type Props = {
   page: McpPage | null;
   view: McpSidebarView;
   libraryCount: number;
   libraryNotInstalled: number;
+  busy?: boolean;
   onSelectLibrary: () => void;
   onSelectClient: (client: McpClientScan) => void;
+  onRegisterOffer?: (offer: McpPresetOffer) => void;
 };
 
 export default function McpSidebar({
@@ -14,11 +16,15 @@ export default function McpSidebar({
   view,
   libraryCount,
   libraryNotInstalled,
+  busy = false,
   onSelectLibrary,
   onSelectClient,
+  onRegisterOffer,
 }: Props) {
   const librarySelected = view === "library";
   const clients = page?.clients ?? [];
+  const registeredIds = new Set(clients.map((client) => client.id));
+  const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
 
   return (
     <aside className="skills-sidebar">
@@ -41,8 +47,27 @@ export default function McpSidebar({
         </button>
 
         <p className="side-section-label side-section-spaced">客户端</p>
-        {clients.length === 0 ? (
-          <p className="empty side-empty">还没有登记客户端。打开顶栏设置添加。</p>
+        {page === null ? (
+          <p className="empty side-empty">读取中…</p>
+        ) : clients.length === 0 ? (
+          <ul className="side-offer-list">
+            {offers.map((offer) => (
+              <li key={offer.id}>
+                <button
+                  type="button"
+                  className="side-offer"
+                  title={offer.configPath}
+                  disabled={busy || !onRegisterOffer}
+                  onClick={() => onRegisterOffer?.(offer)}
+                >
+                  <span className="side-nav-title">登记 {offer.displayName}</span>
+                  <span className="side-nav-meta">
+                    {offer.configExists ? "配置已在" : "将创建配置"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul className="agent-list">
             {clients.map((client) => {

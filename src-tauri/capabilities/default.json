@@ -7,6 +7,8 @@
     "core:default",
     "dialog:default",
     "allow-open-app",
+    "allow-keep-current-library",
+    "allow-use-portable-library",
     "allow-register-agent",
     "allow-unregister-agent",
     "allow-scan-skills",

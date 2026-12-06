@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-use-portable-library"
+description = "Enables the use_portable_library command without any pre-configured scope."
+commands.allow = ["use_portable_library"]
+
+[[permission]]
+identifier = "deny-use-portable-library"
+description = "Denies the use_portable_library command without any pre-configured scope."
+commands.deny = ["use_portable_library"]

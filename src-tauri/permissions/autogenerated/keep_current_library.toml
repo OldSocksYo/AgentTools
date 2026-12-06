@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keep-current-library"
+description = "Enables the keep_current_library command without any pre-configured scope."
+commands.allow = ["keep_current_library"]
+
+[[permission]]
+identifier = "deny-keep-current-library"
+description = "Denies the keep_current_library command without any pre-configured scope."
+commands.deny = ["keep_current_library"]

@@ -33,6 +33,7 @@ import type {
   OtherAgentTarget,
   PendingDedupe,
   PendingDelete,
+  PresetOffer,
   PendingLockRepair,
   PendingTransfer,
   PendingUpgradeAdopt,
@@ -86,10 +87,13 @@ export default function SkillsPage({
   onError,
   onProgress,
   focusSearchNonce = 0,
+  scanEpoch = 0,
 }: {
   onError: (message: string | null, tone?: "error" | "warn" | "info") => void;
   onProgress?: (label: string | null) => void;
   focusSearchNonce?: number;
+  /** Increments after open and after the library folder changes. 0 waits for open. */
+  scanEpoch?: number;
 }) {
   const [page, setPage] = useState<SkillPage | null>(null);
   const [view, setView] = useState<SidebarView>("library");
@@ -184,6 +188,28 @@ export default function SkillsPage({
     onProgress?.(null);
   }
 
+  async function registerOffer(offer: PresetOffer) {
+    if (!beginBusy("登记中…")) {
+      return;
+    }
+    try {
+      await invoke("register_agent", {
+        registration: {
+          id: offer.id,
+          displayName: offer.displayName,
+          slotPath: offer.slotPath,
+          writable: offer.writable,
+        },
+      });
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
   const refreshDuplicates = useCallback(async () => {
     try {
       const groups = await invoke<DuplicateGroup[]>("find_skill_duplicates");
@@ -197,6 +223,9 @@ export default function SkillsPage({
   }, []);
 
   useEffect(() => {
+    if (scanEpoch <= 0) {
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -215,7 +244,7 @@ export default function SkillsPage({
     return () => {
       cancelled = true;
     };
-  }, [onError, refreshDuplicates]);
+  }, [onError, refreshDuplicates, scanEpoch]);
 
   useEffect(() => {
     if (focusSearchNonce <= 0) {
@@ -1481,8 +1510,10 @@ export default function SkillsPage({
         libraryNotInstalled={
           libraryRows.filter((row) => row.summarySource === "notInstalled").length
         }
+        busy={busy}
         onSelectLibrary={() => setView("library")}
         onSelectAgent={selectAgent}
+        onRegisterOffer={(offer) => void registerOffer(offer)}
       />
 
       {view === "library" ? (

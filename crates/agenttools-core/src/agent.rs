@@ -618,6 +618,36 @@ pub fn apply_upgradable(page: &mut SkillPage, upgradable_names: &[String]) {
     }
 }
 
+/// Register built-in agents whose slot directory already exists. Runs once per machine.
+///
+/// Missing preset directories are left uncreated. Later unregisters stay gone because
+/// `presets_seeded` is set even when nothing was added.
+pub fn seed_existing_agent_presets(paths: &OpenPaths, home: &Path) -> Result<(), OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    if profile.presets_seeded {
+        return Ok(());
+    }
+    if profile.agents.is_empty() {
+        for offer in preset_offers(home) {
+            if !offer.slot_exists {
+                continue;
+            }
+            register_agent(
+                paths,
+                AgentRegistration {
+                    id: offer.id,
+                    display_name: offer.display_name,
+                    slot_path: offer.slot_path,
+                    writable: offer.writable,
+                },
+            )?;
+        }
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    profile.presets_seeded = true;
+    save_profile(&paths.config_dir, &profile)
+}
+
 /// Collect every regular file under `root` with its bytes (for read-only scan tests).
 #[cfg(test)]
 fn snapshot_tree_bytes(
@@ -1218,5 +1248,60 @@ mod tests {
         .unwrap();
         let with_preset = load_profile(config.path()).unwrap();
         assert!(with_preset.agents.iter().any(|a| a.id == "claude"));
+    }
+
+    #[test]
+    fn seed_registers_only_preset_dirs_that_already_exist() {
+        let home = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".cursor/skills")).unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        crate::open::open_app(&paths).unwrap();
+
+        seed_existing_agent_presets(&paths, home.path()).unwrap();
+
+        let profile = load_profile(config.path()).unwrap();
+        assert!(profile.presets_seeded);
+        assert_eq!(
+            profile.agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            vec!["cursor"]
+        );
+        assert!(!home.path().join(".agents/skills").exists());
+        assert!(!home.path().join(".claude/skills").exists());
+
+        unregister_agent(&paths, "cursor").unwrap();
+        seed_existing_agent_presets(&paths, home.path()).unwrap();
+        let again = load_profile(config.path()).unwrap();
+        assert!(again.agents.is_empty());
+        assert!(again.presets_seeded);
+    }
+
+    #[test]
+    fn seed_leaves_an_existing_agent_list_unchanged() {
+        let home = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".cursor/skills")).unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        crate::open::open_app(&paths).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "claude".into(),
+                display_name: "Claude Code".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        seed_existing_agent_presets(&paths, home.path()).unwrap();
+
+        let profile = load_profile(config.path()).unwrap();
+        assert!(profile.presets_seeded);
+        assert_eq!(profile.agents.len(), 1);
+        assert_eq!(profile.agents[0].id, "claude");
     }
 }

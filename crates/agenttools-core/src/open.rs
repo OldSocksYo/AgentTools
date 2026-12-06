@@ -50,6 +50,15 @@ pub struct OpenedApp {
     pub page: String,
     pub machine_name: String,
     pub library_path: String,
+    /// Skill directories under the profile library (`skills/<name>/SKILL.md`).
+    pub library_skill_count: u32,
+    /// `<exe_dir>/data`, whether or not it is the profile library.
+    pub portable_library_path: String,
+    pub portable_skill_count: u32,
+    /// Profile library and `<exe_dir>/data` are different directories.
+    pub library_places_differ: bool,
+    /// User already chose to keep the profile library for this portable path.
+    pub library_choice_settled: bool,
     /// Top-bar sync label from the use case (e.g. 「不同步」). Window must not invent it.
     pub sync_status: String,
     /// Optional sync notice (e.g. missing Git committer identity). Not a top-bar label.
@@ -140,14 +149,99 @@ pub fn open_app(paths: &OpenPaths) -> Result<OpenedApp, OpenError> {
     }
     .label();
 
+    let place = library_place(paths)?;
     Ok(OpenedApp {
         window_title: "AgentTools".to_string(),
         page: "skills".to_string(),
         machine_name: prepared.machine_name,
-        library_path: prepared.library_path,
+        library_path: place.library_path,
+        library_skill_count: place.library_skill_count,
+        portable_library_path: place.portable_library_path,
+        portable_skill_count: place.portable_skill_count,
+        library_places_differ: place.library_places_differ,
+        library_choice_settled: place.library_choice_settled,
         sync_status,
         sync_message: None,
     })
+}
+
+/// Where the profile library sits relative to `<exe_dir>/data`.
+///
+/// Does not create the portable directory and does not move skill files.
+/// A mismatch stays a choice: auto-switching would hide the library the profile
+/// already points at (for example a debug `data` with skills, next to an empty folder).
+pub fn library_place(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let library_raw = if profile.library_path.trim().is_empty() {
+        paths.default_library_dir.clone()
+    } else {
+        PathBuf::from(&profile.library_path)
+    };
+    let library_path = canonical_display(&library_raw)?;
+    let portable_path = canonical_display(&paths.default_library_dir)?;
+    let places_differ = !same_dir(Path::new(&library_path), Path::new(&portable_path));
+    let ignored = if profile.ignored_portable_library.trim().is_empty() {
+        String::new()
+    } else {
+        canonical_display(Path::new(profile.ignored_portable_library.trim()))?
+    };
+    let choice_settled =
+        places_differ && same_dir(Path::new(&ignored), Path::new(&portable_path));
+    Ok(OpenedLibraryPlace {
+        library_path: library_path.clone(),
+        library_skill_count: library_skill_count(Path::new(&library_path))?,
+        portable_library_path: portable_path,
+        portable_skill_count: library_skill_count(&paths.default_library_dir)?,
+        library_places_differ: places_differ,
+        library_choice_settled: choice_settled,
+    })
+}
+
+/// Remember that this portable `data` folder should not replace the current library.
+pub fn keep_current_library(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError> {
+    let portable_path = canonical_display(&paths.default_library_dir)?;
+    let mut profile = load_profile(&paths.config_dir)?;
+    profile.ignored_portable_library = portable_path;
+    save_profile(&paths.config_dir, &profile)?;
+    library_place(paths)
+}
+
+/// Point the machine profile at `<exe_dir>/data`. Creates that directory if needed.
+/// Does not copy or delete the previous library.
+pub fn use_portable_library(paths: &OpenPaths) -> Result<OpenedLibraryPlace, OpenError> {
+    fs::create_dir_all(&paths.default_library_dir)?;
+    let portable_path = canonical_display(&paths.default_library_dir)?;
+    let mut profile = load_profile(&paths.config_dir)?;
+    profile.library_path = portable_path;
+    profile.ignored_portable_library.clear();
+    save_profile(&paths.config_dir, &profile)?;
+    library_place(paths)
+}
+
+/// Fields the window needs to show which folder the library count comes from.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedLibraryPlace {
+    pub library_path: String,
+    pub library_skill_count: u32,
+    pub portable_library_path: String,
+    pub portable_skill_count: u32,
+    pub library_places_differ: bool,
+    pub library_choice_settled: bool,
+}
+
+fn library_skill_count(library: &Path) -> Result<u32, OpenError> {
+    Ok(crate::skill::list_library_skill_names(library)?.len() as u32)
+}
+
+fn canonical_display(path: &Path) -> Result<String, OpenError> {
+    Ok(canonicalize_or_absolute(path)?.to_string_lossy().into_owned())
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let left = a.to_string_lossy().replace('/', "\\");
+    let right = b.to_string_lossy().replace('/', "\\");
+    left.eq_ignore_ascii_case(&right)
 }
 
 pub(crate) fn read_or_default_profile(path: &Path) -> Result<(MachineProfile, bool), OpenError> {
@@ -354,9 +448,52 @@ mod tests {
         let opened = open_app(&paths).unwrap();
 
         assert_eq!(opened.machine_name, "custom-box");
-        assert_eq!(opened.library_path, profile.library_path);
+        let expected = canonicalize_or_absolute(custom_library.path()).unwrap();
+        assert_eq!(opened.library_path, expected.to_string_lossy());
+        assert!(opened.library_places_differ);
+        assert!(!opened.library_choice_settled);
+        assert_eq!(opened.library_skill_count, 0);
         assert!(!program.path().join("data").exists());
         assert_no_network_or_git_or_counts(custom_library.path(), program.path());
+    }
+
+    #[test]
+    fn keep_or_use_portable_library_does_not_move_skills() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let current = tempfile::tempdir().unwrap();
+        let skill = current.path().join("skills").join("alpha");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "# alpha\n").unwrap();
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: current.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        let opened = open_app(&paths).unwrap();
+        assert!(opened.library_places_differ);
+        assert_eq!(opened.library_skill_count, 1);
+        assert_eq!(opened.portable_skill_count, 0);
+        assert!(!program.path().join("data").exists());
+
+        let kept = keep_current_library(&paths).unwrap();
+        assert!(kept.library_places_differ);
+        assert!(kept.library_choice_settled);
+        assert_eq!(kept.library_skill_count, 1);
+        assert!(skill.join("SKILL.md").is_file());
+        assert!(!program.path().join("data").exists());
+
+        let switched = use_portable_library(&paths).unwrap();
+        assert!(!switched.library_places_differ);
+        assert_eq!(switched.library_skill_count, 0);
+        assert!(program.path().join("data").is_dir());
+        assert!(!program.path().join("data").join("skills").exists());
+        assert!(skill.join("SKILL.md").is_file());
     }
 
     #[test]

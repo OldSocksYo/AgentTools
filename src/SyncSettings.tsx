@@ -309,7 +309,7 @@ export default function SyncSettings({
             <h3 className="settings-section-title">本机</h3>
             <p className="sync-settings-lead">
               本机档案在 %APPDATA%\AgentTools\（每台电脑各自一份）。库默认在 exe 同级的
-              data\，可随程序文件夹一起用坚果云同步；程序内同步可保持「不同步」。
+              data\，可随程序文件夹一起用坚果云同步。档案里若已是另一个文件夹，主界面会请你选择，不会自动改。程序内同步可保持「不同步」。
             </p>
             <dl className="settings-readonly">
               <div>

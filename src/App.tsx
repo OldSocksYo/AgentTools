@@ -3,17 +3,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import AppStatus, { type StatusNotice, type StatusTone } from "./AppStatus";
 import { formatInvokeError } from "./formatError";
+import LibraryPlace, { type LibraryPlaceInfo } from "./LibraryPlace";
 import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
 import SyncSettings, { type SyncMode } from "./SyncSettings";
 
 type AppPage = "skills" | "mcp";
 
-type OpenedApp = {
+type OpenedApp = LibraryPlaceInfo & {
   windowTitle: string;
   page: string;
   machineName: string;
-  libraryPath: string;
   syncStatus: string;
   syncMessage?: string | null;
 };
@@ -84,6 +84,7 @@ export default function App() {
   const [gitRemoteUrl, setGitRemoteUrl] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [focusSearchNonce, setFocusSearchNonce] = useState(0);
+  const [scanEpoch, setScanEpoch] = useState(0);
 
   const pushNotice = useCallback((message: string, tone: StatusTone) => {
     const id = ++noticeIdRef.current;
@@ -132,6 +133,7 @@ export default function App() {
           return;
         }
         setOpened(result);
+        setScanEpoch((n) => n + 1);
         setSyncStatus(result.syncStatus);
         setSyncMode(settings.mode);
         setWebdavUrl(settings.webdavUrl ?? "");
@@ -307,6 +309,17 @@ export default function App() {
         onDismissAll={() => setNotices([])}
       />
 
+      {opened && !showSyncSettings ? (
+        <LibraryPlace
+          place={opened}
+          onUpdated={(place) => {
+            setOpened((prev) => (prev ? { ...prev, ...place } : prev));
+            setScanEpoch((n) => n + 1);
+          }}
+          onError={(message) => reportError(message)}
+        />
+      ) : null}
+
       <main
         className="skills-workspace"
         hidden={showSyncSettings || page !== "skills"}
@@ -315,10 +328,15 @@ export default function App() {
           onError={reportError}
           onProgress={reportProgress}
           focusSearchNonce={focusSearchNonce}
+          scanEpoch={scanEpoch}
         />
       </main>
       <main className="skills-workspace" hidden={showSyncSettings || page !== "mcp"}>
-        <McpPage onError={reportError} onProgress={reportProgress} />
+        <McpPage
+          onError={reportError}
+          onProgress={reportProgress}
+          scanEpoch={scanEpoch}
+        />
       </main>
       {showSyncSettings ? (
         <main className="sync-settings-workspace">
