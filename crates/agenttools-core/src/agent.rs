@@ -492,9 +492,10 @@ fn scan_slot(
             if entry.in_library {
                 apply_skill_meta(&mut entry, skill_meta);
             }
-            if lock_names.contains(&name) {
-                external.push(entry);
-            } else if library_names.contains(&name) {
+            // Lock-tracked tool installs still compare to library when both exist:
+            // same → consistent, different → modified (more actionable than only "npx 安装").
+            // Only pure tool installs (in lock, not in library) stay `external`.
+            if library_names.contains(&name) {
                 let slot_hash = crate::skill::content_hash(&path)?;
                 let lib_hash = library_hashes.get(&name).map(String::as_str).unwrap_or("");
                 if slot_hash == lib_hash {
@@ -502,6 +503,8 @@ fn scan_slot(
                 } else {
                     modified.push(entry);
                 }
+            } else if lock_names.contains(&name) {
+                external.push(entry);
             } else {
                 local_only.push(entry);
             }
@@ -570,7 +573,10 @@ fn scan_slot(
     ])
 }
 
-/// Move matching `external` skills into the `upgradable` group (does not conflate with `modified`).
+/// Move matching lock-tracked skills into the `upgradable` group.
+///
+/// Sources that may hold them: `external` (not in library), or `consistent` /
+/// `modified` after library compare. `upgradable` stays distinct from `modified`.
 pub fn apply_upgradable(page: &mut SkillPage, upgradable_names: &[String]) {
     let want: HashSet<&str> = upgradable_names.iter().map(String::as_str).collect();
     if want.is_empty() {
@@ -580,7 +586,10 @@ pub fn apply_upgradable(page: &mut SkillPage, upgradable_names: &[String]) {
         for slot in &mut agent.slots {
             let mut moving = Vec::new();
             for group in &mut slot.groups {
-                if group.source != "external" {
+                if group.source != "external"
+                    && group.source != "consistent"
+                    && group.source != "modified"
+                {
                     continue;
                 }
                 group.skills.retain(|s| {
@@ -877,6 +886,64 @@ mod tests {
         assert!(upgradable.skills.iter().any(|s| s.name == "locked"));
         assert!(!external.skills.iter().any(|s| s.name == "locked"));
         assert!(modified.skills.iter().any(|s| s.name == "libby"));
+    }
+
+    #[test]
+    fn lock_and_library_compare_to_consistent_or_modified() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "same", "# same\n");
+        write_skill(slot.path(), "diff", "# slot\n");
+        write_skill(slot.path(), "tool-only", "# tool\n");
+        fs::write(
+            slot.path().join("skills-lock.json"),
+            r#"{"skills":["same","diff","tool-only"]}"#,
+        )
+        .unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/same")).unwrap();
+        fs::write(library.join("skills/same/SKILL.md"), "# same\n").unwrap();
+        fs::create_dir_all(library.join("skills/diff")).unwrap();
+        fs::write(library.join("skills/diff/SKILL.md"), "# lib\n").unwrap();
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "x".into(),
+                display_name: "X".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let mut page = scan_skills(&paths, home.path(), "").unwrap();
+        let groups = &page.agents[0].slots[0].groups;
+        let consistent = groups.iter().find(|g| g.source == "consistent").unwrap();
+        let modified = groups.iter().find(|g| g.source == "modified").unwrap();
+        let external = groups.iter().find(|g| g.source == "external").unwrap();
+        assert!(consistent.skills.iter().any(|s| s.name == "same"));
+        assert!(modified.skills.iter().any(|s| s.name == "diff"));
+        assert!(external.skills.iter().any(|s| s.name == "tool-only"));
+        assert!(!external.skills.iter().any(|s| s.name == "same"));
+        assert!(!external.skills.iter().any(|s| s.name == "diff"));
+
+        apply_upgradable(&mut page, &["same".into(), "diff".into()]);
+        let groups = &page.agents[0].slots[0].groups;
+        let upgradable = groups.iter().find(|g| g.source == "upgradable").unwrap();
+        let up_names: Vec<_> = upgradable.skills.iter().map(|s| s.name.as_str()).collect();
+        assert!(up_names.contains(&"same"));
+        assert!(up_names.contains(&"diff"));
     }
 
     #[test]
