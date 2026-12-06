@@ -112,6 +112,7 @@ export default function SkillsPage({
     useState<PendingUpgradeAdopt | null>(null);
   const [upgradableNames, setUpgradableNames] = useState<string[]>([]);
   const [duplicateNames, setDuplicateNames] = useState<Set<string>>(new Set());
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
   const [cliWarnings, setCliWarnings] = useState<string[]>([]);
   const [cliMessage, setCliMessage] = useState<string | null>(null);
   const [copyDiffSkill, setCopyDiffSkill] = useState<string | null>(null);
@@ -165,11 +166,11 @@ export default function SkillsPage({
   const refreshDuplicates = useCallback(async () => {
     try {
       const groups = await invoke<DuplicateGroup[]>("find_skill_duplicates");
-      const names = new Set(
-        groups.filter((g) => g.kind === "name").map((g) => g.key),
-      );
-      setDuplicateNames(names);
+      const nameGroups = groups.filter((g) => g.kind === "name");
+      setDuplicateGroups(nameGroups);
+      setDuplicateNames(new Set(nameGroups.map((g) => g.key)));
     } catch {
+      setDuplicateGroups([]);
       setDuplicateNames(new Set());
     }
   }, []);
