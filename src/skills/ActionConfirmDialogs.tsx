@@ -4,7 +4,6 @@ import type {
   PendingTransfer,
   PendingUpgradeAdopt,
   SkillDiffSides,
-  SlotScan,
 } from "./types";
 
 export function DeleteConfirmDialog({
@@ -15,7 +14,6 @@ export function DeleteConfirmDialog({
   onToggleAlsoDeleteLibrary,
 }: {
   pendingDelete: PendingDelete;
-  selectedSlot?: SlotScan | null;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
