@@ -35,13 +35,23 @@ pub struct DuplicateGroup {
     pub locations: Vec<DuplicateLocation>,
 }
 
+/// Which slot to keep for one duplicated skill name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DedupeKeepChoice {
+    pub skill_name: String,
+    pub slot_path: String,
+}
+
 /// Plan shown before cleaning selected name-duplicates.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DedupeCleanupPreview {
     pub skill_names: Vec<String>,
-    /// Slot paths that keep an installed copy (first writable location when present).
+    /// Slot paths that keep an installed copy.
     pub keep_slots: Vec<String>,
+    /// Resolved keep choice per skill (after defaults / validation).
+    pub keeps: Vec<DedupeKeepChoice>,
     /// Slot path + skill name pairs that will be deleted.
     pub remove: Vec<DedupeRemoval>,
     pub warnings: Vec<String>,
@@ -53,6 +63,44 @@ pub struct DedupeCleanupPreview {
 pub struct DedupeRemoval {
     pub slot_path: String,
     pub skill_name: String,
+}
+
+/// Prefer 通用 Agent when present; otherwise the first writable location.
+fn default_keep_location(group: &DuplicateGroup) -> Option<&DuplicateLocation> {
+    group
+        .locations
+        .iter()
+        .find(|l| l.writable && l.agent_id == "general")
+        .or_else(|| group.locations.iter().find(|l| l.writable))
+}
+
+fn resolve_keep_location<'a>(
+    group: &'a DuplicateGroup,
+    preferred_slot: Option<&str>,
+) -> Option<&'a DuplicateLocation> {
+    if let Some(slot) = preferred_slot.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(loc) = group
+            .locations
+            .iter()
+            .find(|l| l.writable && l.slot_path == slot)
+        {
+            return Some(loc);
+        }
+    }
+    default_keep_location(group)
+}
+
+fn keep_map_from_choices(choices: &[DedupeKeepChoice]) -> HashMap<&str, &str> {
+    let mut map = HashMap::new();
+    for choice in choices {
+        let name = choice.skill_name.trim();
+        let slot = choice.slot_path.trim();
+        if name.is_empty() || slot.is_empty() {
+            continue;
+        }
+        map.insert(name, slot);
+    }
+    map
 }
 
 /// Discover same-name (across registered slots) and same-hash duplicates.
@@ -158,13 +206,14 @@ pub fn duplicate_skill_names(groups: &[DuplicateGroup]) -> Vec<String> {
 }
 
 /// Preview cleanup for selected skill names that are cross-slot name duplicates.
-/// Strategy: always keep the first writable slot when one exists. If the library
-/// already has the body, that slot is retained and later reinstalled from the
-/// library; otherwise it is imported into the library. Remove the skill from
-/// every other registered writable slot. Read-only slots stay untouched.
+///
+/// Keep slot: use `keep_choices` when provided and valid; otherwise prefer 通用
+/// Agent, then the first writable location. Library body is kept / imported as
+/// before. Other writable copies are removed; read-only slots stay untouched.
 pub fn preview_dedupe_cleanup(
     paths: &OpenPaths,
     skill_names: &[String],
+    keep_choices: &[DedupeKeepChoice],
 ) -> Result<DedupeCleanupPreview, OpenError> {
     let groups = find_skill_duplicates(paths)?;
     let name_groups: HashMap<&str, &DuplicateGroup> = groups
@@ -172,6 +221,7 @@ pub fn preview_dedupe_cleanup(
         .filter(|g| g.kind == "name")
         .map(|g| (g.key.as_str(), g))
         .collect();
+    let preferred = keep_map_from_choices(keep_choices);
 
     let mut selected = Vec::new();
     for raw in skill_names {
@@ -188,6 +238,7 @@ pub fn preview_dedupe_cleanup(
     }
 
     let mut keep_slots = Vec::new();
+    let mut keeps = Vec::new();
     let mut remove = Vec::new();
     let mut warnings = Vec::new();
     let mut delete_previews = Vec::new();
@@ -199,24 +250,44 @@ pub fn preview_dedupe_cleanup(
             continue;
         };
         let in_library = group.locations.iter().any(|l| l.in_library);
-        // Same keep-slot rule whether or not the library already has the body:
-        // first writable location in the group (or none if all are read-only).
-        let keep_slot = group
-            .locations
-            .iter()
-            .find(|l| l.writable)
-            .map(|l| l.slot_path.clone());
-        if let Some(ref slot) = keep_slot {
-            if !keep_slots.iter().any(|s| s == slot) {
-                keep_slots.push(slot.clone());
+        let preferred_slot = preferred.get(name.as_str()).copied();
+        let keep_loc = match preferred_slot {
+            Some(slot)
+                if group
+                    .locations
+                    .iter()
+                    .any(|l| l.writable && l.slot_path == slot) =>
+            {
+                group
+                    .locations
+                    .iter()
+                    .find(|l| l.writable && l.slot_path == slot)
             }
+            Some(_) => {
+                warnings.push(format!(
+                    "「{name}」指定的保留槽位无效或只读，已改用默认保留规则。"
+                ));
+                default_keep_location(group)
+            }
+            None => default_keep_location(group),
+        };
+        let keep_slot = keep_loc.map(|l| l.slot_path.clone());
+        if let Some(keep) = keep_loc {
+            if !keep_slots.iter().any(|s| s == &keep.slot_path) {
+                keep_slots.push(keep.slot_path.clone());
+            }
+            keeps.push(DedupeKeepChoice {
+                skill_name: name.clone(),
+                slot_path: keep.slot_path.clone(),
+            });
+            let keep_label = &keep.agent_display_name;
             if in_library {
                 warnings.push(format!(
-                    "「{name}」保留库正文与槽位 `{slot}`，卸其它可写槽位，再从库重装到保留槽位。"
+                    "「{name}」保留「{keep_label}」与库正文，卸其它可写槽位，再从库重装到保留槽位。"
                 ));
             } else {
                 warnings.push(format!(
-                    "「{name}」库中无正文；将保留槽位 `{slot}` 并收入库，再卸其它槽位。"
+                    "「{name}」库中无正文；将保留「{keep_label}」并收入库，再卸其它槽位。"
                 ));
             }
         }
@@ -256,6 +327,7 @@ pub fn preview_dedupe_cleanup(
     Ok(DedupeCleanupPreview {
         skill_names: selected,
         keep_slots,
+        keeps,
         remove,
         warnings,
         delete_previews,
@@ -267,13 +339,19 @@ pub fn preview_dedupe_cleanup(
 pub fn cleanup_duplicates(
     paths: &OpenPaths,
     skill_names: &[String],
+    keep_choices: &[DedupeKeepChoice],
 ) -> Result<(), OpenError> {
-    let preview = preview_dedupe_cleanup(paths, skill_names)?;
+    let preview = preview_dedupe_cleanup(paths, skill_names, keep_choices)?;
     let groups = find_skill_duplicates(paths)?;
     let name_groups: HashMap<&str, &DuplicateGroup> = groups
         .iter()
         .filter(|g| g.kind == "name")
         .map(|g| (g.key.as_str(), g))
+        .collect();
+    let keep_by_name: HashMap<&str, &str> = preview
+        .keeps
+        .iter()
+        .map(|k| (k.skill_name.as_str(), k.slot_path.as_str()))
         .collect();
 
     for name in &preview.skill_names {
@@ -282,7 +360,8 @@ pub fn cleanup_duplicates(
         };
         let in_library = group.locations.iter().any(|l| l.in_library);
         if !in_library {
-            let Some(keep) = group.locations.iter().find(|l| l.writable) else {
+            let Some(keep) = resolve_keep_location(group, keep_by_name.get(name.as_str()).copied())
+            else {
                 return Err(OpenError::Skill(format!(
                     "「{name}」没有可写槽位可用于收入库"
                 )));
@@ -320,7 +399,8 @@ pub fn cleanup_duplicates(
         if !in_library {
             continue;
         }
-        let Some(keep) = group.locations.iter().find(|l| l.writable) else {
+        let Some(keep) = resolve_keep_location(group, keep_by_name.get(name.as_str()).copied())
+        else {
             // No writable slot: leave read-only copies alone; do not invent a slot.
             continue;
         };
@@ -393,15 +473,15 @@ mod tests {
         assert!(groups.iter().any(|g| g.kind == "name" && g.key == "shared"));
         assert!(duplicate_skill_names(&groups).contains(&"shared".to_string()));
 
-        let preview = preview_dedupe_cleanup(&paths, &["shared".into()]).unwrap();
+        let preview = preview_dedupe_cleanup(&paths, &["shared".into()], &[]).unwrap();
         let keep_a = slot_a.path().to_string_lossy().into_owned();
         assert_eq!(preview.keep_slots, vec![keep_a.clone()]);
         assert_eq!(preview.remove.len(), 1);
         assert_eq!(preview.remove[0].slot_path, slot_b.path().to_string_lossy());
         assert!(preview.warnings.iter().any(|w| {
-            w.contains("保留库正文") && w.contains(&keep_a) && w.contains("从库重装")
+            w.contains("保留「A」") && w.contains("库正文") && w.contains("从库重装")
         }));
-        cleanup_duplicates(&paths, &["shared".into()]).unwrap();
+        cleanup_duplicates(&paths, &["shared".into()], &[]).unwrap();
         // First writable slot is kept and reinstalled from the library body.
         assert!(slot_a.path().join("shared/SKILL.md").is_file());
         assert_eq!(
@@ -409,6 +489,65 @@ mod tests {
             "# shared lib\n"
         );
         assert!(!slot_b.path().join("shared/SKILL.md").is_file());
+        assert!(library.join("skills/shared/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn cleanup_can_keep_chosen_slot_and_prefers_general_by_default() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+
+        let general = tempfile::tempdir().unwrap();
+        let cursor = tempfile::tempdir().unwrap();
+        write_skill(general.path(), "shared", "# general\n");
+        write_skill(cursor.path(), "shared", "# cursor\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        // Register cursor first so "first writable" would be cursor without general preference.
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: cursor.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: general.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let default_preview =
+            preview_dedupe_cleanup(&paths, &["shared".into()], &[]).unwrap();
+        assert_eq!(
+            default_preview.keeps[0].slot_path,
+            general.path().to_string_lossy()
+        );
+
+        let keep_cursor = DedupeKeepChoice {
+            skill_name: "shared".into(),
+            slot_path: cursor.path().to_string_lossy().into_owned(),
+        };
+        cleanup_duplicates(&paths, &["shared".into()], &[keep_cursor]).unwrap();
+        assert!(cursor.path().join("shared/SKILL.md").is_file());
+        assert!(!general.path().join("shared/SKILL.md").is_file());
         assert!(library.join("skills/shared/SKILL.md").is_file());
     }
 

@@ -23,7 +23,7 @@ pub use agent::{
 };
 pub use dedupe::{
     cleanup_duplicates, duplicate_skill_names, find_skill_duplicates, preview_dedupe_cleanup,
-    DedupeCleanupPreview, DedupeRemoval, DuplicateGroup, DuplicateLocation,
+    DedupeCleanupPreview, DedupeKeepChoice, DedupeRemoval, DuplicateGroup, DuplicateLocation,
 };
 pub use skill::{
     adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_slot_skills,

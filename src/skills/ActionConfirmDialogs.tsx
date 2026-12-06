@@ -1,4 +1,5 @@
 import type {
+  DuplicateGroup,
   PendingDedupe,
   PendingDelete,
   PendingTransfer,
@@ -86,17 +87,27 @@ export function DeleteConfirmDialog({
   );
 }
 
+function writableLocations(group: DuplicateGroup) {
+  return group.locations.filter((loc) => loc.writable);
+}
+
 export function DedupeConfirmDialog({
   pending,
   busy,
+  onChangeKeep,
   onConfirm,
   onCancel,
 }: {
   pending: PendingDedupe;
   busy: boolean;
+  onChangeKeep: (skillName: string, slotPath: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const canKeepAllGeneral = pending.groups.every((group) =>
+    writableLocations(group).some((loc) => loc.agentId === "general"),
+  );
+
   return (
     <div
       className="modal-backdrop"
@@ -104,21 +115,73 @@ export function DedupeConfirmDialog({
       onClick={busy ? undefined : onCancel}
     >
       <div
-        className="modal-card"
+        className="modal-card modal-card-wide"
         role="dialog"
         aria-modal="true"
         aria-labelledby="skill-dedupe-title"
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="skill-dedupe-title" className="modal-title">
-          确认去重清理
+          去重清理
         </h3>
-        <p className="modal-lead">将处理：{pending.skillNames.join("、")}</p>
+        <p className="modal-lead">
+          为每个重复 skill 选择要保留的 Agent（默认优先「通用 Agent」）；其它可写槽位上的同名副本会被删除。
+        </p>
+        {canKeepAllGeneral ? (
+          <div className="modal-actions" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
+            <button
+              type="button"
+              className="btn compact"
+              disabled={busy}
+              onClick={() => {
+                for (const group of pending.groups) {
+                  const general = writableLocations(group).find(
+                    (loc) => loc.agentId === "general",
+                  );
+                  if (general) {
+                    onChangeKeep(group.key, general.slotPath);
+                  }
+                }
+              }}
+            >
+              全部保留通用 Agent
+            </button>
+          </div>
+        ) : null}
+        <ul className="dedupe-keep-list">
+          {pending.groups.map((group) => {
+            const options = writableLocations(group);
+            const selected =
+              pending.keepBySkill[group.key] ?? options[0]?.slotPath ?? "";
+            return (
+              <li key={group.key} className="dedupe-keep-item">
+                <div className="dedupe-keep-name">{group.key}</div>
+                <div className="dedupe-keep-options" role="radiogroup" aria-label={`保留 ${group.key}`}>
+                  {options.map((loc) => (
+                    <label key={loc.slotPath} className="dedupe-keep-option">
+                      <input
+                        type="radio"
+                        name={`keep-${group.key}`}
+                        checked={selected === loc.slotPath}
+                        disabled={busy}
+                        onChange={() => onChangeKeep(group.key, loc.slotPath)}
+                      />
+                      <span>
+                        {loc.agentDisplayName}
+                        {loc.agentId === "general" ? "（推荐）" : ""}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
         {pending.preview.remove.length > 0 ? (
           <ul className="delete-warnings">
             {pending.preview.remove.map((rem) => (
               <li key={`${rem.slotPath}|${rem.skillName}`}>
-                从槽位删除「{rem.skillName}」· {rem.slotPath}
+                将删除「{rem.skillName}」· {rem.slotPath}
               </li>
             ))}
           </ul>
@@ -139,7 +202,7 @@ export function DedupeConfirmDialog({
           <button
             type="button"
             className="btn primary"
-            disabled={busy}
+            disabled={busy || pending.preview.remove.length === 0}
             onClick={onConfirm}
           >
             {busy ? "清理中…" : "确认清理"}

@@ -47,7 +47,8 @@ use agenttools_core::{
     repair_skill_lock as core_repair_skill_lock,
     upgrade_skills as core_upgrade_skills,
     webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
-    DedupeCleanupPreview, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup, MachineProfile,
+    DedupeCleanupPreview, DedupeKeepChoice, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
+    MachineProfile,
     McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, PresetOffer,
     SkillDiffSides, SkillLockRepairResult, SkillPage, SkillPreview, SkillUpdateCheck,
     SkillUpgradeResult, SyncIdleState,
@@ -177,16 +178,22 @@ fn find_skill_duplicates() -> Result<Vec<DuplicateGroup>, String> {
 }
 
 #[tauri::command]
-fn preview_dedupe_cleanup(skill_names: Vec<String>) -> Result<DedupeCleanupPreview, String> {
-    core_preview_dedupe_cleanup(&open_paths()?, &skill_names).map_err(|e| e.to_string())
+fn preview_dedupe_cleanup(
+    skill_names: Vec<String>,
+    keep_choices: Option<Vec<DedupeKeepChoice>>,
+) -> Result<DedupeCleanupPreview, String> {
+    let choices = keep_choices.unwrap_or_default();
+    core_preview_dedupe_cleanup(&open_paths()?, &skill_names, &choices).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn cleanup_duplicates(
     state: State<'_, AppSyncState>,
     skill_names: Vec<String>,
+    keep_choices: Option<Vec<DedupeKeepChoice>>,
 ) -> Result<(), String> {
-    core_cleanup_duplicates(&open_paths()?, &skill_names).map_err(|e| e.to_string())?;
+    let choices = keep_choices.unwrap_or_default();
+    core_cleanup_duplicates(&open_paths()?, &skill_names, &choices).map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
 }

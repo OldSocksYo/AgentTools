@@ -149,9 +149,15 @@ export type DedupeRemoval = {
   skillName: string;
 };
 
+export type DedupeKeepChoice = {
+  skillName: string;
+  slotPath: string;
+};
+
 export type DedupeCleanupPreview = {
   skillNames: string[];
   keepSlots: string[];
+  keeps: DedupeKeepChoice[];
   remove: DedupeRemoval[];
   warnings: string[];
   deletePreviews: DeleteSkillsPreview[];
@@ -172,6 +178,8 @@ export type SkillUpgradeResult = {
 
 export type PendingDedupe = {
   skillNames: string[];
+  groups: DuplicateGroup[];
+  keepBySkill: Record<string, string>;
   preview: DedupeCleanupPreview;
 };
 
