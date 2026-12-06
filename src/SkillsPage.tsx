@@ -71,7 +71,7 @@ export default function SkillsPage({
   onProgress,
   focusSearchNonce = 0,
 }: {
-  onError: (message: string | null) => void;
+  onError: (message: string | null, tone?: "error" | "warn" | "info") => void;
   onProgress?: (label: string | null) => void;
   focusSearchNonce?: number;
 }) {
