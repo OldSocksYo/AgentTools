@@ -4,7 +4,8 @@ mod portable;
 mod webdav_backend;
 
 use agenttools_core::{
-    activation_focus_skills,     adopt_from_slot as core_adopt_from_slot, adopt_skills as core_adopt_skills,
+    activation_focus_skills, adopt_from_slot as core_adopt_from_slot,
+    adopt_skills as core_adopt_skills,
     adopt_mcp_from_client as core_adopt_mcp_from_client,
     apply_upgradable as core_apply_upgradable,
     check_skill_updates as core_check_skill_updates,
