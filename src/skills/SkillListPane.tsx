@@ -6,6 +6,7 @@ import {
   SCOPE_FILTER_OPTIONS,
   skillMatchesScopeFilter,
   sourceLabel,
+  sourceStatusChip,
   sourceTone,
   STATUS_FILTER_OPTIONS,
   useScopeChip,
@@ -548,6 +549,7 @@ function LibraryList({
             (id) => agents.find((agent) => agent.id === id)?.displayName ?? id,
           );
           const useScope = useScopeChip(row);
+          const statusChip = sourceStatusChip(row.summarySource);
           const primary =
             canInstall
               ? "安装"
@@ -606,10 +608,12 @@ function LibraryList({
               >
                 <span className="skill-row-main">
                   <span className="skill-name">{row.name}</span>
-                  <span className={`status-chip tone-${sourceTone(row.summarySource)}`}>
-                    <span className="status-dot" aria-hidden />
-                    {sourceLabel(row.summarySource)}
-                  </span>
+                  {statusChip ? (
+                    <span className={`status-chip tone-${statusChip.tone}`}>
+                      <span className="status-dot" aria-hidden />
+                      {statusChip.label}
+                    </span>
+                  ) : null}
                   {useScope ? (
                     <span
                       className={`status-chip tone-${useScope.tone}`}
@@ -778,6 +782,7 @@ function AgentSkillList({
               const showCheck = canSelect && (canTransfer || slot.writable);
               const missingLock = missingLockNames.has(skill.name);
               const useScope = skill.inLibrary ? useScopeChip(skill) : null;
+              const statusChip = sourceStatusChip(source);
               const primary = primaryActionLabel(source);
               const moreItems: RowMenuItem[] = [];
               if (missingLock) {
@@ -843,10 +848,12 @@ function AgentSkillList({
                   >
                     <span className="skill-row-main">
                       <span className="skill-name">{skill.name}</span>
-                      <span className={`status-chip tone-${sourceTone(source)}`}>
-                        <span className="status-dot" aria-hidden />
-                        {sourceLabel(source)}
-                      </span>
+                      {statusChip ? (
+                        <span className={`status-chip tone-${statusChip.tone}`}>
+                          <span className="status-dot" aria-hidden />
+                          {statusChip.label}
+                        </span>
+                      ) : null}
                       {useScope ? (
                         <span
                           className={`status-chip soft tone-${useScope.tone}`}

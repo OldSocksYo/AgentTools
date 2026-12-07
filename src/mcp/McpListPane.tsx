@@ -5,6 +5,7 @@ import {
   MCP_STATUS_FILTER_OPTIONS,
   primaryActionLabel,
   sourceLabel,
+  sourceStatusChip,
   sourceTone,
 } from "./labels";
 import McpBatchBar from "./McpBatchBar";
@@ -216,6 +217,7 @@ export default function McpListPane(props: Props) {
                       props.clients.find((client) => client.id === id)?.displayName ??
                       id,
                   );
+                  const statusChip = sourceStatusChip(row.summarySource);
                   const primary = canInstall ? "安装" : canDiff ? "差异" : null;
                   const moreItems: RowMenuItem[] = [
                     {
@@ -250,12 +252,14 @@ export default function McpListPane(props: Props) {
                       >
                         <span className="skill-row-main">
                           <span className="skill-name">{row.name}</span>
-                          <span
-                            className={`status-chip tone-${sourceTone(row.summarySource)}`}
-                          >
-                            <span className="status-dot" aria-hidden />
-                            {sourceLabel(row.summarySource)}
-                          </span>
+                          {statusChip ? (
+                            <span
+                              className={`status-chip tone-${statusChip.tone}`}
+                            >
+                              <span className="status-dot" aria-hidden />
+                              {statusChip.label}
+                            </span>
+                          ) : null}
                           {scope ? (
                             <span
                               className={`status-chip soft tone-${scope.tone}`}
@@ -404,6 +408,7 @@ function ClientServerList({
           selected?.entry.name === entry.name && selected.source === source;
         const canSelect = source !== "notInstalled";
         const showCheck = canSelect && (canTransfer || client.writable);
+        const statusChip = sourceStatusChip(source);
         const primary = primaryActionLabel(source);
         const moreItems: RowMenuItem[] = [];
         if (canTransfer) {
@@ -453,10 +458,12 @@ function ClientServerList({
             >
               <span className="skill-row-main">
                 <span className="skill-name">{entry.name}</span>
-                <span className={`status-chip tone-${sourceTone(source)}`}>
-                  <span className="status-dot" aria-hidden />
-                  {sourceLabel(source)}
-                </span>
+                {statusChip ? (
+                  <span className={`status-chip tone-${statusChip.tone}`}>
+                    <span className="status-dot" aria-hidden />
+                    {statusChip.label}
+                  </span>
+                ) : null}
               </span>
             </button>
             <div className="row-actions">

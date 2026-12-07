@@ -57,6 +57,19 @@ export function expectedScopeChip(
   };
 }
 
+/** List-row status chip. Hidden for the default "consistent" state. */
+export function sourceStatusChip(
+  source: string,
+): { label: string; tone: string } | null {
+  if (source === "consistent") {
+    return null;
+  }
+  return {
+    label: sourceLabel(source),
+    tone: sourceTone(source),
+  };
+}
+
 export function primaryActionLabel(source: string): string | null {
   switch (source) {
     case "notInstalled":
