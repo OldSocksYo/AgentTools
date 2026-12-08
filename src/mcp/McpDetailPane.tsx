@@ -1,3 +1,4 @@
+import TextDiffView from "../ui/TextDiffView";
 import { sourceLabel, sourceTone } from "./labels";
 import type {
   McpClientScan,
@@ -29,62 +30,69 @@ export default function McpDetailPane(props: Props) {
 function DetailBody(props: Props) {
   const { selected, libraryRow, viewMode } = props;
   const source = selected.source;
+  const clientView = viewMode === "client";
+  const canWrite = Boolean(props.selectedClient?.writable);
+
+  const showInstall = clientView && source === "notInstalled";
+  const showDiffActions = clientView && source === "modified";
+  const showHeaderActions = showInstall || showDiffActions;
 
   return (
     <div className="skill-detail">
       <header className="detail-head">
-        <h2 className="skills-heading">{selected.entry.name}</h2>
-        <span className={`status-chip tone-${sourceTone(source)}`}>
-          <span className="status-dot" aria-hidden />
-          {sourceLabel(source)}
-        </span>
+        <div className="detail-head-main">
+          <h2 className="skills-heading">{selected.entry.name}</h2>
+          <span className={`status-chip tone-${sourceTone(source)}`}>
+            <span className="status-dot" aria-hidden />
+            {sourceLabel(source)}
+          </span>
+        </div>
+        {showHeaderActions ? (
+          <div className="detail-head-actions">
+            {showInstall ? (
+              <button
+                type="button"
+                className="btn primary compact"
+                disabled={props.busy || !canWrite}
+                onClick={props.onInstall}
+              >
+                安装
+              </button>
+            ) : null}
+            {showDiffActions ? (
+              <>
+                <button
+                  type="button"
+                  className="btn primary compact"
+                  disabled={props.busy || !canWrite}
+                  onClick={props.onOverwrite}
+                >
+                  用库覆盖客户端
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary compact"
+                  disabled={props.busy}
+                  onClick={props.onAdopt}
+                >
+                  用客户端更新库
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
-      {viewMode === "client" && source === "notInstalled" ? (
-        <div className="skill-detail-block primary-actions">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={props.busy || !props.selectedClient?.writable}
-            onClick={props.onInstall}
-          >
-            安装
-          </button>
-        </div>
-      ) : null}
-
-      {viewMode === "client" && source === "modified" ? (
+      {showDiffActions ? (
         <div className="skill-detail-block skill-diff-block">
           <h3 className="skills-subheading">有改动</h3>
-          <div className="diff-actions">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={props.busy || !props.selectedClient?.writable}
-              onClick={props.onOverwrite}
-            >
-              用库覆盖客户端
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              disabled={props.busy}
-              onClick={props.onAdopt}
-            >
-              用客户端更新库
-            </button>
-          </div>
           {props.diff ? (
-            <div className="mcp-diff">
-              <div>
-                <h4 className="diff-panel-title">库</h4>
-                <pre className="mcp-json-preview">{props.diff.libraryText}</pre>
-              </div>
-              <div>
-                <h4 className="diff-panel-title">客户端</h4>
-                <pre className="mcp-json-preview">{props.diff.clientText}</pre>
-              </div>
-            </div>
+            <TextDiffView
+              leftLabel="库"
+              rightLabel="客户端"
+              leftText={props.diff.libraryText}
+              rightText={props.diff.clientText}
+            />
           ) : null}
         </div>
       ) : null}

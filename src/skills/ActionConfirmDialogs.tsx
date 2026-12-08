@@ -1,3 +1,4 @@
+import TextDiffView from "../ui/TextDiffView";
 import type {
   DuplicateGroup,
   PendingDedupe,
@@ -364,7 +365,7 @@ export function LockRepairConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="skill-lock-repair-title" className="modal-title">
-          处理缺锁
+          补全锁记录
         </h3>
         <p className="modal-lead">
           「{pending.agentLabel}」上有 {nameHint}：目录在、锁里没有。可靠做法只有两条，不要本机拼写假锁。
@@ -489,16 +490,12 @@ export function TransferOverwriteDialog({
                 </ul>
               )}
               {copyDiffSides ? (
-                <div className="diff-panels">
-                  <div className="diff-panel">
-                    <h4 className="diff-panel-title">来源</h4>
-                    <pre className="diff-panel-body">{copyDiffSides.libraryText}</pre>
-                  </div>
-                  <div className="diff-panel">
-                    <h4 className="diff-panel-title">目标</h4>
-                    <pre className="diff-panel-body">{copyDiffSides.slotText}</pre>
-                  </div>
-                </div>
+                <TextDiffView
+                  leftLabel="来源"
+                  rightLabel="目标"
+                  leftText={copyDiffSides.libraryText}
+                  rightText={copyDiffSides.slotText}
+                />
               ) : null}
             </>
           ) : null}

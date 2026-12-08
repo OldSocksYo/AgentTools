@@ -98,7 +98,7 @@ pub struct AgentScan {
     pub id: String,
     pub display_name: String,
     pub slots: Vec<SlotScan>,
-    /// e.g. "还会读取通用 Agent" for Cursor.
+    /// Reserved; kept unset so the UI does not imply a duplicate copy.
     pub also_reads_note: Option<String>,
     /// Missing lock entries scanned for this agent's primary slot only.
     pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
@@ -276,12 +276,8 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     let mut agents = Vec::new();
     for agent in &profile.agents {
         let also_reads_id = preset_by_id(&agent.id).and_then(|p| p.also_reads);
-        let also_reads_note = also_reads_id.map(|other_id| {
-            let other_name = preset_by_id(other_id)
-                .map(|p| p.display_name)
-                .unwrap_or(other_id);
-            format!("还会读取{other_name}")
-        });
+        // No user-facing "还会读取…" note: it reads like a duplicate copy.
+        let also_reads_note: Option<String> = None;
 
         let collision_names: HashSet<String> = match also_reads_id {
             Some(other_id) => {
@@ -1033,7 +1029,7 @@ mod tests {
         let page = scan_skills(&paths, home.path(), "").unwrap();
         let cursor = page.agents.iter().find(|a| a.id == "cursor").unwrap();
         let general = page.agents.iter().find(|a| a.id == "general").unwrap();
-        assert_eq!(cursor.also_reads_note.as_deref(), Some("还会读取通用 Agent"));
+        assert!(cursor.also_reads_note.is_none());
         assert!(general.also_reads_note.is_none());
 
         let cursor_skills: Vec<_> = cursor.slots[0]

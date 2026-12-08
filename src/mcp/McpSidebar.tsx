@@ -81,6 +81,7 @@ export default function McpSidebar({
                   >
                     <span className="side-nav-main">
                       <span className="side-nav-title">{client.displayName}</span>
+                      <span className="side-nav-count">{clientServerCount(client)}</span>
                     </span>
                     <span className="side-nav-meta">
                       {client.writable ? "可管理" : "只读"}
@@ -94,4 +95,12 @@ export default function McpSidebar({
       </nav>
     </aside>
   );
+}
+
+function clientServerCount(client: McpClientScan): number {
+  let total = 0;
+  for (const group of client.groups) {
+    total += group.servers.length;
+  }
+  return total;
 }

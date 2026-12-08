@@ -2,7 +2,6 @@ import { useMemo, type RefObject } from "react";
 import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
 import {
   expectedScopeChip,
-  MCP_STATUS_FILTER_OPTIONS,
   primaryActionLabel,
   sourceLabel,
   sourceStatusChip,
@@ -146,42 +145,52 @@ export default function McpListPane(props: Props) {
               placeholder="搜索 server 名"
               aria-label="搜索 server 名"
             />
-            <select
-              className="status-select"
-              value={props.statusFilter}
-              onChange={(event) =>
-                props.onStatusFilter(event.target.value as McpStatusFilter)
-              }
-              aria-label="状态筛选"
-            >
-              {MCP_STATUS_FILTER_OPTIONS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
           </div>
           {todoChips.length > 0 ? (
             <div className="todo-chip-row" aria-label="待办筛选">
-              {todoChips.map((chip) => {
-                const active = props.statusFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    className={
-                      active
-                        ? `todo-chip tone-${chip.tone} current`
-                        : `todo-chip tone-${chip.tone}`
-                    }
-                    onClick={() =>
-                      props.onStatusFilter(active ? "all" : chip.id)
-                    }
-                  >
-                    {chip.label} {chip.count}
-                  </button>
-                );
-              })}
+              <div className="todo-chip-filters">
+                {todoChips.map((chip) => {
+                  const active = props.statusFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      className={
+                        active
+                          ? `todo-chip tone-${chip.tone} current`
+                          : `todo-chip tone-${chip.tone}`
+                      }
+                      title={`筛选：${chip.label}`}
+                      onClick={() =>
+                        props.onStatusFilter(active ? "all" : chip.id)
+                      }
+                    >
+                      {chip.label} {chip.count}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+          {props.mode === "library" && props.clients.length > 0 ? (
+            <div className="matrix-legend" aria-label="各客户端状态图例">
+              <span className="matrix-legend-label">各客户端</span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-ok" aria-hidden />
+                一致
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-warn" aria-hidden />
+                有改动
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-miss" aria-hidden />
+                未安装
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-neutral" aria-hidden />
+                未出现
+              </span>
             </div>
           ) : null}
         </div>
@@ -248,6 +257,7 @@ export default function McpListPane(props: Props) {
                       <button
                         type="button"
                         className={selected ? "skill-row-btn selected" : "skill-row-btn"}
+                        title={scope?.title || undefined}
                         onClick={() => props.onOpen(row)}
                       >
                         <span className="skill-row-main">
@@ -258,14 +268,6 @@ export default function McpListPane(props: Props) {
                             >
                               <span className="status-dot" aria-hidden />
                               {statusChip.label}
-                            </span>
-                          ) : null}
-                          {scope ? (
-                            <span
-                              className={`status-chip soft tone-${scope.tone}`}
-                              title={scope.title}
-                            >
-                              {scope.label}
                             </span>
                           ) : null}
                         </span>

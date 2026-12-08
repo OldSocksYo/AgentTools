@@ -11,6 +11,7 @@ import McpLibraryInstallDialog from "./mcp/McpLibraryInstallDialog";
 import McpListPane from "./mcp/McpListPane";
 import McpSidebar from "./mcp/McpSidebar";
 import McpTransferTargetDialog from "./mcp/McpTransferTargetDialog";
+import { sourceLabel } from "./mcp/labels";
 import type {
   CopyMcpResult,
   DeleteMcpPreview,
@@ -460,6 +461,33 @@ export default function McpPage({
   }
 
   const drawerOpen = selected !== null;
+  const detailContextLabel =
+    view === "library"
+      ? "库"
+      : (selectedClient?.displayName ?? "客户端");
+  const detailStatusLabel = selected ? sourceLabel(selected.source) : "";
+
+  const dialogOpen = Boolean(
+    pendingTargetPick ||
+      pendingImportNames ||
+      pendingLibraryInstall ||
+      pendingLibraryExpected ||
+      pendingTransfer ||
+      pendingDelete,
+  );
+
+  useEffect(() => {
+    if (!drawerOpen || dialogOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeDrawer();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen, dialogOpen]);
 
   async function confirmMcpDelete() {
     await runBusy(async () => {
@@ -543,7 +571,7 @@ export default function McpPage({
   }
 
   return (
-    <div className="skills-page">
+    <div className={drawerOpen ? "skills-page with-detail" : "skills-page"}>
       <McpSidebar
         page={page}
         view={view}
@@ -776,69 +804,72 @@ export default function McpPage({
       ) : null}
 
       {drawerOpen && selected ? (
-        <div className="drawer-backdrop" role="presentation" onClick={closeDrawer}>
-          <aside
-            className="skills-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={selected.entry.name}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="drawer-header">
+        <aside
+          className="skills-detail-column"
+          role="complementary"
+          aria-label={selected.entry.name}
+        >
+          <div className="drawer-header">
+            <div className="drawer-heading">
+              <p className="drawer-crumb">
+                {detailContextLabel}
+                {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
+                <span className="drawer-crumb-hint">Esc 关闭</span>
+              </p>
               <h2 className="drawer-title">{selected.entry.name}</h2>
-              <button type="button" className="btn ghost compact" onClick={closeDrawer}>
-                关闭
-              </button>
             </div>
-            <McpDetailPane
-              viewMode={view === "library" ? "library" : "client"}
-              selected={selected}
-              libraryRow={libraryRow}
-              selectedClient={selectedClient}
-              busy={busy}
-              diff={diff}
-              onInstall={() =>
-                void runBusy(async () => {
-                  if (!selectedClient || !selected) {
-                    return;
-                  }
-                  await invoke("install_mcp", {
-                    clientId: selectedClient.id,
-                    serverName: selected.entry.name,
-                  });
-                  const next = await refresh(nameQuery);
-                  setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-                })
-              }
-              onOverwrite={() =>
-                void runBusy(async () => {
-                  if (!selectedClient || !selected) {
-                    return;
-                  }
-                  await invoke("overwrite_mcp_from_library", {
-                    clientId: selectedClient.id,
-                    serverName: selected.entry.name,
-                  });
-                  const next = await refresh(nameQuery);
-                  setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-                })
-              }
-              onAdopt={() =>
-                void runBusy(async () => {
-                  if (!selectedClient || !selected) {
-                    return;
-                  }
-                  await invoke("adopt_mcp_from_client", {
-                    clientId: selectedClient.id,
-                    serverName: selected.entry.name,
-                  });
-                  const next = await refresh(nameQuery);
-                  setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-                })
-              }
-            />
-          </aside>
-        </div>
+            <button type="button" className="btn ghost compact" onClick={closeDrawer}>
+              关闭
+            </button>
+          </div>
+          <McpDetailPane
+            viewMode={view === "library" ? "library" : "client"}
+            selected={selected}
+            libraryRow={libraryRow}
+            selectedClient={selectedClient}
+            busy={busy}
+            diff={diff}
+            onInstall={() =>
+              void runBusy(async () => {
+                if (!selectedClient || !selected) {
+                  return;
+                }
+                await invoke("install_mcp", {
+                  clientId: selectedClient.id,
+                  serverName: selected.entry.name,
+                });
+                const next = await refresh(nameQuery);
+                setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+              })
+            }
+            onOverwrite={() =>
+              void runBusy(async () => {
+                if (!selectedClient || !selected) {
+                  return;
+                }
+                await invoke("overwrite_mcp_from_library", {
+                  clientId: selectedClient.id,
+                  serverName: selected.entry.name,
+                });
+                const next = await refresh(nameQuery);
+                setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+              })
+            }
+            onAdopt={() =>
+              void runBusy(async () => {
+                if (!selectedClient || !selected) {
+                  return;
+                }
+                await invoke("adopt_mcp_from_client", {
+                  clientId: selectedClient.id,
+                  serverName: selected.entry.name,
+                });
+                const next = await refresh(nameQuery);
+                setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+              })
+            }
+          />
+        </aside>
       ) : null}
     </div>
   );

@@ -30,10 +30,10 @@ export default function ImportAllLocalDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="import-all-local-title" className="modal-title">
-          一键收入库
+          收入库（全部未入库）
         </h3>
         <p className="modal-lead">
-          将各 Agent（含通用）槽位上、库里还没有的 skill 写入技能库；库中已有的同名项会跳过，不会覆盖。
+          把各 Agent（含通用）槽位上、只在本机还没有进库的 skill 写入技能库；库中已有的同名项会跳过，不会覆盖。
         </p>
         <p className="hint">
           待收入 {preview.toImport.length} 个

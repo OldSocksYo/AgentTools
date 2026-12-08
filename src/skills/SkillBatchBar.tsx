@@ -8,10 +8,6 @@ type Props = {
   onCopy?: () => void;
   onMigrate?: () => void;
   onDelete?: () => void;
-  canDedupe?: boolean;
-  onDedupe?: () => void;
-  canCheckUpdates?: boolean;
-  onCheckUpdates?: () => void;
   canUpgrade?: boolean;
   onUpgrade?: () => void;
   /** Upgradable items in current view even when nothing is checked. */
@@ -31,10 +27,6 @@ export default function SkillBatchBar({
   onCopy,
   onMigrate,
   onDelete,
-  canDedupe = false,
-  onDedupe,
-  canCheckUpdates = false,
-  onCheckUpdates,
   canUpgrade = false,
   onUpgrade,
   upgradableCount = 0,
@@ -46,13 +38,7 @@ export default function SkillBatchBar({
     upgradableCount > 0 && !canUpgrade && typeof onUpgradeAll === "function";
   const hasSelectionActions =
     checkedCount >= 1 &&
-    (writable ||
-      canTransfer ||
-      canImport ||
-      canDedupe ||
-      canCheckUpdates ||
-      canUpgrade ||
-      canInstall);
+    (writable || canTransfer || canImport || canUpgrade || canInstall);
 
   if (!hasSelectionActions && !showUpgradeAll) {
     return null;
@@ -104,21 +90,6 @@ export default function SkillBatchBar({
             迁移
           </button>
         </>
-      ) : null}
-      {canDedupe && onDedupe ? (
-        <button type="button" className="btn secondary" disabled={busy} onClick={onDedupe}>
-          去重清理
-        </button>
-      ) : null}
-      {canCheckUpdates && onCheckUpdates ? (
-        <button
-          type="button"
-          className="btn secondary"
-          disabled={busy}
-          onClick={onCheckUpdates}
-        >
-          检查更新
-        </button>
       ) : null}
       {writable && checkedCount >= 1 && onDelete ? (
         <button type="button" className="btn danger" disabled={busy} onClick={onDelete}>

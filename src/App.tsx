@@ -328,24 +328,34 @@ export default function App() {
           </button>
         </nav>
         <div className="topbar-sync">
-          {manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl) ? (
+          {manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl) && !syncing ? (
             <button
               type="button"
               className="btn secondary compact"
-              disabled={syncing}
               onClick={() => void syncNow()}
             >
-              {syncing ? "同步中" : "同步"}
+              同步
             </button>
           ) : null}
-          <span
-            className={`status-pill tone-${syncTone}`}
-            title="同步状态"
-            role="status"
+          <button
+            type="button"
+            className={`status-pill tone-${syncTone}${syncing ? " syncing" : ""}`}
+            title={syncing ? "正在同步" : "同步状态 · 打开设置"}
+            aria-label={syncing ? `同步中：${syncStatus}` : `同步状态：${syncStatus}，打开设置`}
+            onClick={() => {
+              if (showSyncSettings) {
+                void noteStamp();
+              }
+              setShowSyncSettings(true);
+            }}
           >
-            <span className="status-dot" aria-hidden />
-            {syncStatus}
-          </span>
+            {syncing ? (
+              <span className="status-pill-spinner" aria-hidden />
+            ) : (
+              <span className="status-dot" aria-hidden />
+            )}
+            {syncing ? "同步中" : syncStatus}
+          </button>
           <button
             type="button"
             className={
@@ -406,6 +416,10 @@ export default function App() {
             onListsChanged={() => void noteStamp()}
             onError={reportError}
             onGitRemoteChange={setGitRemoteUrl}
+            onClose={() => {
+              void noteStamp();
+              setShowSyncSettings(false);
+            }}
           />
         </main>
       ) : null}

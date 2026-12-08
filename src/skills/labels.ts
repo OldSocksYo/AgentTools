@@ -90,7 +90,7 @@ export function expectedScopeChip(
       tone: "scope-general",
       title: others.length
         ? `安装目标含通用 Agent；另：${others.join("、")}`
-        : "安装目标：通用 Agent（还会读取通用的 Agent 会看到这份）",
+        : "安装目标：通用 Agent",
     };
   }
   const names = expectedIds.map(resolveName);

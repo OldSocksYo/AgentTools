@@ -81,10 +81,8 @@ export default function SkillSidebar({
                   >
                     <span className="side-nav-main">
                       <span className="side-nav-title">{agent.displayName}</span>
+                      <span className="side-nav-count">{agentSkillCount(agent)}</span>
                     </span>
-                    {agent.alsoReadsNote ? (
-                      <span className="side-nav-meta">{agent.alsoReadsNote}</span>
-                    ) : null}
                   </button>
                   {agent.slots.length > 1 ? (
                     <ul className="slot-list">
@@ -100,8 +98,15 @@ export default function SkillSidebar({
                             onClick={() => onSelectAgent(agent, slot.path)}
                             title={slot.path}
                           >
-                            {shortPath(slot.path)}
-                            {slot.writable ? "" : " · 只读"}
+                            <span className="side-nav-main">
+                              <span>
+                                {shortPath(slot.path)}
+                                {slot.writable ? "" : " · 只读"}
+                              </span>
+                              <span className="side-nav-count">
+                                {slotSkillCount(slot)}
+                              </span>
+                            </span>
                           </button>
                         </li>
                       ))}
@@ -123,4 +128,26 @@ function shortPath(path: string): string {
     return path;
   }
   return `…/${parts.slice(-2).join("/")}`;
+}
+
+function slotSkillCount(slot: { groups: { skills: { name: string }[] }[] }): number {
+  let total = 0;
+  for (const group of slot.groups) {
+    total += group.skills.length;
+  }
+  return total;
+}
+
+function agentSkillCount(agent: {
+  slots: { groups: { skills: { name: string }[] }[] }[];
+}): number {
+  const names = new Set<string>();
+  for (const slot of agent.slots) {
+    for (const group of slot.groups) {
+      for (const skill of group.skills) {
+        names.add(skill.name);
+      }
+    }
+  }
+  return names.size;
 }

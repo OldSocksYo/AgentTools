@@ -17,6 +17,7 @@ import {
   TransferOverwriteDialog,
   UpgradeAdoptDialog,
 } from "./skills/ActionConfirmDialogs";
+import { sourceLabel } from "./skills/labels";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
 import ImportAllLocalDialog from "./skills/ImportAllLocalDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
@@ -1051,10 +1052,6 @@ export default function SkillsPage({
     return null;
   }
 
-  const checkedExternalOrUpgradable = checkedNames.filter((name) => {
-    const source = sourceOfChecked(name);
-    return source === "external" || source === "upgradable";
-  });
   const checkedUpgradable = checkedNames.filter(
     (name) => sourceOfChecked(name) === "upgradable",
   );
@@ -1124,7 +1121,7 @@ export default function SkillsPage({
   }
 
   async function confirmImportAllLocal() {
-    if (!pendingImportAll || !beginBusy("正在一键收入库…")) {
+    if (!pendingImportAll || !beginBusy("正在收入库…")) {
       return;
     }
     try {
@@ -1504,9 +1501,44 @@ export default function SkillsPage({
   }
 
   const drawerOpen = selectedSkill !== null;
+  const detailContextLabel =
+    view === "library"
+      ? "库"
+      : (page?.agents.find((agent) => agent.id === selectedSkill?.agentId)
+          ?.displayName ?? "Agent");
+  const detailStatusLabel = selectedSkill
+    ? sourceLabel(selectedSkill.source)
+    : "";
+
+  const dialogOpen = Boolean(
+    pendingTargetPick ||
+      pendingImportNames ||
+      pendingImportAll ||
+      pendingLibraryInstallNames ||
+      pendingLibraryExpected ||
+      pendingLibraryMeta ||
+      pendingTransfer ||
+      pendingDelete ||
+      pendingDedupe ||
+      pendingUpgradeAdopt ||
+      pendingLockRepair,
+  );
+
+  useEffect(() => {
+    if (!drawerOpen || dialogOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeDrawer();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen, dialogOpen]);
 
   return (
-    <div className="skills-page">
+    <div className={drawerOpen ? "skills-page with-detail" : "skills-page"}>
       <SkillSidebar
         page={page}
         view={view}
@@ -1557,7 +1589,6 @@ export default function SkillsPage({
       ) : (
         <SkillListPane
           mode="agent"
-          agent={selectedAgent}
           slot={selectedSlot}
           groups={selectedSlot?.groups ?? []}
           selectedSkill={selectedSkill}
@@ -1582,8 +1613,6 @@ export default function SkillsPage({
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
           duplicateNames={duplicateNames}
-          canDedupe={checkedDuplicates.length > 0}
-          onDedupe={() => void beginDedupe()}
           duplicateCount={duplicateNames.size}
           onDedupeAll={() => void beginDedupe([...duplicateNames])}
           onCheckAllUpdates={() => void runCheckUpdates()}
@@ -1591,8 +1620,6 @@ export default function SkillsPage({
           onRepairLock={() => void runRepairLock()}
           missingLockNames={missingLockNames}
           onRepairLockNames={(names) => void runRepairLock(names)}
-          canCheckUpdates={checkedExternalOrUpgradable.length > 0}
-          onCheckUpdates={() => void runCheckUpdates(checkedNames)}
           canUpgrade={checkedUpgradable.length > 0}
           onUpgrade={() => void runUpgrade(checkedUpgradable)}
           upgradableNames={slotUpgradableNames}
@@ -1780,43 +1807,46 @@ export default function SkillsPage({
       ) : null}
 
       {drawerOpen && selectedSkill ? (
-        <div className="drawer-backdrop" role="presentation" onClick={closeDrawer}>
-          <aside
-            className="skills-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={selectedSkill.skill.name}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="drawer-header">
+        <aside
+          className="skills-detail-column"
+          role="complementary"
+          aria-label={selectedSkill.skill.name}
+        >
+          <div className="drawer-header">
+            <div className="drawer-heading">
+              <p className="drawer-crumb">
+                {detailContextLabel}
+                {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
+                <span className="drawer-crumb-hint">Esc 关闭</span>
+              </p>
               <h2 className="drawer-title">{selectedSkill.skill.name}</h2>
-              <button type="button" className="btn ghost compact" onClick={closeDrawer}>
-                关闭
-              </button>
             </div>
-            <SkillDetailPane
-              viewMode={view === "library" ? "library" : "agent"}
-              selectedSkill={selectedSkill}
-              selectedSlot={selectedSlot}
-              preview={preview}
-              previewLoading={previewLoading}
-              previewError={previewError}
-              busy={busy}
-              diffFiles={diffFiles}
-              selectedDiffPath={selectedDiffPath}
-              diffSides={diffSides}
-              onOpenDiffFile={(path) => void openDiffFile(path)}
-              onInstall={() => void installSelected()}
-              onOverwrite={() => void overwriteSelected()}
-              onAdopt={() => void adoptSelected()}
-              onUpgrade={() => {
-                void runUpgrade([selectedSkill.skill.name]);
-              }}
-              cliWarnings={cliWarnings}
-              cliMessage={cliMessage}
-            />
-          </aside>
-        </div>
+            <button type="button" className="btn ghost compact" onClick={closeDrawer}>
+              关闭
+            </button>
+          </div>
+          <SkillDetailPane
+            viewMode={view === "library" ? "library" : "agent"}
+            selectedSkill={selectedSkill}
+            selectedSlot={selectedSlot}
+            preview={preview}
+            previewLoading={previewLoading}
+            previewError={previewError}
+            busy={busy}
+            diffFiles={diffFiles}
+            selectedDiffPath={selectedDiffPath}
+            diffSides={diffSides}
+            onOpenDiffFile={(path) => void openDiffFile(path)}
+            onInstall={() => void installSelected()}
+            onOverwrite={() => void overwriteSelected()}
+            onAdopt={() => void adoptSelected()}
+            onUpgrade={() => {
+              void runUpgrade([selectedSkill.skill.name]);
+            }}
+            cliWarnings={cliWarnings}
+            cliMessage={cliMessage}
+          />
+        </aside>
       ) : null}
     </div>
   );

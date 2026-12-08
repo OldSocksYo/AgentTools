@@ -1,3 +1,4 @@
+import TextDiffView from "../ui/TextDiffView";
 import { sourceLabel, sourceTone } from "./labels";
 import SkillPreview from "./SkillPreview";
 import type {
@@ -37,70 +38,73 @@ export default function SkillDetailPane(props: Props) {
 
 function SkillDetailBody(props: Props) {
   const { selectedSkill } = props;
+  const source = selectedSkill.source;
+  const agentView = props.viewMode === "agent";
+  const canWriteSlot = Boolean(props.selectedSlot?.writable);
+
+  const showInstall = agentView && source === "notInstalled" && canWriteSlot;
+  const showUpgrade = agentView && source === "upgradable";
+  const showDiffActions = agentView && source === "modified";
+  const showHeaderActions = showInstall || showUpgrade || showDiffActions;
 
   return (
     <div className="skill-detail">
       <header className="detail-head">
-        <h2 className="skills-heading">{selectedSkill.skill.name}</h2>
-        <span className={`status-chip tone-${sourceTone(selectedSkill.source)}`}>
-          <span className="status-dot" aria-hidden />
-          {sourceLabel(selectedSkill.source)}
-        </span>
+        <div className="detail-head-main">
+          <h2 className="skills-heading">{selectedSkill.skill.name}</h2>
+          <span className={`status-chip tone-${sourceTone(source)}`}>
+            <span className="status-dot" aria-hidden />
+            {sourceLabel(source)}
+          </span>
+        </div>
+        {showHeaderActions ? (
+          <div className="detail-head-actions">
+            {showInstall ? (
+              <button
+                type="button"
+                className="btn primary compact"
+                disabled={props.busy}
+                onClick={props.onInstall}
+              >
+                安装到当前槽位
+              </button>
+            ) : null}
+            {showUpgrade ? (
+              <button
+                type="button"
+                className="btn primary compact"
+                disabled={props.busy}
+                title="上游有新版本时执行 npx skills update，不会用库覆盖槽位"
+                onClick={props.onUpgrade}
+              >
+                升级
+              </button>
+            ) : null}
+            {showDiffActions ? (
+              <>
+                <button
+                  type="button"
+                  className="btn primary compact"
+                  disabled={props.busy || !canWriteSlot}
+                  onClick={props.onOverwrite}
+                >
+                  用库覆盖槽位
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary compact"
+                  disabled={props.busy}
+                  onClick={props.onAdopt}
+                >
+                  用槽位更新库
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
-      <SkillPreview
-        preview={props.preview}
-        loading={props.previewLoading}
-        error={props.previewError}
-      />
-
-      {props.viewMode === "agent" &&
-      selectedSkill.source === "notInstalled" &&
-      props.selectedSlot?.writable ? (
-        <div className="skill-detail-block primary-actions">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={props.busy}
-            onClick={props.onInstall}
-          >
-            安装到当前槽位
-          </button>
-        </div>
-      ) : null}
-
-      {props.viewMode === "agent" && selectedSkill.source === "upgradable" ? (
-        <div className="skill-detail-block primary-actions">
-          <p className="hint">
-            可升级表示上游有新版本；动作为 <code>npx skills update</code>
-            ，不是用库覆盖槽位。
-          </p>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={props.busy}
-            onClick={props.onUpgrade}
-          >
-            升级
-          </button>
-        </div>
-      ) : null}
-
-      {props.cliWarnings.length > 0 || props.cliMessage ? (
-        <div className="skill-detail-block">
-          <h3 className="skills-subheading">CLI 输出</h3>
-          {props.cliWarnings.length > 0 ? (
-            <ul className="cli-warnings">
-              {props.cliWarnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          ) : null}
-          {props.cliMessage ? <pre className="cli-output">{props.cliMessage}</pre> : null}
-        </div>
-      ) : null}
-
-      {props.viewMode === "agent" && selectedSkill.source === "modified" ? (
+      {showDiffActions ? (
         <div className="skill-detail-block skill-diff-block">
           <h3 className="skills-subheading">有改动的文件</h3>
           {props.diffFiles.length === 0 ? (
@@ -125,35 +129,33 @@ function SkillDetailBody(props: Props) {
             </ul>
           )}
           {props.diffSides ? (
-            <div className="diff-panels">
-              <div className="diff-panel">
-                <h4 className="diff-panel-title">库</h4>
-                <pre className="diff-panel-body">{props.diffSides.libraryText}</pre>
-              </div>
-              <div className="diff-panel">
-                <h4 className="diff-panel-title">槽位</h4>
-                <pre className="diff-panel-body">{props.diffSides.slotText}</pre>
-              </div>
-            </div>
+            <TextDiffView
+              leftLabel="库"
+              rightLabel="槽位"
+              leftText={props.diffSides.libraryText}
+              rightText={props.diffSides.slotText}
+            />
           ) : null}
-          <div className="diff-actions">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={props.busy || !props.selectedSlot?.writable}
-              onClick={props.onOverwrite}
-            >
-              用库覆盖槽位
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              disabled={props.busy}
-              onClick={props.onAdopt}
-            >
-              用槽位更新库
-            </button>
-          </div>
+        </div>
+      ) : null}
+
+      <SkillPreview
+        preview={props.preview}
+        loading={props.previewLoading}
+        error={props.previewError}
+      />
+
+      {props.cliWarnings.length > 0 || props.cliMessage ? (
+        <div className="skill-detail-block">
+          <h3 className="skills-subheading">CLI 输出</h3>
+          {props.cliWarnings.length > 0 ? (
+            <ul className="cli-warnings">
+              {props.cliWarnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          ) : null}
+          {props.cliMessage ? <pre className="cli-output">{props.cliMessage}</pre> : null}
         </div>
       ) : null}
     </div>

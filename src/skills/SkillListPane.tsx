@@ -8,7 +8,6 @@ import {
   sourceLabel,
   sourceStatusChip,
   sourceTone,
-  STATUS_FILTER_OPTIONS,
   useScopeChip,
 } from "./labels";
 import { writableNotInstalledSlots } from "./library";
@@ -46,7 +45,6 @@ type LibraryProps = {
 
 type AgentProps = {
   mode: "agent";
-  agent: AgentScan | null;
   slot: SlotScan | null;
   groups: SkillGroup[];
   selectedSkill: SelectedSkill | null;
@@ -62,8 +60,6 @@ type AgentProps = {
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
   duplicateNames: Set<string>;
-  canDedupe: boolean;
-  onDedupe: () => void;
   duplicateCount: number;
   onDedupeAll: () => void;
   onCheckAllUpdates: () => void;
@@ -72,8 +68,6 @@ type AgentProps = {
   missingLockNames: Set<string>;
   onRepairLockNames: (names: string[]) => void;
   onToggleAllChecked: (names: string[], checked: boolean) => void;
-  canCheckUpdates: boolean;
-  onCheckUpdates: () => void;
   canUpgrade: boolean;
   onUpgrade: () => void;
   upgradableNames: string[];
@@ -234,7 +228,7 @@ export default function SkillListPane(props: Props) {
   const maintenanceItems: RowMenuItem[] = [];
   maintenanceItems.push({
     id: "import-all",
-    label: "一键收入库",
+    label: "收入库（全部未入库）",
     onSelect: props.onImportAllLocal,
     disabled: props.busy,
   });
@@ -250,12 +244,15 @@ export default function SkillListPane(props: Props) {
     if (props.canRepairLock) {
       maintenanceItems.push({
         id: "repair-lock",
-        label: `处理缺锁${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
+        label: `补全锁记录${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
         onSelect: props.onRepairLock,
         disabled: props.busy,
       });
     }
   }
+
+  const showMatrixLegend =
+    props.mode === "library" && props.agents.length > 0;
 
   return (
     <section className="skills-list-pane">
@@ -279,20 +276,6 @@ export default function SkillListPane(props: Props) {
               placeholder="搜索 skill 名"
               aria-label="搜索 skill 名"
             />
-            <select
-              className="status-select"
-              value={props.statusFilter}
-              onChange={(event) =>
-                props.onStatusFilter(event.target.value as StatusFilter)
-              }
-              aria-label="状态筛选"
-            >
-              {STATUS_FILTER_OPTIONS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
             <select
               className="status-select"
               value={props.scopeFilter}
@@ -360,9 +343,35 @@ export default function SkillListPane(props: Props) {
                   title="这些 skill 像是工具装的，但锁文件里没有记录。可合并对端锁，或用 CLI 按名安装。"
                   onClick={props.onRepairLock}
                 >
-                  处理缺锁 {missingLockCount}
+                  补全锁记录 {missingLockCount}
                 </button>
               ) : null}
+            </div>
+          ) : null}
+
+          {showMatrixLegend ? (
+            <div className="matrix-legend" aria-label="各 Agent 状态图例">
+              <span className="matrix-legend-label">各 Agent</span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-ok" aria-hidden />
+                一致
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-warn" aria-hidden />
+                有改动
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-miss" aria-hidden />
+                未安装
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-upgrade" aria-hidden />
+                可升级
+              </span>
+              <span className="matrix-legend-item">
+                <span className="matrix-dot tone-neutral" aria-hidden />
+                未出现
+              </span>
             </div>
           ) : null}
         </div>
@@ -400,7 +409,6 @@ export default function SkillListPane(props: Props) {
         ) : props.slot ? (
           <AgentSkillList
             key={props.slot.path}
-            agent={props.agent}
             slot={props.slot}
             groups={props.groups}
             filter={props.statusFilter}
@@ -444,10 +452,6 @@ export default function SkillListPane(props: Props) {
           onCopy={() => props.onCopyNames(checkedNames)}
           onMigrate={() => props.onMigrateNames(checkedNames)}
           onDelete={() => props.onDeleteNames(checkedNames)}
-          canDedupe={props.canDedupe}
-          onDedupe={props.onDedupe}
-          canCheckUpdates={props.canCheckUpdates}
-          onCheckUpdates={props.onCheckUpdates}
           canUpgrade={props.canUpgrade}
           onUpgrade={props.onUpgrade}
           upgradableCount={props.upgradableNames.length}
@@ -550,6 +554,9 @@ function LibraryList({
           );
           const useScope = useScopeChip(row);
           const statusChip = sourceStatusChip(row.summarySource);
+          const rowMetaTitle = [useScope?.title, scope?.title]
+            .filter(Boolean)
+            .join(" · ");
           const primary =
             canInstall
               ? "安装"
@@ -604,6 +611,7 @@ function LibraryList({
               <button
                 type="button"
                 className={active ? "skill-row-btn selected" : "skill-row-btn"}
+                title={rowMetaTitle || undefined}
                 onClick={() => onOpen(row)}
               >
                 <span className="skill-row-main">
@@ -614,27 +622,15 @@ function LibraryList({
                       {statusChip.label}
                     </span>
                   ) : null}
-                  {useScope ? (
-                    <span
-                      className={`status-chip tone-${useScope.tone}`}
-                      title={useScope.title}
-                    >
-                      {useScope.label}
-                    </span>
-                  ) : null}
-                  {scope ? (
-                    <span
-                      className={`status-chip soft tone-${scope.tone}`}
-                      title={scope.title}
-                    >
-                      {scope.label}
-                    </span>
-                  ) : null}
                   {duplicateNames.has(row.name) ? (
-                    <span className="status-chip tone-warn">重复</span>
+                    <span className="row-mark" title="重复">
+                      重复
+                    </span>
                   ) : null}
                   {row.alsoReadCollision ? (
-                    <span className="collision-mark">同名也会被读取</span>
+                    <span className="row-mark" title="同名冲突">
+                      冲突
+                    </span>
                   ) : null}
                 </span>
                 <span className="status-matrix" aria-label="各 Agent 状态">
@@ -691,7 +687,6 @@ function LibraryList({
 }
 
 function AgentSkillList({
-  agent,
   slot,
   groups,
   filter,
@@ -712,7 +707,6 @@ function AgentSkillList({
   onRepairLockName,
   onUpgradeNames,
 }: {
-  agent: AgentScan | null;
   slot: SlotScan;
   groups: SkillGroup[];
   filter: StatusFilter;
@@ -749,7 +743,6 @@ function AgentSkillList({
 
   return (
     <>
-      {agent?.alsoReadsNote ? <p className="also-reads">{agent.alsoReadsNote}</p> : null}
       {rows.length === 0 ? (
         <p className="empty">
           {groups.every((g) => g.skills.length === 0)
@@ -788,7 +781,7 @@ function AgentSkillList({
               if (missingLock) {
                 moreItems.push({
                   id: "repair",
-                  label: "处理缺锁",
+                  label: "补全锁记录",
                   onSelect: () => onRepairLockName(skill.name),
                   disabled: busy,
                 });
@@ -844,6 +837,7 @@ function AgentSkillList({
                   <button
                     type="button"
                     className={active ? "skill-row-btn selected" : "skill-row-btn"}
+                    title={useScope?.title || undefined}
                     onClick={() => onOpenSkill(skill, source)}
                   >
                     <span className="skill-row-main">
@@ -854,27 +848,23 @@ function AgentSkillList({
                           {statusChip.label}
                         </span>
                       ) : null}
-                      {useScope ? (
-                        <span
-                          className={`status-chip soft tone-${useScope.tone}`}
-                          title={useScope.title}
-                        >
-                          {useScope.label}
-                        </span>
-                      ) : null}
                       {missingLock ? (
                         <span
-                          className="status-chip tone-warn"
+                          className="row-mark"
                           title="像是工具装的，但锁文件里没有记录"
                         >
-                          锁缺失
+                          缺锁
                         </span>
                       ) : null}
                       {duplicateNames.has(skill.name) ? (
-                        <span className="status-chip tone-warn">重复</span>
+                        <span className="row-mark" title="重复">
+                          重复
+                        </span>
                       ) : null}
                       {skill.alsoReadCollision ? (
-                        <span className="collision-mark">同名也会被读取</span>
+                        <span className="row-mark" title="同名冲突">
+                          冲突
+                        </span>
                       ) : null}
                     </span>
                   </button>

@@ -38,6 +38,7 @@ type Props = {
   ) => void;
   onError: (message: string | null) => void;
   onGitRemoteChange: (url: string) => void;
+  onClose: () => void;
 };
 
 /** Turn a keydown into a stable accelerator string (e.g. Ctrl+Shift+P). */
@@ -142,6 +143,7 @@ export default function SyncSettings({
   onStatusChange,
   onError,
   onGitRemoteChange,
+  onClose,
 }: Props) {
   const [mode, setMode] = useState<SyncMode>("off");
   const [loading, setLoading] = useState(true);
@@ -337,10 +339,17 @@ export default function SyncSettings({
 
   return (
     <section className="sync-settings" aria-label="设置">
-      <h2 className="sync-settings-title">设置</h2>
-      <p className="sync-settings-lead settings-toggle-hint">
-        再点一次顶栏「设置」即可返回。
-      </p>
+      <div className="sync-settings-head">
+        <div>
+          <h2 className="sync-settings-title">设置</h2>
+          <p className="sync-settings-lead settings-toggle-hint">
+            本机档案、同步与 Agent / 客户端登记。
+          </p>
+        </div>
+        <button type="button" className="btn secondary" onClick={onClose}>
+          返回工作台
+        </button>
+      </div>
       {loading ? (
         <p className="empty">读取中…</p>
       ) : (
