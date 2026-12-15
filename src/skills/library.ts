@@ -101,6 +101,7 @@ export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
           if (!row) {
             row = {
               name: skill.name,
+              description: skill.description || undefined,
               expectedAgents: skill.expectedAgents,
               expectedMachines: skill.expectedMachines,
               alsoReadCollision: skill.alsoReadCollision,
@@ -113,6 +114,9 @@ export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
             };
             byName.set(skill.name, row);
           } else {
+            if (!row.description && skill.description) {
+              row.description = skill.description;
+            }
             row.expectedAgents = skill.expectedAgents;
             row.expectedMachines = skill.expectedMachines;
             row.alsoReadCollision = row.alsoReadCollision || skill.alsoReadCollision;
@@ -142,6 +146,7 @@ export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
 export function libraryEntryAsSkill(row: LibrarySkillRow): SkillEntry {
   return {
     name: row.name,
+    description: row.description || "",
     alsoReadCollision: row.alsoReadCollision,
     inLibrary: true,
     expectedAgents: row.expectedAgents,

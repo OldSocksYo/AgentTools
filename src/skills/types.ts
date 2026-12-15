@@ -2,6 +2,7 @@ export type SkillScope = "global" | "project" | "temp";
 
 export type SkillEntry = {
   name: string;
+  description?: string;
   alsoReadCollision: boolean;
   inLibrary: boolean;
   expectedAgents: string[];
@@ -235,6 +236,7 @@ export type ImportAllLocalResult = {
 
 export type LibrarySkillRow = {
   name: string;
+  description?: string;
   expectedAgents: string[];
   expectedMachines: string[];
   alsoReadCollision: boolean;

@@ -133,6 +133,8 @@ pub struct SkillEntry {
     pub scope_project: String,
     pub scope_note: String,
     pub scope_expires: String,
+    /// One-line `description` from SKILL.md frontmatter. Empty when absent.
+    pub description: String,
 }
 
 
@@ -241,7 +243,7 @@ fn generate_custom_agent_id() -> String {
     format!("custom-{nanos}-{pid}")
 }
 
-/// Read-only scan of registered slots. Optional `name_query` filters skill names
+/// Read-only scan of registered slots. Optional `name_query` filters skill names and descriptions
 /// (case-insensitive substring). Does not create, modify, or delete slot files.
 pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<SkillPage, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
@@ -311,6 +313,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
             let scanned = scan_slot(
                 Path::new(&slot.path),
                 home,
+                library,
                 &query,
                 &collision_names,
                 &agent.id,
@@ -359,7 +362,7 @@ pub fn primary_slot_path(paths: &OpenPaths, agent_id: &str) -> Result<std::path:
         .find(|a| a.id == agent_id)
         .ok_or_else(|| OpenError::Skill(format!("未登记 Agent「{agent_id}」")))?;
     let slot = agent.slots.first().ok_or_else(|| {
-        OpenError::Skill(format!("Agent「{agent_id}」没有技能槽位"))
+        OpenError::Skill(format!("Agent「{agent_id}」没有技能目录"))
     })?;
     Ok(std::path::PathBuf::from(&slot.path))
 }
@@ -429,9 +432,38 @@ fn apply_skill_meta(entry: &mut SkillEntry, meta_rows: &[crate::skill::SkillMeta
     entry.scope_expires = meta.expires;
 }
 
+/// First `description:` line inside SKILL.md YAML frontmatter.
+/// shortcut: only a single-line value; folded YAML (`>` / `|`) stays empty.
+fn skill_blurb(dir: &Path) -> String {
+    let Ok(text) = fs::read_to_string(dir.join("SKILL.md")) else {
+        return String::new();
+    };
+    let text = text.trim_start_matches('\u{feff}');
+    let Some(rest) = text.strip_prefix("---") else {
+        return String::new();
+    };
+    let rest = rest.trim_start_matches(['\r', '\n']);
+    let Some(end) = rest.find("\n---") else {
+        return String::new();
+    };
+    for line in rest[..end].lines() {
+        let line = line.trim();
+        let Some(value) = line.strip_prefix("description:") else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"').trim_matches('\'');
+        if value.is_empty() || value == ">" || value == "|" || value == ">-" || value == "|-" {
+            return String::new();
+        }
+        return value.chars().take(160).collect();
+    }
+    String::new()
+}
+
 fn scan_slot(
     slot: &Path,
     home: &Path,
+    library: &Path,
     query: &str,
     collision_names: &HashSet<String>,
     agent_id: &str,
@@ -466,7 +498,16 @@ fn scan_slot(
                 continue;
             }
             on_slot.insert(name.clone());
-            if !query.is_empty() && !name.to_ascii_lowercase().contains(query) {
+            let library_dir = library.join("skills").join(&name);
+            let description = skill_blurb(if library_names.contains(&name) {
+                &library_dir
+            } else {
+                &path
+            });
+            if !query.is_empty()
+                && !name.to_ascii_lowercase().contains(query)
+                && !description.to_ascii_lowercase().contains(query)
+            {
                 continue;
             }
             let expected_row = crate::skill::expected_for(expected, &name);
@@ -484,6 +525,7 @@ fn scan_slot(
                 scope_project: String::new(),
                 scope_note: String::new(),
                 scope_expires: String::new(),
+                description,
             };
             if entry.in_library {
                 apply_skill_meta(&mut entry, skill_meta);
@@ -517,7 +559,11 @@ fn scan_slot(
         if !library_names.contains(&row.name) {
             continue;
         }
-        if !query.is_empty() && !row.name.to_ascii_lowercase().contains(query) {
+        let description = skill_blurb(&library.join("skills").join(&row.name));
+        if !query.is_empty()
+            && !row.name.to_ascii_lowercase().contains(query)
+            && !description.to_ascii_lowercase().contains(query)
+        {
             continue;
         }
         let mut entry = SkillEntry {
@@ -530,6 +576,7 @@ fn scan_slot(
             scope_project: String::new(),
             scope_note: String::new(),
             scope_expires: String::new(),
+            description,
         };
         apply_skill_meta(&mut entry, skill_meta);
         not_installed.push(entry);
@@ -1299,5 +1346,54 @@ mod tests {
         assert!(profile.presets_seeded);
         assert_eq!(profile.agents.len(), 1);
         assert_eq!(profile.agents[0].id, "claude");
+    }
+
+    #[test]
+    fn scan_reads_description_and_matches_it() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(
+            slot.path(),
+            "demo",
+            "---\nname: demo\ndescription: Reviews pull requests\n---\n# demo\n",
+        );
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: program.path().join("data").to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "custom-1".into(),
+                display_name: "My Tool".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "pull requests").unwrap();
+        let local = page.agents[0].slots[0]
+            .groups
+            .iter()
+            .find(|g| g.source == "localOnly")
+            .unwrap();
+        assert_eq!(local.skills.len(), 1);
+        assert_eq!(local.skills[0].description, "Reviews pull requests");
+
+        let miss = scan_skills(&paths, home.path(), "unrelated").unwrap();
+        let local = miss.agents[0].slots[0]
+            .groups
+            .iter()
+            .find(|g| g.source == "localOnly")
+            .unwrap();
+        assert!(local.skills.is_empty());
     }
 }
