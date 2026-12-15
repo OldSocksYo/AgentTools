@@ -117,6 +117,16 @@ export type PendingDelete = {
   alsoDeleteLibrary: boolean;
 };
 
+export type DeleteLibrarySkillsPreview = {
+  stillOnSlots: string[];
+  warnings: string[];
+};
+
+export type PendingLibraryDelete = {
+  skillNames: string[];
+  preview: DeleteLibrarySkillsPreview;
+};
+
 export type OtherAgentTarget = {
   agent: AgentScan;
   slotPath: string;

@@ -26,13 +26,14 @@ pub use dedupe::{
     DedupeKeepChoice, DedupeRemoval, DuplicateGroup, DuplicateLocation,
 };
 pub use skill::{
-    adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_slot_skills,
-    import_all_local_skills, import_skill, import_skills, install_skill, install_skill_to_slots,
-    list_skill_copy_diff_files, list_skill_diff_files, load_expected_install, load_skill_meta,
-    migrate_skills, overwrite_from_library, preview_delete_slot_skills,
-    preview_import_all_local_skills, read_skill_copy_diff_file, read_skill_diff_file,
-    read_skill_preview, reconcile_expected_to_installed_agents, set_expected_install,
-    set_skill_meta, skill_meta_for, CopySkillsResult, DeleteSkillsPreview, ExpectedSkill,
+    adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_library_skills,
+    delete_slot_skills, import_all_local_skills, import_skill, import_skills, install_skill,
+    install_skill_to_slots, list_skill_copy_diff_files, list_skill_diff_files,
+    load_expected_install, load_skill_meta, migrate_skills, overwrite_from_library,
+    preview_delete_library_skills, preview_delete_slot_skills, preview_import_all_local_skills,
+    read_skill_copy_diff_file, read_skill_diff_file, read_skill_preview,
+    reconcile_expected_to_installed_agents, set_expected_install, set_skill_meta, skill_meta_for,
+    CopySkillsResult, DeleteLibrarySkillsPreview, DeleteSkillsPreview, ExpectedSkill,
     ImportAllLocalItem, ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillMeta,
     SkillPreview, SKILL_SCOPE_GLOBAL, SKILL_SCOPE_PROJECT, SKILL_SCOPE_TEMP,
 };
@@ -46,14 +47,13 @@ pub use hotkey::{
 };
 pub use mcp::{
     adopt_mcp_from_client, copy_mcp, copy_mcp_overwrite, delete_mcp_from_client,
-    delete_mcp_from_client_with_credentials,
-    import_mcp, import_mcp_many, install_mcp, install_mcp_many, mcp_preset_offers,
-    mcp_secret_account_key,
-    migrate_mcp, overwrite_mcp_from_library, preview_delete_mcp, read_mcp_diff,
-    register_mcp_client, scan_mcp, set_mcp_expected_install, unregister_mcp_client,
-    CopyMcpResult, DeleteMcpPreview,
-    McpClientRegistration, McpClientScan, McpDiffSides, McpEntry, McpGroup, McpPage,
-    McpPresetOffer, McpServerBody,
+    delete_mcp_from_client_with_credentials, delete_mcp_from_library,
+    delete_mcp_from_library_with_credentials, import_mcp, import_mcp_many, install_mcp,
+    install_mcp_many, mcp_preset_offers, mcp_secret_account_key, migrate_mcp,
+    overwrite_mcp_from_library, preview_delete_mcp, preview_delete_mcp_from_library, read_mcp_diff,
+    register_mcp_client, scan_mcp, set_mcp_expected_install, unregister_mcp_client, CopyMcpResult,
+    DeleteLibraryMcpPreview, DeleteMcpPreview, McpClientRegistration, McpClientScan, McpDiffSides,
+    McpEntry, McpGroup, McpPage, McpPresetOffer, McpServerBody,
 };
 pub use open::{
     catalog_stamp, library_path, library_place, open_app, set_library_path, OpenError, OpenPaths,

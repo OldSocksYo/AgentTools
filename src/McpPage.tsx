@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   McpDeleteConfirmDialog,
+  McpLibraryDeleteConfirmDialog,
   McpTransferOverwriteDialog,
 } from "./mcp/ActionConfirmDialogs";
 import McpDetailPane from "./mcp/McpDetailPane";
@@ -14,6 +15,7 @@ import McpTransferTargetDialog from "./mcp/McpTransferTargetDialog";
 import { sourceLabel } from "./mcp/labels";
 import type {
   CopyMcpResult,
+  DeleteLibraryMcpPreview,
   DeleteMcpPreview,
   McpClientScan,
   McpDiffSides,
@@ -24,6 +26,7 @@ import type {
   McpSidebarView,
   McpStatusFilter,
   OtherMcpTarget,
+  PendingLibraryMcpDelete,
   PendingMcpDelete,
   PendingMcpTransfer,
   SelectedMcp,
@@ -84,6 +87,8 @@ export default function McpPage({
     useState<McpLibraryRow | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingMcpTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingMcpDelete | null>(null);
+  const [pendingLibraryDelete, setPendingLibraryDelete] =
+    useState<PendingLibraryMcpDelete | null>(null);
   const pendingOpenRef = useRef<{ clientId: string; name: string } | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -179,6 +184,7 @@ export default function McpPage({
     setPendingImportNames(null);
     setPendingTransfer(null);
     setPendingDelete(null);
+    setPendingLibraryDelete(null);
     setDiff(null);
     setStatusFilter("all");
     setLibraryRow(null);
@@ -447,10 +453,45 @@ export default function McpPage({
         alsoDeleteLibrary: false,
         inLibrary,
       });
+      setPendingLibraryDelete(null);
       setPendingTransfer(null);
       setPendingTargetPick(null);
       setPendingImportNames(null);
       onError(null);
+    });
+  }
+
+  async function beginLibraryDelete(serverNames: string[]) {
+    if (serverNames.length === 0) {
+      return;
+    }
+    await runBusy(async () => {
+      const preview = await invoke<DeleteLibraryMcpPreview>(
+        "preview_delete_mcp_from_library",
+        { serverNames },
+      );
+      setPendingLibraryDelete({ serverNames, preview });
+      setPendingDelete(null);
+      setPendingTransfer(null);
+      setPendingTargetPick(null);
+      setPendingImportNames(null);
+      onError(null);
+    });
+  }
+
+  async function confirmLibraryDelete() {
+    await runBusy(async () => {
+      if (!pendingLibraryDelete) {
+        return;
+      }
+      await invoke("delete_mcp_from_library", {
+        serverNames: pendingLibraryDelete.serverNames,
+      });
+      setPendingLibraryDelete(null);
+      setChecked({});
+      setSelected(null);
+      setLibraryRow(null);
+      await refresh(nameQuery);
     });
   }
 
@@ -473,7 +514,8 @@ export default function McpPage({
       pendingLibraryInstall ||
       pendingLibraryExpected ||
       pendingTransfer ||
-      pendingDelete,
+      pendingDelete ||
+      pendingLibraryDelete,
   );
 
   useEffect(() => {
@@ -596,10 +638,24 @@ export default function McpPage({
           selectedName={selected?.entry.name ?? null}
           onOpen={openLibraryRow}
           busy={busy}
+          checked={checked}
+          onToggleChecked={(name, on) =>
+            setChecked((prev) => ({ ...prev, [name]: on }))
+          }
+          onToggleAllChecked={(names, on) =>
+            setChecked((prev) => {
+              const next = { ...prev };
+              for (const name of names) {
+                next[name] = on;
+              }
+              return next;
+            })
+          }
           onInstallRow={(row) => {
             setPendingLibraryInstall(row);
             onError(null);
           }}
+          onDeleteNames={(names) => void beginLibraryDelete(names)}
           onExpectedRow={(row) => {
             setPendingLibraryExpected(row);
             onError(null);
@@ -787,6 +843,19 @@ export default function McpPage({
               prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
             )
           }
+        />
+      ) : null}
+
+      {pendingLibraryDelete ? (
+        <McpLibraryDeleteConfirmDialog
+          pending={pendingLibraryDelete}
+          busy={busy}
+          onConfirm={() => void confirmLibraryDelete()}
+          onCancel={() => {
+            if (!busy) {
+              setPendingLibraryDelete(null);
+            }
+          }}
         />
       ) : null}
 

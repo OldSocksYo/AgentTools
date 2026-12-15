@@ -3,11 +3,69 @@ import type {
   DuplicateGroup,
   PendingDedupe,
   PendingDelete,
+  PendingLibraryDelete,
   PendingLockRepair,
   PendingTransfer,
   PendingUpgradeAdopt,
   SkillDiffSides,
 } from "./types";
+
+export function LibraryDeleteConfirmDialog({
+  pending,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  pending: PendingLibraryDelete;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={busy ? undefined : onCancel}
+    >
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="library-skill-delete-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h3 id="library-skill-delete-title" className="modal-title">
+          确认从库删除
+        </h3>
+        <p className="modal-lead">
+          将从库删除正文：{pending.skillNames.join("、")}
+        </p>
+        {pending.preview.warnings.length > 0 ? (
+          <ul className="delete-warnings">
+            {pending.preview.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint">仅删除库里的正文与期望安装记录；各 Agent 槽位上的副本不受影响。</p>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? "删除中…" : "确认删除"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function DeleteConfirmDialog({
   pendingDelete,

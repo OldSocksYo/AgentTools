@@ -912,6 +912,109 @@ pub struct DeleteSkillsPreview {
     pub warnings: Vec<String>,
 }
 
+/// Facts before deleting skill bodies from the library. Does not write.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteLibrarySkillsPreview {
+    /// Still present on at least one registered slot (will become 只在本机).
+    pub still_on_slots: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Preview warnings for deleting skill bodies from the library. Does not write.
+pub fn preview_delete_library_skills(
+    paths: &OpenPaths,
+    skill_names: &[String],
+) -> Result<DeleteLibrarySkillsPreview, OpenError> {
+    let (profile, _library, names) = prepare_library_delete(paths, skill_names)?;
+    let mut still_on_slots = Vec::new();
+    let mut warnings = Vec::new();
+
+    for name in &names {
+        if skill_on_any_registered_slot(&profile, name) {
+            still_on_slots.push(name.clone());
+            warnings.push(format!(
+                "「{name}」仍在部分 Agent 槽位上；删库后那些副本会变成「只在本机」。"
+            ));
+        }
+    }
+
+    Ok(DeleteLibrarySkillsPreview {
+        still_on_slots,
+        warnings,
+    })
+}
+
+/// Delete skill bodies from the library (and clear expected-install / meta rows).
+/// Does not touch Agent slot copies.
+pub fn delete_library_skills(
+    paths: &OpenPaths,
+    skill_names: &[String],
+) -> Result<(), OpenError> {
+    let (_profile, library, names) = prepare_library_delete(paths, skill_names)?;
+    for name in &names {
+        purge_library_skill(&library, name)?;
+    }
+    Ok(())
+}
+
+fn prepare_library_delete(
+    paths: &OpenPaths,
+    skill_names: &[String],
+) -> Result<(MachineProfile, PathBuf, Vec<String>), OpenError> {
+    if skill_names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+
+    let mut names = Vec::new();
+    for raw in skill_names {
+        let name = validate_skill_name(raw)?;
+        if !names.iter().any(|n: &String| n == &name) {
+            names.push(name);
+        }
+    }
+    for name in &names {
+        if !library.join("skills").join(name).join(SKILL_MD).is_file() {
+            return Err(OpenError::Skill(format!(
+                "library has no skill `{name}`"
+            )));
+        }
+    }
+    Ok((profile, library, names))
+}
+
+/// Remove one library skill directory and its expected-install / meta rows.
+fn purge_library_skill(library: &Path, name: &str) -> Result<(), OpenError> {
+    let lib_dir = library.join("skills").join(name);
+    if !lib_dir.join(SKILL_MD).is_file() {
+        return Err(OpenError::Skill(format!("library has no skill `{name}`")));
+    }
+    fs::remove_dir_all(&lib_dir)?;
+    upsert_expected(library, name, &[], &[])?;
+    upsert_skill_meta(library, &SkillMeta::global_for(name))?;
+    Ok(())
+}
+
+fn skill_on_any_registered_slot(profile: &MachineProfile, skill_name: &str) -> bool {
+    for agent in &profile.agents {
+        for s in &agent.slots {
+            if PathBuf::from(&s.path)
+                .join(skill_name)
+                .join(SKILL_MD)
+                .is_file()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Preview warnings for deleting skill directories from one slot. Does not write.
 pub fn preview_delete_slot_skills(
     paths: &OpenPaths,
@@ -980,14 +1083,7 @@ pub fn delete_slot_skills(
         if library.as_os_str().is_empty() {
             return Err(OpenError::Skill("library path is not set".into()));
         }
-        let lib_dir = library.join("skills").join(&names[0]);
-        if !lib_dir.join("SKILL.md").is_file() {
-            return Err(OpenError::Skill(format!(
-                "library has no skill `{}`",
-                names[0]
-            )));
-        }
-        fs::remove_dir_all(&lib_dir)?;
+        purge_library_skill(&library, &names[0])?;
     }
 
     for name in &names {
@@ -2724,6 +2820,74 @@ mod tests {
             .skills
             .iter()
             .any(|s| s.name == "demo"));
+    }
+
+    #[test]
+    fn delete_library_skills_removes_body_meta_and_expected() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# library\n").unwrap();
+        write_skill(slot.path(), "demo", "# slot\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+        set_skill_meta(
+            &paths,
+            "demo",
+            SKILL_SCOPE_PROJECT,
+            "agenttools",
+            "note",
+            "",
+        )
+        .unwrap();
+
+        let preview = preview_delete_library_skills(&paths, &["demo".into()]).unwrap();
+        assert_eq!(preview.still_on_slots, vec!["demo".to_string()]);
+        assert!(!preview.warnings.is_empty());
+
+        delete_library_skills(&paths, &["demo".into()]).unwrap();
+        assert!(!library.join("skills/demo").exists());
+        assert!(load_expected_install(&library).unwrap().is_empty());
+        assert!(load_skill_meta(&library).unwrap().is_empty());
+        assert!(slot.path().join("demo/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn delete_library_skills_multi_when_not_on_slots() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        for name in ["alpha", "beta"] {
+            fs::create_dir_all(library.join("skills").join(name)).unwrap();
+            fs::write(
+                library.join("skills").join(name).join("SKILL.md"),
+                format!("# {name}\n"),
+            )
+            .unwrap();
+        }
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+
+        let preview =
+            preview_delete_library_skills(&paths, &["alpha".into(), "beta".into()]).unwrap();
+        assert!(preview.still_on_slots.is_empty());
+
+        delete_library_skills(&paths, &["alpha".into(), "beta".into()]).unwrap();
+        assert!(!library.join("skills/alpha").exists());
+        assert!(!library.join("skills/beta").exists());
     }
 
     #[test]

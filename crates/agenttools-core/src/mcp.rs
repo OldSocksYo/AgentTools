@@ -787,6 +787,146 @@ pub fn preview_delete_mcp(
     })
 }
 
+/// Facts before deleting MCP bodies from the library. Does not write.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteLibraryMcpPreview {
+    /// Still present on at least one registered client (will become 只在本机).
+    pub still_on_clients: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Preview warnings for deleting MCP bodies from the library. Does not write.
+pub fn preview_delete_mcp_from_library(
+    paths: &OpenPaths,
+    server_names: &[String],
+) -> Result<DeleteLibraryMcpPreview, OpenError> {
+    let (profile, _library, names) = prepare_library_mcp_delete(paths, server_names)?;
+    let mut still_on_clients = Vec::new();
+    let mut warnings = Vec::new();
+
+    for name in &names {
+        if mcp_on_any_registered_client(&profile, name) {
+            still_on_clients.push(name.clone());
+            warnings.push(format!(
+                "「{name}」仍在部分客户端配置里；删库后那些条目会变成「只在本机」。"
+            ));
+        }
+    }
+
+    Ok(DeleteLibraryMcpPreview {
+        still_on_clients,
+        warnings,
+    })
+}
+
+/// Delete MCP bodies from the library. Does not touch client configs.
+pub fn delete_mcp_from_library(
+    paths: &OpenPaths,
+    server_names: &[String],
+) -> Result<(), OpenError> {
+    delete_mcp_from_library_inner(paths, None, server_names)
+}
+
+/// Same as [`delete_mcp_from_library`], and also removes each `secret_keys` entry
+/// from the credential store.
+pub fn delete_mcp_from_library_with_credentials(
+    paths: &OpenPaths,
+    credentials: &mut dyn CredentialStore,
+    server_names: &[String],
+) -> Result<(), OpenError> {
+    delete_mcp_from_library_inner(paths, Some(credentials), server_names)
+}
+
+fn delete_mcp_from_library_inner(
+    paths: &OpenPaths,
+    credentials: Option<&mut dyn CredentialStore>,
+    server_names: &[String],
+) -> Result<(), OpenError> {
+    let (_profile, library, names) = prepare_library_mcp_delete(paths, server_names)?;
+    let mut secret_pairs: Vec<(String, Vec<String>)> = Vec::new();
+    for name in &names {
+        let body = load_library_body(&library, name)?.ok_or_else(|| {
+            OpenError::Mcp(format!("库里没有 MCP「{name}」"))
+        })?;
+        secret_pairs.push((name.clone(), body.secret_keys));
+        fs::remove_file(library_server_path(&library, name))?;
+    }
+    if let Some(creds) = credentials {
+        for (name, keys) in &secret_pairs {
+            for sk in keys {
+                creds
+                    .delete_password(&mcp_secret_account_key(name, sk))
+                    .map_err(OpenError::Mcp)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prepare_library_mcp_delete(
+    paths: &OpenPaths,
+    server_names: &[String],
+) -> Result<(crate::profile::MachineProfile, PathBuf, Vec<String>), OpenError> {
+    if server_names.is_empty() {
+        return Err(OpenError::Mcp("server 名不能为空".into()));
+    }
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Mcp("库路径未设置".into()));
+    }
+
+    let mut names = Vec::new();
+    for raw in server_names {
+        let name = validate_server_name(raw)?;
+        if !names.iter().any(|n: &String| n == &name) {
+            names.push(name);
+        }
+    }
+    for name in &names {
+        if load_library_body(&library, name)?.is_none() {
+            return Err(OpenError::Mcp(format!("库里没有 MCP「{name}」")));
+        }
+    }
+    Ok((profile, library, names))
+}
+
+fn purge_library_mcp(
+    library: &Path,
+    credentials: Option<&mut dyn CredentialStore>,
+    name: &str,
+) -> Result<(), OpenError> {
+    let path = library_server_path(library, name);
+    let secret_keys = if path.is_file() {
+        load_library_body(library, name)?
+            .map(|b| b.secret_keys)
+            .unwrap_or_default()
+    } else {
+        return Err(OpenError::Mcp(format!("库里没有 MCP「{name}」")));
+    };
+    fs::remove_file(&path)?;
+    if let Some(creds) = credentials {
+        for sk in &secret_keys {
+            creds
+                .delete_password(&mcp_secret_account_key(name, sk))
+                .map_err(OpenError::Mcp)?;
+        }
+    }
+    Ok(())
+}
+
+fn mcp_on_any_registered_client(
+    profile: &crate::profile::MachineProfile,
+    server_name: &str,
+) -> bool {
+    profile.mcp_clients.iter().any(|c| {
+        read_client_servers(&c.config_path, &c.format)
+            .map(|m| m.contains_key(server_name))
+            .unwrap_or(false)
+    })
+}
+
 /// Delete servers from one registered writable client. Optionally delete library body (single).
 pub fn delete_mcp_from_client(
     paths: &OpenPaths,
@@ -839,22 +979,7 @@ fn delete_mcp_from_client_inner(
                 "同时删库正文时一次只能选一个 server".into(),
             ));
         }
-        let path = library_server_path(&library, &names[0]);
-        let secret_keys = if path.is_file() {
-            load_library_body(&library, &names[0])?
-                .map(|b| b.secret_keys)
-                .unwrap_or_default()
-        } else {
-            return Err(OpenError::Mcp(format!("库里没有 MCP「{}」", names[0])));
-        };
-        fs::remove_file(&path)?;
-        if let Some(creds) = credentials {
-            for sk in &secret_keys {
-                creds
-                    .delete_password(&mcp_secret_account_key(&names[0], sk))
-                    .map_err(OpenError::Mcp)?;
-            }
-        }
+        purge_library_mcp(&library, credentials, &names[0])?;
     }
 
     let mut servers = read_client_servers(&client.config_path, &client.format)?;
@@ -2189,6 +2314,53 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
                 ["API_TOKEN"],
             Value::String("from-client".into())
         );
+    }
+
+    #[test]
+    fn delete_mcp_from_library_removes_body_and_keeps_client() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{ "svc": { "command": "npx", "env": { "API_TOKEN": "tok" } } }"#,
+        );
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let mut creds = MemoryCredentials::new();
+        import_mcp(
+            &paths,
+            &mut creds,
+            "cursor",
+            "svc",
+            &["cursor".into()],
+        )
+        .unwrap();
+
+        let preview = preview_delete_mcp_from_library(&paths, &["svc".into()]).unwrap();
+        assert_eq!(preview.still_on_clients, vec!["svc".to_string()]);
+
+        delete_mcp_from_library_with_credentials(&paths, &mut creds, &["svc".into()]).unwrap();
+
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        assert!(load_library_body(&library, "svc").unwrap().is_none());
+        assert!(creds
+            .get_password(&mcp_secret_account_key("svc", "env.API_TOKEN"))
+            .unwrap()
+            .is_none());
+        assert!(read_client_servers(&cursor_cfg.to_string_lossy(), "json")
+            .unwrap()
+            .contains_key("svc"));
     }
 
     #[test]

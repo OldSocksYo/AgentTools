@@ -60,6 +60,16 @@ export type CopyMcpResult = {
   needsConfirm: string[];
 };
 
+export type DeleteLibraryMcpPreview = {
+  stillOnClients: string[];
+  warnings: string[];
+};
+
+export type PendingLibraryMcpDelete = {
+  serverNames: string[];
+  preview: DeleteLibraryMcpPreview;
+};
+
 export type DeleteMcpPreview = {
   lastCopyWithoutLibrary: string[];
   warnings: string[];

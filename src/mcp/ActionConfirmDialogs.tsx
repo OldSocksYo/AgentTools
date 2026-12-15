@@ -1,4 +1,67 @@
-import type { PendingMcpDelete, PendingMcpTransfer } from "./types";
+import type {
+  PendingLibraryMcpDelete,
+  PendingMcpDelete,
+  PendingMcpTransfer,
+} from "./types";
+
+export function McpLibraryDeleteConfirmDialog({
+  pending,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  pending: PendingLibraryMcpDelete;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={busy ? undefined : onCancel}
+    >
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="library-mcp-delete-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h3 id="library-mcp-delete-title" className="modal-title">
+          确认从库删除
+        </h3>
+        <p className="modal-lead">
+          将从库删除正文：{pending.serverNames.join("、")}
+        </p>
+        {pending.preview.warnings.length > 0 ? (
+          <ul className="delete-warnings">
+            {pending.preview.warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint">
+            仅删除库里的 MCP 正文与密钥记录；各客户端配置不受影响。
+          </p>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? "删除中…" : "确认删除"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function McpDeleteConfirmDialog({
   pending,

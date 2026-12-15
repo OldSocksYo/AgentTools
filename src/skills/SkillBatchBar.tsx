@@ -15,6 +15,9 @@ type Props = {
   onUpgradeAll?: () => void;
   canInstall?: boolean;
   onInstall?: () => void;
+  /** Library mode: delete selected library bodies. */
+  canDeleteLibrary?: boolean;
+  onDeleteLibrary?: () => void;
 };
 
 export default function SkillBatchBar({
@@ -33,12 +36,19 @@ export default function SkillBatchBar({
   onUpgradeAll,
   canInstall = false,
   onInstall,
+  canDeleteLibrary = false,
+  onDeleteLibrary,
 }: Props) {
   const showUpgradeAll =
     upgradableCount > 0 && !canUpgrade && typeof onUpgradeAll === "function";
   const hasSelectionActions =
     checkedCount >= 1 &&
-    (writable || canTransfer || canImport || canUpgrade || canInstall);
+    (writable ||
+      canTransfer ||
+      canImport ||
+      canUpgrade ||
+      canInstall ||
+      canDeleteLibrary);
 
   if (!hasSelectionActions && !showUpgradeAll) {
     return null;
@@ -93,6 +103,16 @@ export default function SkillBatchBar({
       ) : null}
       {writable && checkedCount >= 1 && onDelete ? (
         <button type="button" className="btn danger" disabled={busy} onClick={onDelete}>
+          删除
+        </button>
+      ) : null}
+      {canDeleteLibrary && checkedCount >= 1 && onDeleteLibrary ? (
+        <button
+          type="button"
+          className="btn danger"
+          disabled={busy}
+          onClick={onDeleteLibrary}
+        >
           删除
         </button>
       ) : null}

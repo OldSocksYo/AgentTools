@@ -24,7 +24,11 @@ type LibraryProps = {
   selectedName: string | null;
   onOpen: (row: McpLibraryRow) => void;
   busy: boolean;
+  checked: Record<string, boolean>;
+  onToggleChecked: (name: string, checked: boolean) => void;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
   onInstallRow: (row: McpLibraryRow) => void;
+  onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: McpLibraryRow) => void;
   onDiffRow: (row: McpLibraryRow) => void;
 };
@@ -86,6 +90,13 @@ export default function McpListPane(props: Props) {
   const flatClientRows =
     props.mode === "client" ? flattenGroups(props.groups) : [];
 
+  const visibleLibraryRows =
+    props.mode === "library"
+      ? props.rows
+          .filter((row) => passesFilter(row.summarySource, props.statusFilter))
+          .slice()
+          .sort((a, b) => a.name.localeCompare(b.name))
+      : [];
   const visibleNameSet =
     props.mode === "client"
       ? new Set(
@@ -93,13 +104,10 @@ export default function McpListPane(props: Props) {
             .filter((row) => passesFilter(row.source, props.statusFilter))
             .map((row) => row.entry.name),
         )
-      : new Set<string>();
-  const checkedNames =
-    props.mode === "client"
-      ? Object.entries(props.checked)
-          .filter(([name, on]) => on && visibleNameSet.has(name))
-          .map(([name]) => name)
-      : [];
+      : new Set(visibleLibraryRows.map((row) => row.name));
+  const checkedNames = Object.entries(props.checked)
+    .filter(([name, on]) => on && visibleNameSet.has(name))
+    .map(([name]) => name);
   const checkedCount = checkedNames.length;
 
   const todoChips = useMemo(() => {
@@ -205,121 +213,23 @@ export default function McpListPane(props: Props) {
                 先在设置登记客户端，再从客户端「收入库」。
               </span>
             </p>
+          ) : visibleLibraryRows.length === 0 ? (
+            <p className="empty">没有匹配的 MCP。试试清空搜索或换筛选。</p>
           ) : (
-            <ul className="skill-flat-list">
-              {props.rows
-                .filter((row) => passesFilter(row.summarySource, props.statusFilter))
-                .slice()
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((row) => {
-                  const selected = props.selectedName === row.name;
-                  const canInstall = props.clients.some(
-                    (client) =>
-                      row.clientStatuses[client.id] === "notInstalled" && client.writable,
-                  );
-                  const canDiff = props.clients.some(
-                    (client) => row.clientStatuses[client.id] === "modified",
-                  );
-                  const scope = expectedScopeChip(
-                    row.expectedAgents,
-                    (id) =>
-                      props.clients.find((client) => client.id === id)?.displayName ??
-                      id,
-                  );
-                  const statusChip = sourceStatusChip(row.summarySource);
-                  const primary = canInstall ? "安装" : canDiff ? "差异" : null;
-                  const moreItems: RowMenuItem[] = [
-                    {
-                      id: "expected",
-                      label: "安装目标",
-                      onSelect: () => props.onExpectedRow(row),
-                      disabled: props.busy,
-                    },
-                  ];
-                  if (canInstall && primary !== "安装") {
-                    moreItems.unshift({
-                      id: "install",
-                      label: "安装",
-                      onSelect: () => props.onInstallRow(row),
-                      disabled: props.busy,
-                    });
-                  }
-                  if (canDiff && primary !== "差异") {
-                    moreItems.unshift({
-                      id: "diff",
-                      label: "差异",
-                      onSelect: () => props.onDiffRow(row),
-                      disabled: props.busy,
-                    });
-                  }
-                  return (
-                    <li key={row.name} className="skill-flat-row">
-                      <button
-                        type="button"
-                        className={selected ? "skill-row-btn selected" : "skill-row-btn"}
-                        title={scope?.title || undefined}
-                        onClick={() => props.onOpen(row)}
-                      >
-                        <span className="skill-row-main">
-                          <span className="skill-name">{row.name}</span>
-                          {statusChip ? (
-                            <span
-                              className={`status-chip tone-${statusChip.tone}`}
-                            >
-                              <span className="status-dot" aria-hidden />
-                              {statusChip.label}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="status-matrix" aria-label="各客户端状态">
-                          {props.clients.map((client) => {
-                            const source = row.clientStatuses[client.id];
-                            if (!source) {
-                              return (
-                                <span
-                                  key={client.id}
-                                  className="matrix-dot tone-neutral"
-                                  title={`${client.displayName}：未出现`}
-                                />
-                              );
-                            }
-                            return (
-                              <span
-                                key={client.id}
-                                className={`matrix-dot tone-${sourceTone(source)}`}
-                                title={`${client.displayName}：${sourceLabel(source)}`}
-                              />
-                            );
-                          })}
-                        </span>
-                      </button>
-                      <div className="row-actions">
-                        {primary === "安装" ? (
-                          <button
-                            type="button"
-                            className="btn secondary compact"
-                            disabled={props.busy}
-                            onClick={() => props.onInstallRow(row)}
-                          >
-                            安装
-                          </button>
-                        ) : null}
-                        {primary === "差异" ? (
-                          <button
-                            type="button"
-                            className="btn secondary compact"
-                            disabled={props.busy}
-                            onClick={() => props.onDiffRow(row)}
-                          >
-                            差异
-                          </button>
-                        ) : null}
-                        <RowMoreMenu items={moreItems} disabled={props.busy} />
-                      </div>
-                    </li>
-                  );
-                })}
-            </ul>
+            <LibraryMcpList
+              rows={visibleLibraryRows}
+              clients={props.clients}
+              selectedName={props.selectedName}
+              onOpen={props.onOpen}
+              busy={props.busy}
+              checked={props.checked}
+              onToggleChecked={props.onToggleChecked}
+              onToggleAllChecked={props.onToggleAllChecked}
+              onInstallRow={props.onInstallRow}
+              onDeleteNames={props.onDeleteNames}
+              onExpectedRow={props.onExpectedRow}
+              onDiffRow={props.onDiffRow}
+            />
           )
         ) : !props.client ? (
           <p className="empty">在左侧选择客户端，或先到顶栏设置登记</p>
@@ -343,7 +253,14 @@ export default function McpListPane(props: Props) {
         )}
       </div>
 
-      {props.mode === "client" ? (
+      {props.mode === "library" ? (
+        <McpBatchBar
+          checkedCount={checkedCount}
+          busy={props.busy}
+          canDeleteLibrary={checkedCount > 0}
+          onDeleteLibrary={() => props.onDeleteNames(checkedNames)}
+        />
+      ) : (
         <McpBatchBar
           checkedCount={checkedCount}
           busy={props.busy}
@@ -355,8 +272,189 @@ export default function McpListPane(props: Props) {
           onMigrate={() => props.onMigrateNames(checkedNames)}
           onDelete={() => props.onDeleteNames(checkedNames)}
         />
-      ) : null}
+      )}
     </section>
+  );
+}
+
+function LibraryMcpList({
+  rows,
+  clients,
+  selectedName,
+  onOpen,
+  busy,
+  checked,
+  onToggleChecked,
+  onToggleAllChecked,
+  onInstallRow,
+  onDeleteNames,
+  onExpectedRow,
+  onDiffRow,
+}: {
+  rows: McpLibraryRow[];
+  clients: McpClientScan[];
+  selectedName: string | null;
+  onOpen: (row: McpLibraryRow) => void;
+  busy: boolean;
+  checked: Record<string, boolean>;
+  onToggleChecked: (name: string, checked: boolean) => void;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
+  onInstallRow: (row: McpLibraryRow) => void;
+  onDeleteNames: (names: string[]) => void;
+  onExpectedRow: (row: McpLibraryRow) => void;
+  onDiffRow: (row: McpLibraryRow) => void;
+}) {
+  const selectableNames = rows.map((row) => row.name);
+  const checkedSelectable = selectableNames.filter((name) => checked[name]);
+  const allChecked =
+    selectableNames.length > 0 &&
+    checkedSelectable.length === selectableNames.length;
+  const someChecked =
+    checkedSelectable.length > 0 &&
+    checkedSelectable.length < selectableNames.length;
+
+  return (
+    <>
+      {selectableNames.length > 0 ? (
+        <label className="list-select-all">
+          <input
+            type="checkbox"
+            checked={allChecked}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = someChecked;
+              }
+            }}
+            onChange={(event) =>
+              onToggleAllChecked(selectableNames, event.target.checked)
+            }
+          />
+          <span>全选当前列表（{selectableNames.length}）</span>
+        </label>
+      ) : null}
+      <ul className="skill-flat-list">
+        {rows.map((row) => {
+          const selected = selectedName === row.name;
+          const canInstall = clients.some(
+            (client) =>
+              row.clientStatuses[client.id] === "notInstalled" && client.writable,
+          );
+          const canDiff = clients.some(
+            (client) => row.clientStatuses[client.id] === "modified",
+          );
+          const scope = expectedScopeChip(
+            row.expectedAgents,
+            (id) => clients.find((client) => client.id === id)?.displayName ?? id,
+          );
+          const statusChip = sourceStatusChip(row.summarySource);
+          const primary = canInstall ? "安装" : canDiff ? "差异" : null;
+          const moreItems: RowMenuItem[] = [
+            {
+              id: "expected",
+              label: "安装目标",
+              onSelect: () => onExpectedRow(row),
+              disabled: busy,
+            },
+            {
+              id: "delete",
+              label: "从库删除",
+              onSelect: () => onDeleteNames([row.name]),
+              disabled: busy,
+              danger: true,
+            },
+          ];
+          if (canInstall && primary !== "安装") {
+            moreItems.unshift({
+              id: "install",
+              label: "安装",
+              onSelect: () => onInstallRow(row),
+              disabled: busy,
+            });
+          }
+          if (canDiff && primary !== "差异") {
+            moreItems.unshift({
+              id: "diff",
+              label: "差异",
+              onSelect: () => onDiffRow(row),
+              disabled: busy,
+            });
+          }
+          return (
+            <li key={row.name} className="skill-flat-row">
+              <label className="skill-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(checked[row.name])}
+                  onChange={(event) =>
+                    onToggleChecked(row.name, event.target.checked)
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                className={selected ? "skill-row-btn selected" : "skill-row-btn"}
+                title={scope?.title || undefined}
+                onClick={() => onOpen(row)}
+              >
+                <span className="skill-row-main">
+                  <span className="skill-name">{row.name}</span>
+                  {statusChip ? (
+                    <span className={`status-chip tone-${statusChip.tone}`}>
+                      <span className="status-dot" aria-hidden />
+                      {statusChip.label}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="status-matrix" aria-label="各客户端状态">
+                  {clients.map((client) => {
+                    const source = row.clientStatuses[client.id];
+                    if (!source) {
+                      return (
+                        <span
+                          key={client.id}
+                          className="matrix-dot tone-neutral"
+                          title={`${client.displayName}：未出现`}
+                        />
+                      );
+                    }
+                    return (
+                      <span
+                        key={client.id}
+                        className={`matrix-dot tone-${sourceTone(source)}`}
+                        title={`${client.displayName}：${sourceLabel(source)}`}
+                      />
+                    );
+                  })}
+                </span>
+              </button>
+              <div className="row-actions">
+                {primary === "安装" ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={() => onInstallRow(row)}
+                  >
+                    安装
+                  </button>
+                ) : null}
+                {primary === "差异" ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={() => onDiffRow(row)}
+                  >
+                    差异
+                  </button>
+                ) : null}
+                <RowMoreMenu items={moreItems} disabled={busy} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 

@@ -37,6 +37,7 @@ type LibraryProps = {
   onToggleAllChecked: (names: string[], checked: boolean) => void;
   onInstallRow: (row: LibrarySkillRow) => void;
   onInstallNames: (names: string[]) => void;
+  onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
@@ -183,8 +184,13 @@ export default function SkillListPane(props: Props) {
           )
           .map((row) => row.name)
       : [];
+  const librarySelectableNames =
+    props.mode === "library" ? visibleLibraryRows.map((row) => row.name) : [];
   const checkedLibraryInstallable = checkedNames.filter((name) =>
     libraryInstallableNames.includes(name),
+  );
+  const checkedLibraryNames = checkedNames.filter((name) =>
+    librarySelectableNames.includes(name),
   );
 
   const todoChips = useMemo(() => {
@@ -398,8 +404,10 @@ export default function SkillListPane(props: Props) {
               checkedSkills={props.checkedSkills}
               onToggleChecked={props.onToggleChecked}
               onToggleAllChecked={props.onToggleAllChecked}
+              selectableNames={librarySelectableNames}
               installableNames={libraryInstallableNames}
               onInstallRow={props.onInstallRow}
+              onDeleteNames={props.onDeleteNames}
               onExpectedRow={props.onExpectedRow}
               onMetaRow={props.onMetaRow}
               onDiffRow={props.onDiffRow}
@@ -436,10 +444,12 @@ export default function SkillListPane(props: Props) {
 
       {props.mode === "library" ? (
         <SkillBatchBar
-          checkedCount={checkedLibraryInstallable.length}
+          checkedCount={checkedLibraryNames.length}
           busy={props.busy}
           canInstall={checkedLibraryInstallable.length > 0}
           onInstall={() => props.onInstallNames(checkedLibraryInstallable)}
+          canDeleteLibrary={checkedLibraryNames.length > 0}
+          onDeleteLibrary={() => props.onDeleteNames(checkedLibraryNames)}
         />
       ) : (
         <SkillBatchBar
@@ -492,8 +502,10 @@ function LibraryList({
   checkedSkills,
   onToggleChecked,
   onToggleAllChecked,
+  selectableNames,
   installableNames,
   onInstallRow,
+  onDeleteNames,
   onExpectedRow,
   onMetaRow,
   onDiffRow,
@@ -507,24 +519,26 @@ function LibraryList({
   checkedSkills: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onToggleAllChecked: (names: string[], checked: boolean) => void;
+  selectableNames: string[];
   installableNames: string[];
   onInstallRow: (row: LibrarySkillRow) => void;
+  onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
 }) {
-  const checkedInstallable = installableNames.filter((name) => checkedSkills[name]);
+  const checkedSelectable = selectableNames.filter((name) => checkedSkills[name]);
   const allChecked =
-    installableNames.length > 0 &&
-    checkedInstallable.length === installableNames.length;
+    selectableNames.length > 0 &&
+    checkedSelectable.length === selectableNames.length;
   const someChecked =
-    checkedInstallable.length > 0 &&
-    checkedInstallable.length < installableNames.length;
+    checkedSelectable.length > 0 &&
+    checkedSelectable.length < selectableNames.length;
 
   return (
     <>
-      {installableNames.length > 0 ? (
+      {selectableNames.length > 0 ? (
         <label className="list-select-all">
           <input
             type="checkbox"
@@ -535,10 +549,10 @@ function LibraryList({
               }
             }}
             onChange={(event) =>
-              onToggleAllChecked(installableNames, event.target.checked)
+              onToggleAllChecked(selectableNames, event.target.checked)
             }
           />
-          <span>全选可安装（{installableNames.length}）</span>
+          <span>全选当前列表（{selectableNames.length}）</span>
         </label>
       ) : null}
       <ul className="skill-flat-list">
@@ -576,6 +590,13 @@ function LibraryList({
               onSelect: () => onExpectedRow(row),
               disabled: busy,
             },
+            {
+              id: "delete",
+              label: "从库删除",
+              onSelect: () => onDeleteNames([row.name]),
+              disabled: busy,
+              danger: true,
+            },
           ];
           if (canInstall && primary !== "安装") {
             moreItems.unshift({
@@ -595,19 +616,15 @@ function LibraryList({
           }
           return (
             <li key={row.name} className="skill-flat-row">
-              {canInstall ? (
-                <label className="skill-check">
-                  <input
-                    type="checkbox"
-                    checked={checkedSkills[row.name] ?? false}
-                    onChange={(event) =>
-                      onToggleChecked(row.name, event.target.checked)
-                    }
-                  />
-                </label>
-              ) : (
-                <span className="skill-check-spacer" />
-              )}
+              <label className="skill-check">
+                <input
+                  type="checkbox"
+                  checked={checkedSkills[row.name] ?? false}
+                  onChange={(event) =>
+                    onToggleChecked(row.name, event.target.checked)
+                  }
+                />
+              </label>
               <button
                 type="button"
                 className={active ? "skill-row-btn selected" : "skill-row-btn"}

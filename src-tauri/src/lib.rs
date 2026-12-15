@@ -12,7 +12,9 @@ use agenttools_core::{
     cleanup_duplicates as core_cleanup_duplicates,
     copy_mcp as core_copy_mcp, copy_mcp_overwrite as core_copy_mcp_overwrite,
     copy_skills as core_copy_skills, copy_skills_overwrite as core_copy_skills_overwrite,
+    delete_library_skills as core_delete_library_skills,
     delete_mcp_from_client_with_credentials as core_delete_mcp_from_client_with_credentials,
+    delete_mcp_from_library_with_credentials as core_delete_mcp_from_library_with_credentials,
     delete_slot_skills as core_delete_slot_skills,
     find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
     import_mcp_many as core_import_mcp_many,
@@ -31,7 +33,9 @@ use agenttools_core::{
     overwrite_from_library as core_overwrite_from_library,
     overwrite_mcp_from_library as core_overwrite_mcp_from_library,
     preview_dedupe_cleanup as core_preview_dedupe_cleanup,
+    preview_delete_library_skills as core_preview_delete_library_skills,
     preview_delete_mcp as core_preview_delete_mcp,
+    preview_delete_mcp_from_library as core_preview_delete_mcp_from_library,
     preview_delete_slot_skills as core_preview_delete_slot_skills,
     read_hotkey as core_read_hotkey, read_mcp_diff as core_read_mcp_diff,
     read_skill_copy_diff_file as core_read_skill_copy_diff_file,
@@ -53,7 +57,8 @@ use agenttools_core::{
     repair_skill_lock as core_repair_skill_lock,
     upgrade_skills as core_upgrade_skills,
     webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
-    DedupeCleanupPreview, DedupeKeepChoice, DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
+    DedupeCleanupPreview, DedupeKeepChoice, DeleteLibraryMcpPreview, DeleteLibrarySkillsPreview,
+    DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
     MachineProfile,
     McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, OpenedLibraryPlace,
     ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillLockRepairResult, SkillPage,
@@ -585,6 +590,23 @@ fn delete_slot_skills(
 }
 
 #[tauri::command]
+fn preview_delete_library_skills(
+    skill_names: Vec<String>,
+) -> Result<DeleteLibrarySkillsPreview, String> {
+    core_preview_delete_library_skills(&open_paths()?, &skill_names).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_library_skills(
+    state: State<'_, AppSyncState>,
+    skill_names: Vec<String>,
+) -> Result<(), String> {
+    core_delete_library_skills(&open_paths()?, &skill_names).map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
 fn register_mcp_client(registration: McpClientRegistration) -> Result<(), String> {
     core_register_mcp_client(&open_paths()?, registration).map_err(|e| e.to_string())
 }
@@ -732,6 +754,25 @@ fn delete_mcp_from_client(
     if also_delete_library {
         mark_library_saved(&state);
     }
+    Ok(())
+}
+
+#[tauri::command]
+fn preview_delete_mcp_from_library(
+    server_names: Vec<String>,
+) -> Result<DeleteLibraryMcpPreview, String> {
+    core_preview_delete_mcp_from_library(&open_paths()?, &server_names).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_mcp_from_library(
+    state: State<'_, AppSyncState>,
+    server_names: Vec<String>,
+) -> Result<(), String> {
+    let mut creds = SystemCredentials::new();
+    core_delete_mcp_from_library_with_credentials(&open_paths()?, &mut creds, &server_names)
+        .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
     Ok(())
 }
 
@@ -1036,6 +1077,8 @@ pub fn run() {
             read_skill_copy_diff_file,
             preview_delete_slot_skills,
             delete_slot_skills,
+            preview_delete_library_skills,
+            delete_library_skills,
             find_skill_duplicates,
             preview_dedupe_cleanup,
             cleanup_duplicates,
@@ -1058,6 +1101,8 @@ pub fn run() {
             read_mcp_diff,
             preview_delete_mcp,
             delete_mcp_from_client,
+            preview_delete_mcp_from_library,
+            delete_mcp_from_library,
             read_sync_settings,
             set_sync_mode,
             save_webdav_settings,

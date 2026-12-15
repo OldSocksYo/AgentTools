@@ -13,6 +13,7 @@ import SkillSidebar from "./skills/SkillSidebar";
 import {
   DeleteConfirmDialog,
   DedupeConfirmDialog,
+  LibraryDeleteConfirmDialog,
   LockRepairConfirmDialog,
   TransferOverwriteDialog,
   UpgradeAdoptDialog,
@@ -28,12 +29,14 @@ import type {
   AgentScan,
   CopySkillsResult,
   DedupeCleanupPreview,
+  DeleteLibrarySkillsPreview,
   DeleteSkillsPreview,
   DuplicateGroup,
   LibrarySkillRow,
   OtherAgentTarget,
   PendingDedupe,
   PendingDelete,
+  PendingLibraryDelete,
   PresetOffer,
   PendingLockRepair,
   PendingTransfer,
@@ -128,6 +131,8 @@ export default function SkillsPage({
     useState<LibrarySkillRow | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [pendingLibraryDelete, setPendingLibraryDelete] =
+    useState<PendingLibraryDelete | null>(null);
   const [pendingDedupe, setPendingDedupe] = useState<PendingDedupe | null>(null);
   const [pendingUpgradeAdopt, setPendingUpgradeAdopt] =
     useState<PendingUpgradeAdopt | null>(null);
@@ -304,6 +309,7 @@ export default function SkillsPage({
     setPendingImportAll(null);
     setPendingTransfer(null);
     setPendingDelete(null);
+    setPendingLibraryDelete(null);
     setPendingDedupe(null);
     setPendingUpgradeAdopt(null);
     setPendingLockRepair(null);
@@ -769,6 +775,7 @@ export default function SkillsPage({
         preview,
         alsoDeleteLibrary: false,
       });
+      setPendingLibraryDelete(null);
       setPendingTransfer(null);
       setPendingTargetPick(null);
       setPendingLockRepair(null);
@@ -797,6 +804,49 @@ export default function SkillsPage({
         alsoDeleteLibrary,
       });
       setPendingDelete(null);
+      setCheckedSkills({});
+      setSelectedSkill(null);
+      await refresh(nameQuery);
+      await refreshDuplicates();
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function beginLibraryDelete(skillNames: string[]) {
+    if (skillNames.length === 0 || !beginBusy()) {
+      return;
+    }
+    try {
+      const preview = await invoke<DeleteLibrarySkillsPreview>(
+        "preview_delete_library_skills",
+        { skillNames },
+      );
+      setPendingLibraryDelete({ skillNames, preview });
+      setPendingDelete(null);
+      setPendingTransfer(null);
+      setPendingTargetPick(null);
+      setPendingLockRepair(null);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function confirmLibraryDelete() {
+    if (!pendingLibraryDelete || !beginBusy()) {
+      return;
+    }
+    try {
+      await invoke("delete_library_skills", {
+        skillNames: pendingLibraryDelete.skillNames,
+      });
+      setPendingLibraryDelete(null);
       setCheckedSkills({});
       setSelectedSkill(null);
       await refresh(nameQuery);
@@ -1519,6 +1569,7 @@ export default function SkillsPage({
       pendingLibraryMeta ||
       pendingTransfer ||
       pendingDelete ||
+      pendingLibraryDelete ||
       pendingDedupe ||
       pendingUpgradeAdopt ||
       pendingLockRepair,
@@ -1565,6 +1616,7 @@ export default function SkillsPage({
           onToggleAllChecked={toggleAllChecked}
           onInstallRow={(row) => openLibraryInstall([row.name])}
           onInstallNames={openLibraryInstall}
+          onDeleteNames={(names) => void beginLibraryDelete(names)}
           onExpectedRow={(row) => {
             setPendingLockRepair(null);
             setPendingLibraryExpected(row);
@@ -1736,6 +1788,19 @@ export default function SkillsPage({
               prev ? { ...prev, alsoDeleteLibrary: checked } : prev,
             )
           }
+        />
+      ) : null}
+
+      {pendingLibraryDelete ? (
+        <LibraryDeleteConfirmDialog
+          pending={pendingLibraryDelete}
+          busy={busy}
+          onConfirm={() => void confirmLibraryDelete()}
+          onCancel={() => {
+            if (!busy) {
+              setPendingLibraryDelete(null);
+            }
+          }}
         />
       ) : null}
 
