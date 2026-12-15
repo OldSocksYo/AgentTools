@@ -67,7 +67,7 @@ function DetailBody(props: Props) {
                   disabled={props.busy || !canWrite}
                   onClick={props.onOverwrite}
                 >
-                  用库覆盖客户端
+                  用库覆盖这个客户端
                 </button>
                 <button
                   type="button"
@@ -75,11 +75,21 @@ function DetailBody(props: Props) {
                   disabled={props.busy}
                   onClick={props.onAdopt}
                 >
-                  用客户端更新库
+                  把这个客户端的改动写回库
                 </button>
               </>
             ) : null}
           </div>
+        ) : null}
+        {showDiffActions ? (
+          <p className="detail-action-hint">
+            覆盖会改这个客户端的配置，库不动。写回库会改库里的定义，这个客户端不动。
+          </p>
+        ) : null}
+        {selected.entry.secretsMissing || libraryRow?.secretsMissing ? (
+          <p className="detail-action-hint">
+            定义已经在库里，这台电脑的凭据里还没有对应密钥。密钥不会随库同步。
+          </p>
         ) : null}
       </header>
 

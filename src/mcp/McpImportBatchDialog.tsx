@@ -34,8 +34,8 @@ export default function McpImportBatchDialog({
       title="批量收入库"
       lead={
         <>
-          将 {serverNames.length}{" "}
-          个「未入库」MCP 写入库正文，并勾选安装目标客户端（当前客户端默认勾上）。密钥留在本机凭据。
+          收入库会把 {serverNames.length}{" "}
+          个「未入库」MCP 写入库，并勾选安装目标客户端（当前客户端默认勾上）。密钥留在本机凭据。
         </>
       }
       items={items}

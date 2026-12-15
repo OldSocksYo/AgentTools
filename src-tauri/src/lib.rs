@@ -48,7 +48,8 @@ use agenttools_core::{
     unregister_agent as core_unregister_agent,
     unregister_mcp_client as core_unregister_mcp_client,
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
-    scan_mcp as core_scan_mcp, scan_skills as core_scan_skills,
+    scan_mcp_with_credentials as core_scan_mcp_with_credentials,
+    scan_skills as core_scan_skills,
     set_expected_install as core_set_expected_install,
     set_skill_meta as core_set_skill_meta,
     set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
@@ -618,8 +619,15 @@ fn unregister_mcp_client(client_id: String) -> Result<(), String> {
 
 #[tauri::command]
 fn scan_mcp(name_query: String) -> Result<McpPage, String> {
-    core_scan_mcp(&open_paths()?, &home_dir()?, &appdata_dir()?, &name_query)
-        .map_err(|e| e.to_string())
+    let creds = SystemCredentials::new();
+    core_scan_mcp_with_credentials(
+        &open_paths()?,
+        &home_dir()?,
+        &appdata_dir()?,
+        &name_query,
+        Some(&creds),
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

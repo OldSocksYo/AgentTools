@@ -129,6 +129,8 @@ pub struct McpLibraryRow {
     pub summary_source: String,
     /// Masked definition JSON for preview.
     pub masked_definition: String,
+    /// Library lists secret keys, and this machine's credential store is missing one.
+    pub secrets_missing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -159,6 +161,8 @@ pub struct McpEntry {
     pub expected_machines: Vec<String>,
     /// Masked JSON preview of the client (or library) definition.
     pub masked_definition: String,
+    /// Library lists secret keys, and this machine's credential store is missing one.
+    pub secrets_missing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -299,12 +303,41 @@ pub fn unregister_mcp_client(paths: &OpenPaths, client_id: &str) -> Result<(), O
     save_profile(&paths.config_dir, &profile)
 }
 
+/// shortcut: a credential-store error is not treated as missing, so a locked store stays quiet.
+fn secrets_missing(
+    credentials: Option<&dyn CredentialStore>,
+    server_name: &str,
+    secret_keys: &[String],
+) -> bool {
+    let Some(store) = credentials else {
+        return false;
+    };
+    secret_keys.iter().any(|key| {
+        match store.get_password(&mcp_secret_account_key(server_name, key)) {
+            Ok(Some(value)) => value.is_empty(),
+            Ok(None) => true,
+            Err(_) => false,
+        }
+    })
+}
+
 /// Read-only scan of library MCP bodies vs registered client configs.
 pub fn scan_mcp(
     paths: &OpenPaths,
     home: &Path,
     appdata: &Path,
     name_query: &str,
+) -> Result<McpPage, OpenError> {
+    scan_mcp_with_credentials(paths, home, appdata, name_query, None)
+}
+
+/// Same as [`scan_mcp`], and sets `secrets_missing` when a store is provided.
+pub fn scan_mcp_with_credentials(
+    paths: &OpenPaths,
+    home: &Path,
+    appdata: &Path,
+    name_query: &str,
+    credentials: Option<&dyn CredentialStore>,
 ) -> Result<McpPage, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let query = name_query.trim().to_ascii_lowercase();
@@ -345,13 +378,18 @@ pub fn scan_mcp(
             } else {
                 "modified"
             };
-            let masked = mask_definition_json(def, &library_bodies.get(name).map(|b| b.secret_keys.as_slice()).unwrap_or(&[]));
+            let secret_keys = library_bodies
+                .get(name)
+                .map(|b| b.secret_keys.as_slice())
+                .unwrap_or(&[]);
+            let masked = mask_definition_json(def, secret_keys);
             by_source.entry(source.to_string()).or_default().push(McpEntry {
                 name: name.clone(),
                 in_library,
                 expected_agents,
                 expected_machines,
                 masked_definition: masked,
+                secrets_missing: secrets_missing(credentials, name, secret_keys),
             });
         }
 
@@ -379,6 +417,7 @@ pub fn scan_mcp(
                     expected_agents: body.expected_agents.clone(),
                     expected_machines: body.expected_machines.clone(),
                     masked_definition: masked,
+                    secrets_missing: secrets_missing(credentials, name, &body.secret_keys),
                 });
         }
 
@@ -440,6 +479,7 @@ pub fn scan_mcp(
             client_statuses,
             summary_source: summary,
             masked_definition: mask_definition_json(&body.definition, &body.secret_keys),
+            secrets_missing: secrets_missing(credentials, name, &body.secret_keys),
         });
     }
     library_servers.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2613,5 +2653,45 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
 
         let err = import_mcp_many(&paths, &mut creds, "cursor", &[], &[]).unwrap_err();
         assert!(err.to_string().contains("请至少选择一个"));
+    }
+
+    #[test]
+    fn scan_marks_missing_secret_on_this_machine() {
+        let (_c, _p, paths, home, appdata) = setup();
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        write_library_body(
+            &library,
+            "demo",
+            &McpServerBody {
+                definition: json!({"command": "echo", "env": {"API_KEY": ""}}),
+                secret_keys: vec!["env.API_KEY".into()],
+                expected_agents: vec![],
+                expected_machines: vec![],
+            },
+        )
+        .unwrap();
+
+        let mut creds = MemoryCredentials::new();
+        let missing =
+            scan_mcp_with_credentials(&paths, &home, &appdata, "", Some(&creds)).unwrap();
+        let row = missing
+            .library_servers
+            .iter()
+            .find(|s| s.name == "demo")
+            .unwrap();
+        assert!(row.secrets_missing);
+
+        creds
+            .set_password(&mcp_secret_account_key("demo", "env.API_KEY"), "x")
+            .unwrap();
+        let present =
+            scan_mcp_with_credentials(&paths, &home, &appdata, "", Some(&creds)).unwrap();
+        let row = present
+            .library_servers
+            .iter()
+            .find(|s| s.name == "demo")
+            .unwrap();
+        assert!(!row.secrets_missing);
     }
 }

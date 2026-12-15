@@ -51,7 +51,8 @@ pub use mcp::{
     delete_mcp_from_library_with_credentials, import_mcp, import_mcp_many, install_mcp,
     install_mcp_many, mcp_preset_offers, mcp_secret_account_key, migrate_mcp,
     overwrite_mcp_from_library, preview_delete_mcp, preview_delete_mcp_from_library, read_mcp_diff,
-    register_mcp_client, scan_mcp, set_mcp_expected_install, unregister_mcp_client, CopyMcpResult,
+    register_mcp_client, scan_mcp, scan_mcp_with_credentials, set_mcp_expected_install,
+    unregister_mcp_client, CopyMcpResult,
     DeleteLibraryMcpPreview, DeleteMcpPreview, McpClientRegistration, McpClientScan, McpDiffSides,
     McpEntry, McpGroup, McpPage, McpPresetOffer, McpServerBody,
 };

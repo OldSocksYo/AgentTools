@@ -61,11 +61,29 @@ type SharedProps = {
 
 type Props = SharedProps & (LibraryProps | ClientProps);
 
-function passesFilter(source: string, filter: McpStatusFilter): boolean {
+function passesFilter(
+  source: string,
+  filter: McpStatusFilter,
+  secretsMissing = false,
+): boolean {
   if (filter === "all") {
     return true;
   }
+  if (filter === "secretsMissing") {
+    return secretsMissing;
+  }
   return source === filter;
+}
+
+function SecretMissingChip() {
+  return (
+    <span
+      className="status-chip tone-warn"
+      title="定义已经在库里，这台电脑的凭据里还没有对应密钥。密钥不会随库同步。"
+    >
+      缺密钥
+    </span>
+  );
 }
 
 function flattenGroups(groups: McpGroup[]): { entry: McpEntry; source: string }[] {
@@ -93,7 +111,9 @@ export default function McpListPane(props: Props) {
   const visibleLibraryRows =
     props.mode === "library"
       ? props.rows
-          .filter((row) => passesFilter(row.summarySource, props.statusFilter))
+          .filter((row) =>
+            passesFilter(row.summarySource, props.statusFilter, row.secretsMissing),
+          )
           .slice()
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
@@ -101,7 +121,9 @@ export default function McpListPane(props: Props) {
     props.mode === "client"
       ? new Set(
           flatClientRows
-            .filter((row) => passesFilter(row.source, props.statusFilter))
+            .filter((row) =>
+              passesFilter(row.source, props.statusFilter, row.entry.secretsMissing),
+            )
             .map((row) => row.entry.name),
         )
       : new Set(visibleLibraryRows.map((row) => row.name));
@@ -129,6 +151,18 @@ export default function McpListPane(props: Props) {
     push("notInstalled", "未安装", "miss");
     push("modified", "有改动", "warn");
     push("localOnly", "未入库", "local");
+    const missingSecrets =
+      props.mode === "library"
+        ? props.rows.filter((row) => row.secretsMissing).length
+        : flatClientRows.filter((row) => row.entry.secretsMissing).length;
+    if (missingSecrets > 0) {
+      chips.push({
+        id: "secretsMissing",
+        label: "缺密钥",
+        count: missingSecrets,
+        tone: "warn",
+      });
+    }
     return chips;
   }, [flatClientRows, props]);
 
@@ -136,14 +170,24 @@ export default function McpListPane(props: Props) {
     <section className="skills-list-pane">
       <div className="skills-command">
         <div className="list-toolbar-main">
-          {props.mode === "client" && props.client ? (
-            <div className="slot-path" title={props.client.configPath}>
-              {props.client.format === "toml" ? "TOML" : "JSON"} · {props.client.configPath}
-              {props.client.writable ? "" : " · 只读"}
-            </div>
-          ) : (
-            <div className="slot-path">MCP 库</div>
-          )}
+          <div className="list-context">
+            <h2 className="list-context-title">
+              {props.mode === "client" && props.client
+                ? props.client.displayName
+                : "MCP 库"}
+            </h2>
+            {props.mode === "client" && props.client ? (
+              <div className="list-context-path" title={props.client.configPath}>
+                {props.client.format === "toml" ? "TOML" : "JSON"} ·{" "}
+                {props.client.configPath}
+                {props.client.writable ? "" : " · 只读"}
+              </div>
+            ) : (
+              <div className="list-context-path">
+                库里的 MCP，再安装到各个客户端
+              </div>
+            )}
+          </div>
           <div className="list-toolbar-row">
             <input
               ref={props.nameFilterRef}
@@ -208,7 +252,7 @@ export default function McpListPane(props: Props) {
         {props.mode === "library" ? (
           props.rows.length === 0 ? (
             <p className="empty empty-hero">
-              库里还没有 MCP 正文。
+              库里还没有 MCP。
               <span className="empty-sub">
                 先在设置登记客户端，再从客户端「收入库」。
               </span>
@@ -404,6 +448,7 @@ function LibraryMcpList({
                       {statusChip.label}
                     </span>
                   ) : null}
+                  {row.secretsMissing ? <SecretMissingChip /> : null}
                 </span>
                 <span className="status-matrix" aria-label="各客户端状态">
                   {clients.map((client) => {
@@ -488,7 +533,7 @@ function ClientServerList({
   onDeleteNames: (names: string[]) => void;
 }) {
   const rows = flattenGroups(groups).filter((row) =>
-    passesFilter(row.source, filter),
+    passesFilter(row.source, filter, row.entry.secretsMissing),
   );
 
   if (rows.length === 0) {
@@ -564,6 +609,7 @@ function ClientServerList({
                     {statusChip.label}
                   </span>
                 ) : null}
+                {entry.secretsMissing ? <SecretMissingChip /> : null}
               </span>
             </button>
             <div className="row-actions">

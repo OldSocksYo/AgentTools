@@ -32,7 +32,7 @@ export function McpLibraryDeleteConfirmDialog({
           确认从库删除
         </h3>
         <p className="modal-lead">
-          将从库删除正文：{pending.serverNames.join("、")}
+          将删除库里的 MCP：{pending.serverNames.join("、")}
         </p>
         {pending.preview.warnings.length > 0 ? (
           <ul className="delete-warnings">
@@ -42,7 +42,7 @@ export function McpLibraryDeleteConfirmDialog({
           </ul>
         ) : (
           <p className="hint">
-            仅删除库里的 MCP 正文与密钥记录；各客户端配置不受影响。
+            删除只动库里的 MCP 与密钥记录；各客户端配置不受影响。
           </p>
         )}
         <div className="modal-actions">
@@ -102,7 +102,9 @@ export function McpDeleteConfirmDialog({
             ))}
           </ul>
         ) : (
-          <p className="hint">库里的正文默认保留，除非下方勾选同时从库删除。</p>
+          <p className="hint">
+            删除只改这个客户端的配置；库里的 MCP 默认保留，除非下方勾选。
+          </p>
         )}
         {pending.serverNames.length === 1 && pending.inLibrary ? (
           <label className="also-delete-library">
@@ -111,7 +113,7 @@ export function McpDeleteConfirmDialog({
               checked={pending.alsoDeleteLibrary}
               onChange={(event) => onToggleAlsoDeleteLibrary(event.target.checked)}
             />
-            同时从库删除正文
+            同时删除库里的 MCP
           </label>
         ) : null}
         <div className="modal-actions">
@@ -162,6 +164,9 @@ export function McpTransferOverwriteDialog({
         <p className="modal-lead">
           目标「{pending.targetLabel}」上已有同名但内容不同：
           {pending.needsConfirm.join("、")}
+        </p>
+        <p className="hint">
+          覆盖会改目标客户端上的同名配置；确认前不会改动目标。
         </p>
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>

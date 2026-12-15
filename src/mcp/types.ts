@@ -4,6 +4,8 @@ export type McpEntry = {
   expectedAgents: string[];
   expectedMachines: string[];
   maskedDefinition: string;
+  /** Library lists a secret, and this machine's credential store does not have it. */
+  secretsMissing?: boolean;
 };
 
 export type McpGroup = {
@@ -36,6 +38,8 @@ export type McpLibraryRow = {
   clientStatuses: Record<string, string>;
   summarySource: string;
   maskedDefinition: string;
+  /** Library lists a secret, and this machine's credential store does not have it. */
+  secretsMissing?: boolean;
 };
 
 export type McpPage = {
@@ -104,7 +108,8 @@ export type McpStatusFilter =
   | "consistent"
   | "notInstalled"
   | "modified"
-  | "localOnly";
+  | "localOnly"
+  | "secretsMissing";
 
 export type McpCustomForm = {
   displayName: string;
