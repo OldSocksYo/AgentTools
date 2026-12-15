@@ -33,7 +33,7 @@ export default function ImportAllLocalDialog({
           收入库（全部未入库）
         </h3>
         <p className="modal-lead">
-          把各 Agent（含通用）槽位上、只在本机还没有进库的 skill 写入技能库；库中已有的同名项会跳过，不会覆盖。
+          把各 Agent（含通用）里、只在本机还没有进库的 skill 写入技能库；库中已有的同名项会跳过，不会覆盖。
         </p>
         <p className="hint">
           待收入 {preview.toImport.length} 个

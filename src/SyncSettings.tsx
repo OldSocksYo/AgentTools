@@ -543,7 +543,7 @@ export default function SyncSettings({
           <div className="settings-col">
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 Agent</h3>
-            <p className="sync-settings-lead">预置或自定义槽位；工作台「Agent」页只看这里登记的项。</p>
+            <p className="sync-settings-lead">预置或自己填的技能目录；工作台「Agent」页只看这里登记的项。</p>
             <AgentRegister
               page={skillPage}
               onRegistered={(result) => {

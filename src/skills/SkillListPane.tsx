@@ -76,6 +76,7 @@ type AgentProps = {
 };
 
 type SharedProps = {
+  contextTitle: string;
   nameQuery: string;
   onNameQuery: (query: string) => void;
   nameFilterRef: RefObject<HTMLInputElement | null>;
@@ -250,7 +251,7 @@ export default function SkillListPane(props: Props) {
     if (props.canRepairLock) {
       maintenanceItems.push({
         id: "repair-lock",
-        label: `补全锁记录${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
+        label: `补上安装记录${missingLockCount > 0 ? ` ${missingLockCount}` : ""}`,
         onSelect: props.onRepairLock,
         disabled: props.busy,
       });
@@ -264,14 +265,17 @@ export default function SkillListPane(props: Props) {
     <section className="skills-list-pane">
       <div className="skills-command">
         <div className="list-toolbar-main">
-          {props.mode === "agent" && props.slot ? (
-            <div className="slot-path" title={props.slot.path}>
-              {props.slot.path}
-              {props.slot.writable ? "" : " · 只读"}
-            </div>
-          ) : (
-            <div className="slot-path">技能库</div>
-          )}
+          <div className="list-context">
+            <h2 className="list-context-title">{props.contextTitle}</h2>
+            {props.mode === "agent" && props.slot ? (
+              <div className="list-context-path" title={props.slot.path}>
+                {props.slot.path}
+                {props.slot.writable ? "" : " · 只读"}
+              </div>
+            ) : (
+              <div className="list-context-path">库里的 skill，再安装到各个 Agent</div>
+            )}
+          </div>
 
           <div className="list-toolbar-row">
             <input
@@ -279,8 +283,8 @@ export default function SkillListPane(props: Props) {
               className="name-filter-inline"
               value={props.nameQuery}
               onChange={(event) => props.onNameQuery(event.target.value)}
-              placeholder="搜索 skill 名"
-              aria-label="搜索 skill 名"
+              placeholder="搜索名称或说明"
+              aria-label="搜索名称或说明"
             />
             <select
               className="status-select"
@@ -349,7 +353,7 @@ export default function SkillListPane(props: Props) {
                   title="这些 skill 像是工具装的，但锁文件里没有记录。可合并对端锁，或用 CLI 按名安装。"
                   onClick={props.onRepairLock}
                 >
-                  补全锁记录 {missingLockCount}
+                  补上安装记录 {missingLockCount}
                 </button>
               ) : null}
             </div>
@@ -389,7 +393,7 @@ export default function SkillListPane(props: Props) {
             <p className="empty empty-hero">
               库里还没有 skill。
               <span className="empty-sub">
-                从 Agent「收入库」，或把正文放进库的 skills/。
+                从某个 Agent 「收入库」，或把文件夹放进库的 skills/ 目录。
               </span>
             </p>
           ) : visibleLibraryRows.length === 0 ? (
@@ -633,6 +637,9 @@ function LibraryList({
               >
                 <span className="skill-row-main">
                   <span className="skill-name">{row.name}</span>
+                  {row.description ? (
+                    <span className="skill-desc">{row.description}</span>
+                  ) : null}
                   {statusChip ? (
                     <span className={`status-chip tone-${statusChip.tone}`}>
                       <span className="status-dot" aria-hidden />
@@ -763,7 +770,7 @@ function AgentSkillList({
       {rows.length === 0 ? (
         <p className="empty">
           {groups.every((g) => g.skills.length === 0)
-            ? "这个槽位还没有 skill。"
+            ? "这个 Agent 里还没有 skill。"
             : "没有匹配的 skill。试试清空搜索或换筛选。"}
         </p>
       ) : (
@@ -798,7 +805,7 @@ function AgentSkillList({
               if (missingLock) {
                 moreItems.push({
                   id: "repair",
-                  label: "补全锁记录",
+                  label: "补上安装记录",
                   onSelect: () => onRepairLockName(skill.name),
                   disabled: busy,
                 });
@@ -859,6 +866,9 @@ function AgentSkillList({
                   >
                     <span className="skill-row-main">
                       <span className="skill-name">{skill.name}</span>
+                      {skill.description ? (
+                        <span className="skill-desc">{skill.description}</span>
+                      ) : null}
                       {statusChip ? (
                         <span className={`status-chip tone-${statusChip.tone}`}>
                           <span className="status-dot" aria-hidden />

@@ -249,7 +249,7 @@ pub fn preview_dedupe_cleanup(
 
     for name in &selected {
         let Some(group) = name_groups.get(name.as_str()) else {
-            warnings.push(format!("「{name}」不是跨槽同名重复，已跳过。"));
+            warnings.push(format!("「{name}」不是多个 Agent 里的同名重复，已跳过。"));
             continue;
         };
         let in_library = group.locations.iter().any(|l| l.in_library);
@@ -268,7 +268,7 @@ pub fn preview_dedupe_cleanup(
             }
             Some(_) => {
                 warnings.push(format!(
-                    "「{name}」指定的保留槽位无效或只读，已改用默认保留规则。"
+                    "「{name}」指定要保留的 Agent 无效或只读，已改用默认保留规则。"
                 ));
                 default_keep_location(group)
             }
@@ -286,11 +286,11 @@ pub fn preview_dedupe_cleanup(
             let keep_label = &keep.agent_display_name;
             if in_library {
                 warnings.push(format!(
-                    "「{name}」保留「{keep_label}」，卸其它可写槽位；库中已有正文时会用库版本对齐保留槽位。"
+                    "「{name}」保留「{keep_label}」，卸掉其它可写的 Agent；库里已有正文时，会用库里的版本对齐保留的那一份。"
                 ));
             } else {
                 warnings.push(format!(
-                    "「{name}」库中无正文；仅保留「{keep_label}」上的本机副本，卸其它槽位，不会自动收入库。"
+                    "「{name}」库里没有正文；只保留「{keep_label}」上的这一份，卸掉其它 Agent，不会自动收入库。"
                 ));
             }
         }
@@ -298,7 +298,7 @@ pub fn preview_dedupe_cleanup(
         for loc in &group.locations {
             if !loc.writable {
                 warnings.push(format!(
-                    "「{name}」在只读槽位 {} 上，无法自动删除。",
+                    "「{name}」在只读的 Agent「{}」上，无法自动删除。",
                     loc.agent_display_name
                 ));
                 continue;

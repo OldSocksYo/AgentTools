@@ -47,7 +47,7 @@ export function LibraryDeleteConfirmDialog({
             ))}
           </ul>
         ) : (
-          <p className="hint">仅删除库里的正文与期望安装记录；各 Agent 槽位上的副本不受影响。</p>
+          <p className="hint">仅删除库里的正文与期望安装记录；各 Agent 里已经装上的副本不受影响。</p>
         )}
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>
@@ -102,7 +102,7 @@ export function DeleteConfirmDialog({
           确认删除
         </h3>
         <p className="modal-lead">
-          将从当前槽位删除：{pendingDelete.skillNames.join("、")}
+          将从这个 Agent 删除：{pendingDelete.skillNames.join("、")}
         </p>
         {pendingDelete.preview.warnings.length > 0 ? (
           <ul className="delete-warnings">
@@ -111,12 +111,14 @@ export function DeleteConfirmDialog({
             ))}
           </ul>
         ) : canAlsoDeleteLibrary ? (
-          <p className="hint">库里的正文默认保留；若要一并删掉，请勾选下方选项。</p>
+          <p className="hint">
+            只删这个 Agent 里的副本，库里的正文默认保留；若要一并删掉，请勾选下方选项。
+          </p>
         ) : (
           <p className="hint">
             {singleName
-              ? "仅删除当前槽位上的这一份；库里没有同名正文。"
-              : "仅从当前槽位删除所选 skill；库正文不受影响。"}
+              ? "只删这个 Agent 里的这一份；库里没有同名正文，库不受影响。"
+              : "只从这个 Agent 删除所选 skill；库正文不受影响。"}
           </p>
         )}
         {canAlsoDeleteLibrary ? (
@@ -368,9 +370,13 @@ export function UpgradeAdoptDialog({
           升级完成
         </h3>
         <p className="modal-lead">
-          库中也有同名正文：{pending.skillNames.join("、")}。是否用槽位上的新版本更新库？
+          库中也有同名正文：{pending.skillNames.join("、")}。要把这个 Agent
+          上的新版本写回库吗？
         </p>
-        <p className="hint">选择「保持库不动」则只保留槽位升级结果，库正文不变。</p>
+        <p className="hint">
+          「写回库」会改库里的正文，这个 Agent 不动。选「保持库不动」则只保留这个 Agent
+          的升级结果，库正文不变。
+        </p>
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onSkip}>
             保持库不动
@@ -381,7 +387,7 @@ export function UpgradeAdoptDialog({
             disabled={busy}
             onClick={onConfirm}
           >
-            {busy ? "处理中…" : "用槽位更新库"}
+            {busy ? "处理中…" : "写回库"}
           </button>
         </div>
       </div>
@@ -423,7 +429,7 @@ export function LockRepairConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="skill-lock-repair-title" className="modal-title">
-          补全锁记录
+          补上安装记录
         </h3>
         <p className="modal-lead">
           「{pending.agentLabel}」上有 {nameHint}：目录在、锁里没有。可靠做法只有两条，不要本机拼写假锁。

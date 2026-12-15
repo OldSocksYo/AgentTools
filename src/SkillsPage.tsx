@@ -7,6 +7,7 @@ import {
   libraryEntryAsSkill,
   writableNotInstalledSlots,
 } from "./skills/library";
+import InboxBar, { skillInboxItems } from "./skills/InboxBar";
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
@@ -62,6 +63,22 @@ type PendingTargetPick = {
   skillNames: string[];
 };
 
+function agentSlotWithSource(
+  page: SkillPage | null,
+  source: string,
+): { agent: AgentScan; slotPath: string } | null {
+  for (const agent of page?.agents ?? []) {
+    for (const slot of agent.slots) {
+      for (const group of slot.groups) {
+        if (group.source === source && group.skills.length > 0) {
+          return { agent, slotPath: slot.path };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function firstWritableSlot(agent: AgentScan): string | null {
   const writable = agent.slots.find((slot) => slot.writable);
   return writable?.path ?? null;
@@ -104,6 +121,7 @@ export default function SkillsPage({
   const [nameQuery, setNameQuery] = useState("");
   const nameFilterRef = useRef<HTMLInputElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const inboxFilterRef = useRef<StatusFilter | null>(null);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -318,7 +336,8 @@ export default function SkillsPage({
     setCopyDiffFiles([]);
     setCopyDiffPath(null);
     setCopyDiffSides(null);
-    setStatusFilter("all");
+    setStatusFilter(inboxFilterRef.current ?? "all");
+    inboxFilterRef.current = null;
     setScopeFilter("all");
     setPendingLibraryMeta(null);
     setPendingLibraryInstallNames(null);
@@ -1011,7 +1030,7 @@ export default function SkillsPage({
         writableNotInstalledSlots(page?.agents ?? [], name).length > 0,
     );
     if (installable.length === 0) {
-      onError("没有可安装的目标槽位");
+      onError("没有可以安装的 Agent");
       return;
     }
     setPendingLockRepair(null);
@@ -1047,7 +1066,7 @@ export default function SkillsPage({
         installed += 1;
       }
       if (installed === 0) {
-        throw new Error("所选槽位上这些 skill 都已安装或不适用");
+        throw new Error("这些 skill 在所选 Agent 里都已经装过，或不适用");
       }
       setPendingLibraryInstallNames(null);
       setCheckedSkills({});
@@ -1270,7 +1289,7 @@ export default function SkillsPage({
         );
       }
       if (groups.length === 0) {
-        onError("所选 skill 不是跨槽同名重复");
+        onError("所选 skill 不是多个 Agent 里的同名重复");
         return;
       }
       const names = groups.map((group) => group.key);
@@ -1559,6 +1578,100 @@ export default function SkillsPage({
   const detailStatusLabel = selectedSkill
     ? sourceLabel(selectedSkill.source)
     : "";
+  const contextTitle =
+    view === "library"
+      ? "技能库"
+      : (page?.agents.find((agent) => agent.id === view.agentId)?.displayName ??
+        "Agent");
+  const inboxItems = skillInboxItems(page);
+  const fillCount = inboxItems.find((item) => item.id === "notInstalled")?.count ?? 0;
+
+  function openInbox(id: StatusFilter) {
+    const next = statusFilter === id ? "all" : id;
+    if (next === "all") {
+      setStatusFilter("all");
+      return;
+    }
+    const inLibrary = libraryRows.some((row) => row.summarySource === id);
+    if (inLibrary) {
+      if (view !== "library") {
+        inboxFilterRef.current = next;
+        setView("library");
+        return;
+      }
+      setStatusFilter(next);
+      return;
+    }
+    const hit = agentSlotWithSource(page, id);
+    if (
+      hit &&
+      (view === "library" ||
+        view.agentId !== hit.agent.id ||
+        view.slotPath !== hit.slotPath)
+    ) {
+      inboxFilterRef.current = next;
+      selectAgent(hit.agent, hit.slotPath);
+      return;
+    }
+    setStatusFilter(next);
+  }
+
+  async function fillThisMachine() {
+    const agents = page?.agents ?? [];
+    const names = new Set<string>();
+    for (const agent of agents) {
+      for (const slot of agent.slots) {
+        for (const group of slot.groups) {
+          if (group.source !== "notInstalled") {
+            continue;
+          }
+          for (const skill of group.skills) {
+            names.add(skill.name);
+          }
+        }
+      }
+    }
+    const skillNames = [...names].filter(
+      (name) => writableNotInstalledSlots(agents, name).length > 0,
+    );
+    if (skillNames.length === 0) {
+      onError("没有可以安装的 Agent");
+      return;
+    }
+    const busyLabel =
+      skillNames.length === 1
+        ? `正在安装「${skillNames[0]}」…`
+        : `正在补齐 ${skillNames.length} 个 skill…`;
+    if (!beginBusy(busyLabel)) {
+      return;
+    }
+    try {
+      let installed = 0;
+      for (const skillName of skillNames) {
+        const applicable = writableNotInstalledSlots(agents, skillName).map(
+          (candidate) => candidate.slotPath,
+        );
+        if (applicable.length === 0) {
+          continue;
+        }
+        await invoke("install_skill_to_slots", {
+          skillName,
+          slotPaths: applicable,
+        });
+        installed += 1;
+      }
+      if (installed === 0) {
+        throw new Error("这些 skill 在所选 Agent 里都已经装过，或不适用");
+      }
+      setCheckedSkills({});
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
 
   const dialogOpen = Boolean(
     pendingTargetPick ||
@@ -1589,6 +1702,15 @@ export default function SkillsPage({
   }, [drawerOpen, dialogOpen]);
 
   return (
+    <>
+    <InboxBar
+      items={inboxItems}
+      active={statusFilter}
+      fillCount={fillCount}
+      busy={busy}
+      onPick={openInbox}
+      onFill={() => void fillThisMachine()}
+    />
     <div className={drawerOpen ? "skills-page with-detail" : "skills-page"}>
       <SkillSidebar
         page={page}
@@ -1606,6 +1728,7 @@ export default function SkillsPage({
       {view === "library" ? (
         <SkillListPane
           mode="library"
+          contextTitle={contextTitle}
           rows={libraryRows}
           agents={page?.agents ?? []}
           selectedName={selectedSkill?.skill.name ?? null}
@@ -1641,6 +1764,7 @@ export default function SkillsPage({
       ) : (
         <SkillListPane
           mode="agent"
+          contextTitle={contextTitle}
           slot={selectedSlot}
           groups={selectedSlot?.groups ?? []}
           selectedSkill={selectedSkill}
@@ -1914,5 +2038,6 @@ export default function SkillsPage({
         </aside>
       ) : null}
     </div>
+    </>
   );
 }

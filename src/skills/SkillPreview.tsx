@@ -145,7 +145,7 @@ export default function SkillPreview({ preview, loading, error }: Props) {
     return null;
   }
 
-  const originLabel = preview.origin === "slot" ? "本机槽位" : "技能库";
+  const originLabel = preview.origin === "slot" ? "这个 Agent" : "技能库";
   const hasMeta = Boolean(parsed.title || parsed.description || parsed.meta.length > 0);
 
   function onProseScroll() {

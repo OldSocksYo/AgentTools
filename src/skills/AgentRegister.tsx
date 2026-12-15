@@ -106,7 +106,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
                 </button>
               </div>
               {agent.slots.length === 0 ? (
-                <span className="registered-agent-path">无槽位</span>
+                <span className="registered-agent-path">还没设技能目录</span>
               ) : (
                 agent.slots.map((slot) => (
                   <span
@@ -123,7 +123,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
           ))}
         </ul>
       ) : (
-        <p className="empty">还没有登记 Agent。可点预置建议，或填写自定义槽位路径。</p>
+        <p className="empty">还没有登记 Agent。可点预置建议，或填写自己填的技能目录。</p>
       )}
 
       {offers.length > 0 ? (
@@ -163,7 +163,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
           <div className="path-field">
             <input
               value={custom.slotPath}
-              placeholder="槽位绝对路径"
+              placeholder="技能目录的完整路径"
               onChange={(event) => setCustom({ ...custom, slotPath: event.target.value })}
             />
             <button

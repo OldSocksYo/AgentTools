@@ -67,7 +67,7 @@ pub fn read_skill_preview(
         _ if library_dir.join(SKILL_MD).is_file() => ("library", library_dir),
         Some(dir) => {
             return Err(OpenError::Skill(format!(
-                "找不到 skill「{skill_name}」的 SKILL.md（槽位：{}）",
+                "找不到 skill「{skill_name}」的 SKILL.md（目录：{}）",
                 dir.display()
             )));
         }
@@ -934,7 +934,7 @@ pub fn preview_delete_library_skills(
         if skill_on_any_registered_slot(&profile, name) {
             still_on_slots.push(name.clone());
             warnings.push(format!(
-                "「{name}」仍在部分 Agent 槽位上；删库后那些副本会变成「只在本机」。"
+                "「{name}」仍装在部分 Agent 上；删库后那些副本会变成「未入库」。"
             ));
         }
     }

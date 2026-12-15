@@ -66,7 +66,7 @@ function SkillDetailBody(props: Props) {
                 disabled={props.busy}
                 onClick={props.onInstall}
               >
-                安装到当前槽位
+                安装到这个 Agent
               </button>
             ) : null}
             {showUpgrade ? (
@@ -74,7 +74,7 @@ function SkillDetailBody(props: Props) {
                 type="button"
                 className="btn primary compact"
                 disabled={props.busy}
-                title="上游有新版本时执行 npx skills update，不会用库覆盖槽位"
+                title="上游有新版本时执行 npx skills update，不会用库覆盖这个 Agent"
                 onClick={props.onUpgrade}
               >
                 升级
@@ -88,7 +88,7 @@ function SkillDetailBody(props: Props) {
                   disabled={props.busy || !canWriteSlot}
                   onClick={props.onOverwrite}
                 >
-                  用库覆盖槽位
+                  用库覆盖这个 Agent
                 </button>
                 <button
                   type="button"
@@ -96,11 +96,16 @@ function SkillDetailBody(props: Props) {
                   disabled={props.busy}
                   onClick={props.onAdopt}
                 >
-                  用槽位更新库
+                  写回库
                 </button>
               </>
             ) : null}
           </div>
+        ) : null}
+        {showDiffActions ? (
+          <p className="detail-action-hint">
+            覆盖会改这个 Agent 里的文件，库不动。写回库会改库里的正文，这个 Agent 不动。
+          </p>
         ) : null}
       </header>
 
@@ -131,7 +136,7 @@ function SkillDetailBody(props: Props) {
           {props.diffSides ? (
             <TextDiffView
               leftLabel="库"
-              rightLabel="槽位"
+              rightLabel="这个 Agent"
               leftText={props.diffSides.libraryText}
               rightText={props.diffSides.slotText}
             />

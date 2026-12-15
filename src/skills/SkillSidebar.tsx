@@ -36,13 +36,13 @@ export default function SkillSidebar({
           onClick={onSelectLibrary}
         >
           <span className="side-nav-main">
-            <span className="side-nav-title">全部库</span>
+            <span className="side-nav-title">技能库</span>
             <span className="side-nav-count">{libraryCount}</span>
           </span>
           {libraryNotInstalled > 0 ? (
             <span className="side-nav-meta">未装齐 {libraryNotInstalled}</span>
           ) : (
-            <span className="side-nav-meta">库内正文</span>
+            <span className="side-nav-meta">库里的 skill</span>
           )}
         </button>
 

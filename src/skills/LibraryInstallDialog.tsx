@@ -39,8 +39,8 @@ export default function LibraryInstallDialog({
     skillNames.length === 1 ? `安装 ${skillNames[0]}` : `安装 ${skillNames.length} 个 skill`;
   const lead =
     skillNames.length === 1
-      ? "勾选要安装到的槽位（仅列出未安装且可写的）。"
-      : `已选 ${skillNames.length} 个 skill。勾选目标槽位；每个 skill 只会装到尚未安装它的槽位。`;
+      ? "勾选要装到的 Agent（仅列出未安装且可写的）。"
+      : `已选 ${skillNames.length} 个 skill。勾选要装到的 Agent；每个 skill 只会装到尚未安装它的 Agent。`;
 
   return (
     <CheckboxPickDialog
@@ -48,7 +48,7 @@ export default function LibraryInstallDialog({
       title={title}
       lead={lead}
       items={items}
-      emptyText="没有可安装的目标槽位。"
+      emptyText="没有可以安装的 Agent。"
       resetKey={skillNames.join("\0")}
       defaultSelectedIds={defaultSelectedIds}
       busy={busy}
