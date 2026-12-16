@@ -45,7 +45,7 @@ use agenttools_core::{
     reconcile_git_on_open as core_reconcile_git_on_open,
     reconcile_webdav_on_open as core_reconcile_webdav_on_open,
     register_agent as core_register_agent, register_mcp_client as core_register_mcp_client,
-    unregister_agent as core_unregister_agent,
+    remove_agent_slot as core_remove_agent_slot, unregister_agent as core_unregister_agent,
     unregister_mcp_client as core_unregister_mcp_client,
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
     scan_mcp_with_credentials as core_scan_mcp_with_credentials,
@@ -227,6 +227,11 @@ fn register_agent(registration: AgentRegistration) -> Result<(), String> {
 #[tauri::command]
 fn unregister_agent(agent_id: String) -> Result<(), String> {
     core_unregister_agent(&open_paths()?, &agent_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_agent_slot(agent_id: String, slot_path: String) -> Result<(), String> {
+    core_remove_agent_slot(&open_paths()?, &agent_id, &slot_path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1062,6 +1067,7 @@ pub fn run() {
             set_library_path,
             register_agent,
             unregister_agent,
+            remove_agent_slot,
             scan_skills,
             catalog_stamp,
             import_skills,

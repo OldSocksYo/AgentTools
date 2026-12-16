@@ -11,6 +11,9 @@ type Props = {
 
 export default function AgentRegister({ page, onRegistered, onError }: Props) {
   const [custom, setCustom] = useState<CustomForm>(emptyCustom);
+  const [drafts, setDrafts] = useState<Record<string, { path: string; writable: boolean }>>(
+    {},
+  );
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -36,17 +39,20 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
     displayName: string;
     slotPath: string;
     writable: boolean;
-  }) {
+  }): Promise<boolean> {
+    let ok = false;
     await withBusy(async () => {
       try {
         await invoke("register_agent", { registration });
         const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
         onRegistered(result);
         onError(null);
+        ok = true;
       } catch (e) {
         onError(e instanceof Error ? e.message : String(e));
       }
     });
+    return ok;
   }
 
   async function unregister(agentId: string) {
@@ -60,6 +66,44 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
         onError(e instanceof Error ? e.message : String(e));
       }
     });
+  }
+
+  function draftFor(agentId: string) {
+    return drafts[agentId] ?? { path: "", writable: true };
+  }
+
+  async function removeSlot(agentId: string, slotPath: string) {
+    await withBusy(async () => {
+      try {
+        await invoke("remove_agent_slot", { agentId, slotPath });
+        const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(e instanceof Error ? e.message : String(e));
+      }
+    });
+  }
+
+  async function addSlot(agentId: string, displayName: string) {
+    const draft = draftFor(agentId);
+    const slotPath = draft.path.trim();
+    if (!slotPath) {
+      onError("请填写目录");
+      return;
+    }
+    const ok = await register({
+      id: agentId,
+      displayName,
+      slotPath,
+      writable: draft.writable,
+    });
+    if (ok) {
+      setDrafts((prev) => ({
+        ...prev,
+        [agentId]: { path: "", writable: draft.writable },
+      }));
+    }
   }
 
   async function registerOffer(offer: PresetOffer) {
@@ -109,16 +153,95 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
                 <span className="registered-agent-path">还没设技能目录</span>
               ) : (
                 agent.slots.map((slot) => (
-                  <span
-                    key={slot.path}
-                    className="registered-agent-path"
-                    title={slot.path}
-                  >
-                    {slot.path}
-                    {slot.writable ? "" : " · 只读"}
-                  </span>
+                  <div key={slot.path} className="registered-agent-row">
+                    <span className="registered-agent-path" title={slot.path}>
+                      {slot.path}
+                      {slot.writable ? "" : " · 只读"}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      disabled={busy}
+                      onClick={() => void removeSlot(agent.id, slot.path)}
+                    >
+                      移除
+                    </button>
+                  </div>
                 ))
               )}
+              <div className="path-field">
+                <input
+                  value={draftFor(agent.id).path}
+                  placeholder="再添加一个技能目录"
+                  onChange={(event) =>
+                    setDrafts((prev) => ({
+                      ...prev,
+                      [agent.id]: {
+                        path: event.target.value,
+                        writable: draftFor(agent.id).writable,
+                      },
+                    }))
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() =>
+                    void pickDirectory("选择技能目录").then((path) => {
+                      if (path) {
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [agent.id]: {
+                            path,
+                            writable: draftFor(agent.id).writable,
+                          },
+                        }));
+                      }
+                    })
+                  }
+                >
+                  浏览…
+                </button>
+              </div>
+              <div className="manage-mode">
+                <label>
+                  <input
+                    type="radio"
+                    name={`slot-mode-${agent.id}`}
+                    checked={draftFor(agent.id).writable}
+                    onChange={() =>
+                      setDrafts((prev) => ({
+                        ...prev,
+                        [agent.id]: { path: draftFor(agent.id).path, writable: true },
+                      }))
+                    }
+                  />
+                  可管理
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name={`slot-mode-${agent.id}`}
+                    checked={!draftFor(agent.id).writable}
+                    onChange={() =>
+                      setDrafts((prev) => ({
+                        ...prev,
+                        [agent.id]: { path: draftFor(agent.id).path, writable: false },
+                      }))
+                    }
+                  />
+                  只读
+                </label>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => void addSlot(agent.id, agent.displayName)}
+                >
+                  添加目录
+                </button>
+              </div>
             </li>
           ))}
         </ul>

@@ -197,6 +197,20 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
     let skip_slot = id == "codex" && legacy && !Path::new(&absolute_str).is_dir();
     let writable = if legacy { false } else { registration.writable };
 
+    if !skip_slot {
+        if let Some(owner) = profile.agents.iter().find(|a| {
+            a.id != id
+                && a.slots
+                    .iter()
+                    .any(|s| paths_equal(&s.path, &absolute_str))
+        }) {
+            return Err(OpenError::ProfileWrite(format!(
+                "这个目录已经属于「{}」",
+                owner.display_name
+            )));
+        }
+    }
+
     if let Some(existing) = profile.agents.iter_mut().find(|a| a.id == id) {
         existing.display_name = display_name.to_string();
         if !skip_slot {
@@ -227,6 +241,48 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
         });
     }
 
+    save_profile(&paths.config_dir, &profile)
+}
+
+/// Drop one skill directory from an agent. Does not delete files.
+///
+/// The last directory unregisters the agent, except Codex, which stays with
+/// zero slots so the sidebar can say its skills live on 通用 Agent.
+pub fn remove_agent_slot(
+    paths: &OpenPaths,
+    agent_id: &str,
+    slot_path: &str,
+) -> Result<(), OpenError> {
+    let agent_id = agent_id.trim();
+    let slot_path_raw = slot_path.trim();
+    if agent_id.is_empty() {
+        return Err(OpenError::ProfileWrite("agent id is required".into()));
+    }
+    if slot_path_raw.is_empty() {
+        return Err(OpenError::ProfileWrite("slot path is required".into()));
+    }
+    let absolute = canonicalize_or_absolute(Path::new(slot_path_raw))?;
+    let absolute_str = absolute.to_string_lossy().into_owned();
+
+    let mut profile = load_profile(&paths.config_dir)?;
+    let Some(agent) = profile.agents.iter_mut().find(|a| a.id == agent_id) else {
+        return Err(OpenError::ProfileWrite(format!(
+            "unknown agent id `{agent_id}`"
+        )));
+    };
+    let before = agent.slots.len();
+    agent.slots.retain(|s| {
+        !paths_equal(&s.path, &absolute_str) && !paths_equal(&s.path, slot_path_raw)
+    });
+    if agent.slots.len() == before {
+        return Err(OpenError::ProfileWrite(
+            "没有这个技能目录".into(),
+        ));
+    }
+    let drop_agent = agent.slots.is_empty() && agent_id != "codex";
+    if drop_agent {
+        profile.agents.retain(|a| a.id != agent_id);
+    }
     save_profile(&paths.config_dir, &profile)
 }
 
@@ -1616,6 +1672,12 @@ mod tests {
             .replace('\\', "/")
             .ends_with("/.cursor/mcp.json"));
 
+        remove_agent_slot(&paths, "codex", &codex.slots[0].path).unwrap();
+        let again = scan_skills(&paths, home.path(), "").unwrap();
+        let codex = again.agents.iter().find(|a| a.id == "codex").unwrap();
+        assert!(codex.slots.is_empty());
+        assert_eq!(codex.also_reads_note.as_deref(), Some("技能在通用 Agent"));
+        assert!(legacy.join("old/SKILL.md").is_file());
     }
 
     #[test]
@@ -1644,4 +1706,82 @@ mod tests {
         assert!(!missing.exists());
     }
 
+    #[test]
+    fn remove_last_slot_unregisters_unless_codex() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "keep", "# k\n");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "claude".into(),
+                display_name: "Claude Code".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        remove_agent_slot(&paths, "claude", &slot.path().to_string_lossy()).unwrap();
+        assert!(load_profile(config.path()).unwrap().agents.is_empty());
+        assert!(slot.path().join("keep/SKILL.md").is_file());
+
+        let extra = tempfile::tempdir().unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: extra.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        remove_agent_slot(&paths, "codex", &extra.path().to_string_lossy()).unwrap();
+        let codex = load_profile(config.path())
+            .unwrap()
+            .agents
+            .into_iter()
+            .find(|a| a.id == "codex")
+            .unwrap();
+        assert!(codex.slots.is_empty());
+        assert!(extra.path().is_dir());
+    }
+
+    #[test]
+    fn register_rejects_path_owned_by_another_agent() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        fs::create_dir_all(slot.path()).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let err = register_agent(
+            &paths,
+            AgentRegistration {
+                id: "claude".into(),
+                display_name: "Claude Code".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("通用 Agent"),
+            "expected owner name, got {err}"
+        );
+        let saved = load_profile(config.path()).unwrap();
+        assert_eq!(saved.agents.len(), 1);
+        assert_eq!(saved.agents[0].id, "general");
+    }
 }
