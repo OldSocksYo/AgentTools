@@ -53,7 +53,7 @@ use agenttools_core::{
     set_expected_install as core_set_expected_install,
     set_skill_meta as core_set_skill_meta,
     set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
-    set_sync_mode as core_set_sync_mode, primary_slot_path as core_primary_slot_path,
+    set_sync_mode as core_set_sync_mode, agent_slot_path as core_agent_slot_path,
     merge_skill_lock_from_peer as core_merge_skill_lock_from_peer,
     repair_skill_lock as core_repair_skill_lock,
     upgrade_skills as core_upgrade_skills,
@@ -303,12 +303,14 @@ async fn upgrade_skills(skill_names: Vec<String>) -> Result<SkillUpgradeResult, 
 #[tauri::command]
 async fn repair_skill_lock(
     agent_id: String,
+    slot_path: String,
     skill_names: Option<Vec<String>>,
 ) -> Result<SkillLockRepairResult, String> {
     run_blocking_cli(move || {
         let mut cli = SystemSkillsCli;
         let names = skill_names.unwrap_or_default();
-        let slot = core_primary_slot_path(&open_paths()?, &agent_id).map_err(|e| e.to_string())?;
+        let slot = core_agent_slot_path(&open_paths()?, &agent_id, &slot_path)
+            .map_err(|e| e.to_string())?;
         core_repair_skill_lock(&home_dir()?, &mut cli, &agent_id, &slot, &names)
             .map_err(|e| e.to_string())
     })
@@ -318,11 +320,13 @@ async fn repair_skill_lock(
 #[tauri::command]
 fn merge_skill_lock_from_peer(
     agent_id: String,
+    slot_path: String,
     peer_lock_path: String,
     skill_names: Option<Vec<String>>,
 ) -> Result<SkillLockRepairResult, String> {
     let names = skill_names.unwrap_or_default();
-    let slot = core_primary_slot_path(&open_paths()?, &agent_id).map_err(|e| e.to_string())?;
+    let slot = core_agent_slot_path(&open_paths()?, &agent_id, &slot_path)
+        .map_err(|e| e.to_string())?;
     core_merge_skill_lock_from_peer(
         &home_dir()?,
         &agent_id,

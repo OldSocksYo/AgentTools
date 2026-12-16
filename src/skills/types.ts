@@ -22,6 +22,7 @@ export type SlotScan = {
   path: string;
   writable: boolean;
   groups: SkillGroup[];
+  lockRepair: SkillLockRepairPlan | null;
 };
 
 export type AgentScan = {
@@ -29,7 +30,6 @@ export type AgentScan = {
   displayName: string;
   slots: SlotScan[];
   alsoReadsNote: string | null;
-  lockRepair: SkillLockRepairPlan | null;
 };
 
 export type PresetOffer = {
@@ -208,6 +208,7 @@ export type PendingUpgradeAdopt = {
 
 export type PendingLockRepair = {
   agentId: string;
+  slotPath: string;
   agentLabel: string;
   cliAgent: string;
   source: string;

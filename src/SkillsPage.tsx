@@ -1146,7 +1146,7 @@ export default function SkillsPage({
     }
     return names;
   }, [selectedSlot]);
-  const selectedLockRepair = selectedAgent?.lockRepair ?? null;
+  const selectedLockRepair = selectedSlot?.lockRepair ?? null;
   const missingLockNames = useMemo(
     () => new Set(selectedLockRepair?.skillNames ?? []),
     [selectedLockRepair?.skillNames],
@@ -1411,9 +1411,16 @@ export default function SkillsPage({
   }
 
   function runRepairLock(skillNames?: string[]) {
-    const plan = selectedAgent?.lockRepair;
+    const plan = selectedSlot?.lockRepair ?? null;
     const agentId = selectedAgent?.id;
-    if (!plan || !agentId || plan.skillNames.length === 0 || busyRef.current) {
+    const slotPath = selectedSlot?.path;
+    if (
+      !plan ||
+      !agentId ||
+      !slotPath ||
+      plan.skillNames.length === 0 ||
+      busyRef.current
+    ) {
       return;
     }
     const targets =
@@ -1433,6 +1440,7 @@ export default function SkillsPage({
     setPendingUpgradeAdopt(null);
     setPendingLockRepair({
       agentId,
+      slotPath,
       agentLabel: selectedAgent?.displayName ?? agentId,
       cliAgent: plan.cliAgent,
       source: plan.source,
@@ -1446,13 +1454,16 @@ export default function SkillsPage({
     targets: string[],
     source: string,
     via: "merge" | "cli",
+    slotPath: string,
   ) {
     setCliWarnings(result.warnings);
     setCliMessage(result.message);
     const next = await refresh(nameQuery);
     await refreshDuplicates();
     const nextPlan =
-      next.agents.find((a) => a.id === result.agentId)?.lockRepair ?? null;
+      next.agents
+        .find((a) => a.id === result.agentId)
+        ?.slots.find((slot) => slot.path === slotPath)?.lockRepair ?? null;
     const stillMissing =
       result.stillMissing.length > 0
         ? result.stillMissing
@@ -1482,7 +1493,8 @@ export default function SkillsPage({
     if (!peerPath) {
       return;
     }
-    const { agentId, agentLabel, source, skillNames: targets } = pendingLockRepair;
+    const { agentId, slotPath, agentLabel, source, skillNames: targets } =
+      pendingLockRepair;
     const count = targets.length;
     if (!beginBusy(`正在合并对端锁（${agentLabel} · ${count} 个）…`)) {
       return;
@@ -1491,10 +1503,11 @@ export default function SkillsPage({
     try {
       const result = await invoke<SkillLockRepairResult>("merge_skill_lock_from_peer", {
         agentId,
+        slotPath,
         peerLockPath: peerPath,
         skillNames: targets,
       });
-      await finishLockRepair(result, targets, source, "merge");
+      await finishLockRepair(result, targets, source, "merge", slotPath);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1508,7 +1521,8 @@ export default function SkillsPage({
     if (!pendingLockRepair) {
       return;
     }
-    const { agentId, agentLabel, source, skillNames: targets } = pendingLockRepair;
+    const { agentId, slotPath, agentLabel, source, skillNames: targets } =
+      pendingLockRepair;
     const count = targets.length;
     if (!beginBusy(`正在用 CLI 按名安装（${agentLabel} · ${count} 个）…`)) {
       return;
@@ -1517,9 +1531,10 @@ export default function SkillsPage({
     try {
       const result = await invoke<SkillLockRepairResult>("repair_skill_lock", {
         agentId,
+        slotPath,
         skillNames: targets,
       });
-      await finishLockRepair(result, targets, source, "cli");
+      await finishLockRepair(result, targets, source, "cli", slotPath);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {

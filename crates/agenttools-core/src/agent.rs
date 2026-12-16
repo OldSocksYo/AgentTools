@@ -101,8 +101,6 @@ pub struct AgentScan {
     pub slots: Vec<SlotScan>,
     /// Sidebar hint only. Skill rows stay in their own directory.
     pub also_reads_note: Option<String>,
-    /// Missing lock entries scanned for this agent's primary slot only.
-    pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -111,6 +109,8 @@ pub struct SlotScan {
     pub path: String,
     pub writable: bool,
     pub groups: Vec<SkillGroup>,
+    /// Missing lock entries in this directory. `None` when this slot has nothing to repair.
+    pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -506,28 +506,24 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
                 &library_names,
                 &library_hashes,
             )?;
+            let lock_repair = crate::skills_cli::plan_skill_lock_repair(
+                home,
+                &agent.id,
+                Path::new(&slot.path),
+            );
             slots.push(SlotScan {
                 path: slot.path.clone(),
                 writable: slot.writable,
                 groups: scanned,
+                lock_repair,
             });
         }
-
-        // Lock repair stays on the first slot only.
-        let lock_repair = slots.first().and_then(|slot| {
-            crate::skills_cli::plan_skill_lock_repair(
-                home,
-                &agent.id,
-                Path::new(&slot.path),
-            )
-        });
 
         agents.push(AgentScan {
             id: agent.id.clone(),
             display_name: agent.display_name.clone(),
             slots,
             also_reads_note,
-            lock_repair,
         });
     }
 
@@ -537,17 +533,38 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     })
 }
 
-/// Resolve the primary skill slot path for a registered agent.
-pub fn primary_slot_path(paths: &OpenPaths, agent_id: &str) -> Result<std::path::PathBuf, OpenError> {
+/// Registered skill directory for this agent.
+///
+/// Callers pass the directory that is open. This does not fall back to another slot,
+/// and it does not create a directory or a lock file.
+pub fn agent_slot_path(
+    paths: &OpenPaths,
+    agent_id: &str,
+    slot_path: &str,
+) -> Result<std::path::PathBuf, OpenError> {
+    let agent_id = agent_id.trim();
+    let raw = slot_path.trim();
+    if agent_id.is_empty() {
+        return Err(OpenError::Skill("未登记 Agent「」".into()));
+    }
+    if raw.is_empty() {
+        return Err(OpenError::Skill(format!(
+            "Agent「{agent_id}」没有技能目录"
+        )));
+    }
     let profile = load_profile(&paths.config_dir)?;
     let agent = profile
         .agents
         .iter()
         .find(|a| a.id == agent_id)
         .ok_or_else(|| OpenError::Skill(format!("未登记 Agent「{agent_id}」")))?;
-    let slot = agent.slots.first().ok_or_else(|| {
-        OpenError::Skill(format!("Agent「{agent_id}」没有技能目录"))
-    })?;
+    let absolute = canonicalize_or_absolute(Path::new(raw))?;
+    let absolute_str = absolute.to_string_lossy().into_owned();
+    let slot = agent
+        .slots
+        .iter()
+        .find(|s| paths_equal(&s.path, &absolute_str) || paths_equal(&s.path, raw))
+        .ok_or_else(|| OpenError::Skill("没有这个技能目录".into()))?;
     Ok(std::path::PathBuf::from(&slot.path))
 }
 
@@ -914,6 +931,13 @@ mod tests {
         fs::write(dir.join("SKILL.md"), body).unwrap();
     }
 
+    fn write_marked(slot: &Path, name: &str) {
+        write_skill(slot, name, &format!("# {name}\n"));
+        let marker = slot.join(name).join("agents");
+        fs::create_dir_all(&marker).unwrap();
+        fs::write(marker.join("openai.yaml"), "x\n").unwrap();
+    }
+
     fn open_paths_in(config: &Path, program: &Path) -> OpenPaths {
         OpenPaths::new(config.to_path_buf(), program.to_path_buf())
     }
@@ -1099,6 +1123,122 @@ mod tests {
         assert!(external_names.contains(&"locked"));
         assert!(external_names.contains(&"kin"));
         assert!(local.skills.iter().any(|s| s.name == "mine"));
+        let plan = page.agents[0].slots[0].lock_repair.as_ref().unwrap();
+        assert_eq!(plan.skill_names, vec!["kin".to_string()]);
+    }
+
+    #[test]
+    fn lock_repair_follows_second_slot_when_only_that_slot_is_missing() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let first = home.path().join(".cursor/skills");
+        let second = tempfile::tempdir().unwrap();
+        write_skill(&first, "only-first", "# first\n");
+        write_marked(second.path(), "locked");
+        write_marked(second.path(), "kin");
+        fs::create_dir_all(home.path().join(".agents")).unwrap();
+        let lock_path = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"locked":{"source":"owner/repo"}}}"#,
+        )
+        .unwrap();
+
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: first.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: second.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let agent = page.agents.iter().find(|a| a.id == "cursor").unwrap();
+        assert_eq!(agent.slots.len(), 2);
+        assert!(agent.slots[0].path.replace('\\', "/").ends_with("/.cursor/skills"));
+        assert!(agent.slots[0].lock_repair.is_none());
+        let plan = agent.slots[1].lock_repair.as_ref().unwrap();
+        assert_eq!(plan.skill_names, vec!["kin".to_string()]);
+
+        let open = agent_slot_path(&paths, "cursor", &agent.slots[1].path).unwrap();
+        assert_eq!(open, std::path::PathBuf::from(&agent.slots[1].path));
+        assert_ne!(open, std::path::PathBuf::from(&agent.slots[0].path));
+        let foreign = tempfile::tempdir().unwrap();
+        assert!(agent_slot_path(&paths, "cursor", &foreign.path().to_string_lossy()).is_err());
+
+        let merge_target = crate::skills_cli::lock_file_for_slot(home.path(), &open);
+        assert_eq!(merge_target, open.join("skills-lock.json"));
+        assert_ne!(
+            merge_target,
+            crate::skills_cli::lock_file_for_slot(home.path(), Path::new(&agent.slots[0].path))
+        );
+
+        struct RewriteLockCli {
+            lock_path: std::path::PathBuf,
+            calls: Vec<Vec<String>>,
+        }
+        impl crate::skills_cli::SkillsCli for RewriteLockCli {
+            fn run(
+                &mut self,
+                args: &[String],
+            ) -> Result<crate::skills_cli::SkillsCliOutput, String> {
+                self.calls.push(args.to_vec());
+                fs::write(
+                    &self.lock_path,
+                    r#"{"version":3,"skills":{"locked":{"source":"owner/repo"},"kin":{"source":"owner/repo"}}}"#,
+                )
+                .unwrap();
+                Ok(crate::skills_cli::SkillsCliOutput {
+                    exit_code: 0,
+                    stdout: "Added kin\n".into(),
+                    stderr: String::new(),
+                })
+            }
+        }
+
+        let mut cli = RewriteLockCli {
+            lock_path: lock_path.clone(),
+            calls: Vec::new(),
+        };
+        let err = crate::skills_cli::repair_skill_lock(
+            home.path(),
+            &mut cli,
+            "cursor",
+            Path::new(&agent.slots[0].path),
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("没有需要补全"), "{err}");
+        assert!(cli.calls.is_empty());
+
+        let result = crate::skills_cli::repair_skill_lock(
+            home.path(),
+            &mut cli,
+            "cursor",
+            &open,
+            &plan.skill_names,
+        )
+        .unwrap();
+        assert_eq!(result.repaired, vec!["kin".to_string()]);
+        assert!(result.still_missing.is_empty());
+        assert!(cli.calls[0].windows(2).any(|w| w == ["-s", "kin"]));
+        assert!(cli.calls[0].windows(2).any(|w| w == ["-a", "cursor"]));
+        assert!(!cli.calls[0].iter().any(|a| a == "only-first"));
     }
 
     #[test]
@@ -1704,6 +1844,8 @@ mod tests {
         assert!(page.agents.iter().any(|a| a.id == "general"));
         assert!(home.path().join(".agents/skills").is_dir());
         assert!(!missing.exists());
+        assert!(agent_slot_path(&paths, "codex", &missing.to_string_lossy()).is_err());
+        assert!(!home.path().join(".agents/.skill-lock.json").exists());
     }
 
     #[test]

@@ -17,7 +17,7 @@ mod sync;
 mod webdav;
 
 pub use agent::{
-    apply_upgradable, preset_offers, primary_slot_path, register_agent, scan_skills,
+    agent_slot_path, apply_upgradable, preset_offers, register_agent, scan_skills,
     remove_agent_slot, seed_existing_agent_presets, unregister_agent, AgentRegistration,
     AgentScan, PresetOffer,
     SkillEntry, SkillGroup, SkillPage, SlotScan,
