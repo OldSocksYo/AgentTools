@@ -1,4 +1,4 @@
-//! Library MCP bodies and per-client config slots (Cursor / Claude / Qoder / Codex).
+//! Library MCP bodies and per-client config slots (Grok Build / Claude / Qoder / Codex).
 //! Secrets stay in the credential store; library JSON never keeps plaintext tokens.
 //! Client adapters: `json` (`mcpServers` object) and `toml` (Codex `[mcp_servers.*]`).
 
@@ -35,7 +35,7 @@ struct McpPresetDef {
 const MCP_PRESETS: &[McpPresetDef] = &[
     McpPresetDef {
         id: "cursor",
-        display_name: "Cursor",
+        display_name: "Grok Build",
         config_rel: ".cursor/mcp.json",
         under_appdata: false,
         alt_home_rel: None,
@@ -339,6 +339,7 @@ pub fn scan_mcp_with_credentials(
     name_query: &str,
     credentials: Option<&dyn CredentialStore>,
 ) -> Result<McpPage, OpenError> {
+    crate::agent::reconcile_machine_profile(paths, home)?;
     let profile = load_profile(&paths.config_dir)?;
     let query = name_query.trim().to_ascii_lowercase();
     let library = Path::new(&profile.library_path);
@@ -2120,8 +2121,18 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
         assert!(ids.contains("claude"));
         assert!(ids.contains("qoder"));
         assert!(ids.contains("codex"));
+        let cursor = offers.iter().find(|o| o.id == "cursor").unwrap();
+        assert_eq!(cursor.display_name, "Grok Build");
+        assert!(cursor
+            .config_path
+            .replace('\\', "/")
+            .ends_with("/.cursor/mcp.json"));
         let codex = offers.iter().find(|o| o.id == "codex").unwrap();
         assert_eq!(codex.format, "toml");
+        assert!(codex
+            .config_path
+            .replace('\\', "/")
+            .ends_with("/.codex/config.toml"));
     }
 
     #[test]

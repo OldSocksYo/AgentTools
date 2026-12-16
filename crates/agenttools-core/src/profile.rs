@@ -100,7 +100,7 @@ pub struct RegisteredMcpClient {
     pub display_name: String,
     /// Absolute path to the client MCP config file (e.g. mcp.json).
     pub config_path: String,
-    /// `json` (Cursor/Claude/Qoder `mcpServers`) or `toml` (Codex `[mcp_servers.*]`).
+    /// `json` (Grok Build/Claude/Qoder `mcpServers`) or `toml` (Codex `[mcp_servers.*]`).
     #[serde(default = "default_mcp_format")]
     pub format: String,
     /// true = 可管理, false = 只读.

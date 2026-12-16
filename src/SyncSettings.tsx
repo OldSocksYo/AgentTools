@@ -557,7 +557,7 @@ export default function SyncSettings({
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 MCP 客户端</h3>
             <p className="sync-settings-lead">
-              Cursor / Claude / Qoder / Codex；密钥留在本机凭据，不进库。
+              Grok Build / Claude / Qoder / Codex；密钥留在本机凭据，不进库。
             </p>
             <McpClientRegister
               page={mcpPage}

@@ -26,7 +26,7 @@ struct PresetDef {
 const PRESETS: &[PresetDef] = &[
     PresetDef {
         id: "cursor",
-        display_name: "Cursor",
+        display_name: "Grok Build",
         slot_rel: ".cursor/skills",
         also_reads: Some("general"),
     },
@@ -98,7 +98,7 @@ pub struct AgentScan {
     pub id: String,
     pub display_name: String,
     pub slots: Vec<SlotScan>,
-    /// Reserved; kept unset so the UI does not imply a duplicate copy.
+    /// Sidebar hint only. Skill rows stay in their own directory.
     pub also_reads_note: Option<String>,
     /// Missing lock entries scanned for this agent's primary slot only.
     pub lock_repair: Option<crate::skills_cli::SkillLockRepairPlan>,
@@ -139,7 +139,7 @@ pub struct SkillEntry {
 
 
 /// All built-in Agent presets under `home`. Missing dirs are still offered so the
-/// user can register Cursor / Claude / Codex / Qoder before the folder exists.
+/// user can register Grok Build / Claude / Codex / Qoder before the folder exists.
 /// Does not write the machine profile.
 pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
     let mut offers = Vec::new();
@@ -215,6 +215,39 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
     save_profile(&paths.config_dir, &profile)
 }
 
+/// Rewrite saved Cursor labels to Grok Build. Does not move skill files
+/// or MCP config paths.
+pub(crate) fn reconcile_machine_profile(paths: &OpenPaths, home: &Path) -> Result<(), OpenError> {
+    let _ = home;
+    let mut profile = load_profile(&paths.config_dir)?;
+    let mut dirty = false;
+
+    for agent in &mut profile.agents {
+        if agent.id == "cursor" && agent.display_name != "Grok Build" {
+            agent.display_name = "Grok Build".into();
+            dirty = true;
+        }
+    }
+    for client in &mut profile.mcp_clients {
+        if client.id == "cursor" && client.display_name != "Grok Build" {
+            client.display_name = "Grok Build".into();
+            dirty = true;
+        }
+    }
+
+    if dirty {
+        save_profile(&paths.config_dir, &profile)?;
+    }
+    Ok(())
+}
+
+fn sidebar_note(agent_id: &str, _slot_paths: &[String]) -> Option<String> {
+    if agent_id == "cursor" {
+        return Some("也会加载通用 Agent".into());
+    }
+    None
+}
+
 /// Remove an Agent from the machine profile only. Does not delete slot
 /// directories or library skills. Unknown id is an error.
 pub fn unregister_agent(paths: &OpenPaths, agent_id: &str) -> Result<(), OpenError> {
@@ -245,7 +278,9 @@ fn generate_custom_agent_id() -> String {
 
 /// Read-only scan of registered slots. Optional `name_query` filters skill names and descriptions
 /// (case-insensitive substring). Does not create, modify, or delete slot files.
+/// May rewrite saved display names before reading.
 pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<SkillPage, OpenError> {
+    reconcile_machine_profile(paths, home)?;
     let profile = load_profile(&paths.config_dir)?;
     let query = name_query.trim().to_ascii_lowercase();
     let library = Path::new(&profile.library_path);
@@ -278,8 +313,14 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     let mut agents = Vec::new();
     for agent in &profile.agents {
         let also_reads_id = preset_by_id(&agent.id).and_then(|p| p.also_reads);
-        // No user-facing "还会读取…" note: it reads like a duplicate copy.
-        let also_reads_note: Option<String> = None;
+        let also_reads_note = sidebar_note(
+            &agent.id,
+            &agent
+                .slots
+                .iter()
+                .map(|s| s.path.clone())
+                .collect::<Vec<_>>(),
+        );
 
         let collision_names: HashSet<String> = match also_reads_id {
             Some(other_id) => {
@@ -330,6 +371,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
             });
         }
 
+        // Lock repair stays on the first slot only.
         let lock_repair = slots.first().and_then(|slot| {
             crate::skills_cli::plan_skill_lock_repair(
                 home,
@@ -748,6 +790,7 @@ mod tests {
         assert_eq!(ids, vec!["cursor", "general", "claude", "codex", "qoder"]);
         let cursor = offers.iter().find(|o| o.id == "cursor").unwrap();
         assert!(cursor.slot_exists);
+        assert_eq!(cursor.display_name, "Grok Build");
         assert_eq!(cursor.also_reads_agent_id.as_deref(), Some("general"));
         let codex = offers.iter().find(|o| o.id == "codex").unwrap();
         assert!(!codex.slot_exists);
@@ -1076,8 +1119,13 @@ mod tests {
         let page = scan_skills(&paths, home.path(), "").unwrap();
         let cursor = page.agents.iter().find(|a| a.id == "cursor").unwrap();
         let general = page.agents.iter().find(|a| a.id == "general").unwrap();
-        assert!(cursor.also_reads_note.is_none());
+        assert_eq!(
+            cursor.also_reads_note.as_deref(),
+            Some("也会加载通用 Agent")
+        );
         assert!(general.also_reads_note.is_none());
+        let qoder = page.agents.iter().find(|a| a.id == "qoder").unwrap();
+        assert!(qoder.also_reads_note.is_none());
 
         let cursor_skills: Vec<_> = cursor.slots[0]
             .groups
@@ -1395,5 +1443,62 @@ mod tests {
             .find(|g| g.source == "localOnly")
             .unwrap();
         assert!(local.skills.is_empty());
+    }
+
+    #[test]
+    fn scan_rewrites_saved_cursor_names() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let cursor_slot = home.path().join(".cursor/skills");
+        write_skill(&cursor_slot, "c", "# c\n");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: cursor_slot.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let mcp_path = home.path().join(".cursor/mcp.json");
+        let mut saved = load_profile(config.path()).unwrap();
+        saved
+            .agents
+            .iter_mut()
+            .find(|a| a.id == "cursor")
+            .unwrap()
+            .display_name = "Cursor".into();
+        saved.mcp_clients.push(crate::profile::RegisteredMcpClient {
+            id: "cursor".into(),
+            display_name: "Cursor".into(),
+            config_path: mcp_path.to_string_lossy().into_owned(),
+            format: "json".into(),
+            writable: true,
+        });
+        crate::open::save_profile(config.path(), &saved).unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let cursor = page.agents.iter().find(|a| a.id == "cursor").unwrap();
+        assert_eq!(cursor.display_name, "Grok Build");
+        assert!(cursor.slots[0].writable);
+        assert_eq!(
+            cursor.also_reads_note.as_deref(),
+            Some("也会加载通用 Agent")
+        );
+        assert!(cursor
+            .slots[0]
+            .path
+            .replace('\\', "/")
+            .ends_with("/.cursor/skills"));
+        let profile = load_profile(config.path()).unwrap();
+        assert_eq!(profile.mcp_clients[0].display_name, "Grok Build");
+        assert_eq!(profile.mcp_clients[0].id, "cursor");
+        assert!(profile.mcp_clients[0]
+            .config_path
+            .replace('\\', "/")
+            .ends_with("/.cursor/mcp.json"));
     }
 }

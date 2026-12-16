@@ -83,6 +83,9 @@ export default function SkillSidebar({
                       <span className="side-nav-title">{agent.displayName}</span>
                       <span className="side-nav-count">{agentSkillCount(agent)}</span>
                     </span>
+                    {agent.alsoReadsNote ? (
+                      <span className="side-nav-meta">{agent.alsoReadsNote}</span>
+                    ) : null}
                   </button>
                   {agent.slots.length > 1 ? (
                     <ul className="slot-list">
