@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(preview.remove.len(), 1);
         assert_eq!(preview.remove[0].slot_path, slot_b.path().to_string_lossy());
         assert!(preview.warnings.iter().any(|w| {
-            w.contains("保留「A」") && w.contains("库中已有正文")
+            w.contains("保留「A」") && w.contains("库里已有正文")
         }));
         cleanup_duplicates(&paths, &["shared".into()], &[]).unwrap();
         // First writable slot is kept and reinstalled from the library body.
