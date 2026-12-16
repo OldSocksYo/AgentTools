@@ -45,6 +45,7 @@ const PRESETS: &[PresetDef] = &[
     PresetDef {
         id: "codex",
         display_name: "Codex",
+        // Legacy directory only. Not a writable home, and not created when missing.
         slot_rel: ".codex/skills",
         also_reads: None,
     },
@@ -140,6 +141,7 @@ pub struct SkillEntry {
 
 /// All built-in Agent presets under `home`. Missing dirs are still offered so the
 /// user can register Grok Build / Claude / Codex / Qoder before the folder exists.
+/// Codex is offered against the legacy `.codex/skills` path and is never writable.
 /// Does not write the machine profile.
 pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
     let mut offers = Vec::new();
@@ -154,7 +156,7 @@ pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
             id: preset.id.to_string(),
             display_name: preset.display_name.to_string(),
             slot_path,
-            writable: true,
+            writable: preset.id != "codex",
             also_reads_agent_id: preset.also_reads.map(|s| s.to_string()),
             slot_exists,
         });
@@ -190,24 +192,37 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
     } else {
         id.to_string()
     };
+    // Missing legacy Codex dir is not created and is not stored as a slot.
+    let legacy = is_codex_legacy_slot(&absolute_str);
+    let skip_slot = id == "codex" && legacy && !Path::new(&absolute_str).is_dir();
+    let writable = if legacy { false } else { registration.writable };
+
     if let Some(existing) = profile.agents.iter_mut().find(|a| a.id == id) {
         existing.display_name = display_name.to_string();
-        if let Some(slot) = existing.slots.iter_mut().find(|s| paths_equal(&s.path, &absolute_str))
-        {
-            slot.writable = registration.writable;
-        } else {
-            existing.slots.push(RegisteredSlot {
-                path: absolute_str,
-                writable: registration.writable,
-            });
+        if !skip_slot {
+            if let Some(slot) = existing.slots.iter_mut().find(|s| paths_equal(&s.path, &absolute_str))
+            {
+                slot.writable = writable;
+            } else {
+                existing.slots.push(RegisteredSlot {
+                    path: absolute_str,
+                    writable,
+                });
+            }
         }
+    } else if skip_slot {
+        profile.agents.push(RegisteredAgent {
+            id,
+            display_name: display_name.to_string(),
+            slots: vec![],
+        });
     } else {
         profile.agents.push(RegisteredAgent {
             id,
             display_name: display_name.to_string(),
             slots: vec![RegisteredSlot {
                 path: absolute_str,
-                writable: registration.writable,
+                writable,
             }],
         });
     }
@@ -215,10 +230,10 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
     save_profile(&paths.config_dir, &profile)
 }
 
-/// Rewrite saved Cursor labels to Grok Build. Does not move skill files
-/// or MCP config paths.
+/// Rewrite saved Cursor labels, keep Codex's legacy slot read-only, and make
+/// sure 通用 Agent exists when Codex is registered. Does not copy skill files
+/// and does not create `.codex/skills`.
 pub(crate) fn reconcile_machine_profile(paths: &OpenPaths, home: &Path) -> Result<(), OpenError> {
-    let _ = home;
     let mut profile = load_profile(&paths.config_dir)?;
     let mut dirty = false;
 
@@ -235,15 +250,86 @@ pub(crate) fn reconcile_machine_profile(paths: &OpenPaths, home: &Path) -> Resul
         }
     }
 
+    if let Some(codex) = profile.agents.iter_mut().find(|a| a.id == "codex") {
+        let mut next = Vec::new();
+        for slot in codex.slots.drain(..) {
+            if !is_codex_legacy_slot(&slot.path) {
+                next.push(slot);
+                continue;
+            }
+            if !Path::new(&slot.path).is_dir() {
+                dirty = true;
+                continue;
+            }
+            if slot.writable {
+                dirty = true;
+                next.push(RegisteredSlot {
+                    path: slot.path,
+                    writable: false,
+                });
+            } else {
+                next.push(slot);
+            }
+        }
+        codex.slots = next;
+    }
+
+    if ensure_general_for_codex(&mut profile, home)? {
+        dirty = true;
+    }
+
     if dirty {
         save_profile(&paths.config_dir, &profile)?;
     }
     Ok(())
 }
 
-fn sidebar_note(agent_id: &str, _slot_paths: &[String]) -> Option<String> {
+/// When Codex is registered and 通用 Agent is not, register `~/.agents/skills`,
+/// creating the empty directory if needed. A path already owned by someone else
+/// is left alone.
+fn ensure_general_for_codex(profile: &mut crate::profile::MachineProfile, home: &Path) -> Result<bool, OpenError> {
+    if !profile.agents.iter().any(|a| a.id == "codex") {
+        return Ok(false);
+    }
+    if profile.agents.iter().any(|a| a.id == "general") {
+        return Ok(false);
+    }
+    let dir = home.join(".agents").join("skills");
+    fs::create_dir_all(&dir)?;
+    let absolute = canonicalize_or_absolute(&dir)?;
+    let absolute_str = absolute.to_string_lossy().into_owned();
+    if profile.agents.iter().any(|a| {
+        a.slots
+            .iter()
+            .any(|s| paths_equal(&s.path, &absolute_str))
+    }) {
+        return Ok(false);
+    }
+    profile.agents.push(RegisteredAgent {
+        id: "general".into(),
+        display_name: "通用 Agent".into(),
+        slots: vec![RegisteredSlot {
+            path: absolute_str,
+            writable: true,
+        }],
+    });
+    Ok(true)
+}
+
+fn is_codex_legacy_slot(path: &str) -> bool {
+    let norm = path
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    norm.ends_with("/.codex/skills") || norm == ".codex/skills"
+}
+
+fn sidebar_note(agent_id: &str, slot_paths: &[String]) -> Option<String> {
     if agent_id == "cursor" {
         return Some("也会加载通用 Agent".into());
+    }
+    if agent_id == "codex" && !slot_paths.iter().any(|p| is_codex_legacy_slot(p)) {
+        return Some("技能在通用 Agent".into());
     }
     None
 }
@@ -278,7 +364,7 @@ fn generate_custom_agent_id() -> String {
 
 /// Read-only scan of registered slots. Optional `name_query` filters skill names and descriptions
 /// (case-insensitive substring). Does not create, modify, or delete slot files.
-/// May rewrite saved display names before reading.
+/// May rewrite saved display names and a Codex legacy slot before reading.
 pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<SkillPage, OpenError> {
     reconcile_machine_profile(paths, home)?;
     let profile = load_profile(&paths.config_dir)?;
@@ -794,6 +880,8 @@ mod tests {
         assert_eq!(cursor.also_reads_agent_id.as_deref(), Some("general"));
         let codex = offers.iter().find(|o| o.id == "codex").unwrap();
         assert!(!codex.slot_exists);
+        assert!(!codex.writable);
+        assert!(codex.slot_path.replace('\\', "/").ends_with("/.codex/skills"));
     }
 
     #[test]
@@ -1124,6 +1212,10 @@ mod tests {
             Some("也会加载通用 Agent")
         );
         assert!(general.also_reads_note.is_none());
+        let codex = page.agents.iter().find(|a| a.id == "codex").unwrap();
+        assert!(codex.slots.is_empty());
+        assert_eq!(codex.also_reads_note.as_deref(), Some("技能在通用 Agent"));
+        assert!(!home.path().join(".codex/skills").exists());
         let qoder = page.agents.iter().find(|a| a.id == "qoder").unwrap();
         assert!(qoder.also_reads_note.is_none());
 
@@ -1446,10 +1538,12 @@ mod tests {
     }
 
     #[test]
-    fn scan_rewrites_saved_cursor_names() {
+    fn scan_rewrites_saved_cursor_names_and_readonly_codex_legacy() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
+        let legacy = home.path().join(".codex/skills");
+        write_skill(&legacy, "old", "# old\n");
         let cursor_slot = home.path().join(".cursor/skills");
         write_skill(&cursor_slot, "c", "# c\n");
         let paths = open_paths_in(config.path(), program.path());
@@ -1463,6 +1557,16 @@ mod tests {
             },
         )
         .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: legacy.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
         let mcp_path = home.path().join(".cursor/mcp.json");
         let mut saved = load_profile(config.path()).unwrap();
         saved
@@ -1471,6 +1575,13 @@ mod tests {
             .find(|a| a.id == "cursor")
             .unwrap()
             .display_name = "Cursor".into();
+        saved
+            .agents
+            .iter_mut()
+            .find(|a| a.id == "codex")
+            .unwrap()
+            .slots[0]
+            .writable = true;
         saved.mcp_clients.push(crate::profile::RegisteredMcpClient {
             id: "cursor".into(),
             display_name: "Cursor".into(),
@@ -1484,15 +1595,19 @@ mod tests {
         let cursor = page.agents.iter().find(|a| a.id == "cursor").unwrap();
         assert_eq!(cursor.display_name, "Grok Build");
         assert!(cursor.slots[0].writable);
-        assert_eq!(
-            cursor.also_reads_note.as_deref(),
-            Some("也会加载通用 Agent")
-        );
-        assert!(cursor
-            .slots[0]
-            .path
-            .replace('\\', "/")
-            .ends_with("/.cursor/skills"));
+        let codex = page.agents.iter().find(|a| a.id == "codex").unwrap();
+        assert_eq!(codex.slots.len(), 1);
+        assert!(!codex.slots[0].writable);
+        assert!(codex.also_reads_note.is_none());
+        let names: Vec<_> = codex.slots[0]
+            .groups
+            .iter()
+            .flat_map(|g| g.skills.iter().map(|s| s.name.as_str()))
+            .collect();
+        assert_eq!(names, vec!["old"]);
+        assert!(page.agents.iter().any(|a| a.id == "general"));
+        assert!(home.path().join(".agents/skills").is_dir());
+        assert!(!home.path().join(".agents/skills/old").exists());
         let profile = load_profile(config.path()).unwrap();
         assert_eq!(profile.mcp_clients[0].display_name, "Grok Build");
         assert_eq!(profile.mcp_clients[0].id, "cursor");
@@ -1500,5 +1615,33 @@ mod tests {
             .config_path
             .replace('\\', "/")
             .ends_with("/.cursor/mcp.json"));
+
     }
+
+    #[test]
+    fn codex_without_legacy_dir_stays_registered() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        let missing = home.path().join(".codex/skills");
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                slot_path: missing.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let codex = page.agents.iter().find(|a| a.id == "codex").unwrap();
+        assert!(codex.slots.is_empty());
+        assert_eq!(codex.also_reads_note.as_deref(), Some("技能在通用 Agent"));
+        assert!(page.agents.iter().any(|a| a.id == "general"));
+        assert!(home.path().join(".agents/skills").is_dir());
+        assert!(!missing.exists());
+    }
+
 }

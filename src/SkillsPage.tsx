@@ -300,6 +300,12 @@ export default function SkillsPage({
     if (view === "library" || !selectedAgent) {
       return;
     }
+    if (selectedAgent.slots.length === 0) {
+      if (view.slotPath !== null) {
+        setView({ agentId: selectedAgent.id, slotPath: null });
+      }
+      return;
+    }
     if (selectedAgent.slots.length === 1) {
       const only = selectedAgent.slots[0].path;
       if (view.slotPath !== only) {
@@ -1804,6 +1810,11 @@ export default function SkillsPage({
           onUpgradeNames={(names) => void runUpgrade(names)}
           upgradePromptHidden={upgradePromptHidden}
           onDismissUpgradePrompt={() => setUpgradePromptHidden(true)}
+          emptyHint={
+            selectedAgent
+              ? (selectedAgent.alsoReadsNote ?? "这个 Agent 还没有技能目录。")
+              : undefined
+          }
         />
       )}
 

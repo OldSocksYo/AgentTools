@@ -140,7 +140,13 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
                 >
                   登记 {offer.displayName}
                   <span className="offer-meta">
-                    {offer.slotExists ? "" : " · 将创建目录"}
+                    {offer.id === "codex"
+                      ? offer.slotExists
+                        ? " · 只读旧目录"
+                        : " · 技能在通用 Agent"
+                      : offer.slotExists
+                        ? ""
+                        : " · 将创建目录"}
                   </span>
                 </button>
               </li>

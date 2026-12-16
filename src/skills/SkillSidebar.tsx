@@ -61,9 +61,7 @@ export default function SkillSidebar({
                   onClick={() => onRegisterOffer?.(offer)}
                 >
                   <span className="side-nav-title">登记 {offer.displayName}</span>
-                  <span className="side-nav-meta">
-                    {offer.slotExists ? "目录已在" : "将创建目录"}
-                  </span>
+                  <span className="side-nav-meta">{skillOfferMeta(offer)}</span>
                 </button>
               </li>
             ))}
@@ -123,6 +121,13 @@ export default function SkillSidebar({
       </nav>
     </aside>
   );
+}
+
+function skillOfferMeta(offer: PresetOffer): string {
+  if (offer.id === "codex") {
+    return offer.slotExists ? "只读旧目录" : "技能在通用 Agent";
+  }
+  return offer.slotExists ? "目录已在" : "将创建目录";
 }
 
 function shortPath(path: string): string {

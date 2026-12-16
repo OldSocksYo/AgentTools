@@ -548,8 +548,8 @@ pub fn skills_cli_agent_for(agent_id: &str) -> Option<&'static str> {
         "cursor" => Some("cursor"),
         "claude" => Some("claude-code"),
         "qoder" => Some("qoder"),
-        // AgentTools `codex` preset uses `~/.codex/skills`, which is not the skills
-        // CLI Codex global path — skip CLI repair rather than writing the wrong tree.
+        // AgentTools `codex` does not own `~/.agents/skills` (that is 通用 Agent).
+        // Skip CLI repair so it never writes a Codex skill tree.
         _ => None,
     }
 }

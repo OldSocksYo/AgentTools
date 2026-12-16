@@ -75,6 +75,7 @@ type AgentProps = {
   onUpgradeNames: (names: string[]) => void;
   upgradePromptHidden: boolean;
   onDismissUpgradePrompt: () => void;
+  emptyHint?: string;
 };
 
 type SharedProps = {
@@ -444,7 +445,9 @@ export default function SkillListPane(props: Props) {
             onUpgradeNames={props.onUpgradeNames}
           />
         ) : (
-          <p className="empty">在左侧选择 Agent，或先到顶栏设置登记</p>
+          <p className="empty">
+            {props.emptyHint ?? "在左侧选择 Agent，或先到顶栏设置登记"}
+          </p>
         )}
       </div>
 
