@@ -44,6 +44,7 @@ type ClientProps = {
   busy: boolean;
   canTransfer: boolean;
   canImport: boolean;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
   onImport: () => void;
   onImportNames: (names: string[]) => void;
   onCopyNames: (names: string[]) => void;
@@ -289,6 +290,7 @@ export default function McpListPane(props: Props) {
             onOpenEntry={props.onOpenEntry}
             busy={props.busy}
             canTransfer={props.canTransfer}
+            onToggleAllChecked={props.onToggleAllChecked}
             onImportNames={props.onImportNames}
             onCopyNames={props.onCopyNames}
             onMigrateNames={props.onMigrateNames}
@@ -513,6 +515,7 @@ function ClientServerList({
   onOpenEntry,
   busy,
   canTransfer,
+  onToggleAllChecked,
   onImportNames,
   onCopyNames,
   onMigrateNames,
@@ -527,6 +530,7 @@ function ClientServerList({
   onOpenEntry: (entry: McpEntry, source: string) => void;
   busy: boolean;
   canTransfer: boolean;
+  onToggleAllChecked: (names: string[], checked: boolean) => void;
   onImportNames: (names: string[]) => void;
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
@@ -535,6 +539,14 @@ function ClientServerList({
   const rows = flattenGroups(groups).filter((row) =>
     passesFilter(row.source, filter, row.entry.secretsMissing),
   );
+  const selectableNames = rows
+    .filter((row) => row.source !== "notInstalled" && (canTransfer || client.writable))
+    .map((row) => row.entry.name);
+  const checkedSelectable = selectableNames.filter((name) => checked[name]);
+  const allChecked =
+    selectableNames.length > 0 && checkedSelectable.length === selectableNames.length;
+  const someChecked =
+    checkedSelectable.length > 0 && checkedSelectable.length < selectableNames.length;
 
   if (rows.length === 0) {
     return (
@@ -547,7 +559,25 @@ function ClientServerList({
   }
 
   return (
-    <ul className="skill-flat-list">
+    <>
+      {selectableNames.length > 0 ? (
+        <label className="list-select-all">
+          <input
+            type="checkbox"
+            checked={allChecked}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = someChecked;
+              }
+            }}
+            onChange={(event) =>
+              onToggleAllChecked(selectableNames, event.target.checked)
+            }
+          />
+          <span>全选当前列表（{selectableNames.length}）</span>
+        </label>
+      ) : null}
+      <ul className="skill-flat-list">
       {rows.map(({ entry, source }) => {
         const isSelected =
           selected?.entry.name === entry.name && selected.source === source;
@@ -649,5 +679,6 @@ function ClientServerList({
         );
       })}
     </ul>
+    </>
   );
 }

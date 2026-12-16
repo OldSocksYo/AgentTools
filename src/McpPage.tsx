@@ -697,6 +697,15 @@ export default function McpPage({
           busy={busy}
           canTransfer={otherTargets.length > 0}
           canImport={checkedLocalOnly.length > 0}
+          onToggleAllChecked={(names, on) =>
+            setChecked((prev) => {
+              const next = { ...prev };
+              for (const name of names) {
+                next[name] = on;
+              }
+              return next;
+            })
+          }
           onImport={openImportBatch}
           onImportNames={openImportNames}
           onCopyNames={(names) =>
