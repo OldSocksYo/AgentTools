@@ -6,6 +6,7 @@ fn main() {
                 "set_library_path",
                 "register_agent",
                 "unregister_agent",
+                "remove_agent_slot",
                 "scan_skills",
                 "catalog_stamp",
                 "import_skills",

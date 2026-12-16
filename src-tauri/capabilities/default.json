@@ -10,6 +10,7 @@
     "allow-set-library-path",
     "allow-register-agent",
     "allow-unregister-agent",
+    "allow-remove-agent-slot",
     "allow-scan-skills",
     "allow-catalog-stamp",
     "allow-import-skills",

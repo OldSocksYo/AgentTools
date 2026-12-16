@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-agent-slot"
+description = "Enables the remove_agent_slot command without any pre-configured scope."
+commands.allow = ["remove_agent_slot"]
+
+[[permission]]
+identifier = "deny-remove-agent-slot"
+description = "Denies the remove_agent_slot command without any pre-configured scope."
+commands.deny = ["remove_agent_slot"]
