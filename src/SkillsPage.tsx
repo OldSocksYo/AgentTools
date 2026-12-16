@@ -160,6 +160,7 @@ export default function SkillsPage({
     null,
   );
   const [upgradableNames, setUpgradableNames] = useState<string[]>([]);
+  const [upgradePromptHidden, setUpgradePromptHidden] = useState(false);
   const [duplicateNames, setDuplicateNames] = useState<Set<string>>(new Set());
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
   const [cliWarnings, setCliWarnings] = useState<string[]>([]);
@@ -1371,6 +1372,7 @@ export default function SkillsPage({
       const next = selection
         ? result.upgradable.filter((name) => selection.has(name))
         : result.upgradable;
+      setUpgradePromptHidden(false);
       setUpgradableNames(next);
       setCliWarnings(result.warnings);
       setCliMessage(result.message);
@@ -1800,6 +1802,8 @@ export default function SkillsPage({
           onUpgrade={() => void runUpgrade(checkedUpgradable)}
           upgradableNames={slotUpgradableNames}
           onUpgradeNames={(names) => void runUpgrade(names)}
+          upgradePromptHidden={upgradePromptHidden}
+          onDismissUpgradePrompt={() => setUpgradePromptHidden(true)}
         />
       )}
 

@@ -13,6 +13,8 @@ type Props = {
   /** Upgradable items in current view even when nothing is checked. */
   upgradableCount?: number;
   onUpgradeAll?: () => void;
+  /** Hides the no-selection upgrade prompt until the next check. */
+  onDismissUpgradeAll?: () => void;
   canInstall?: boolean;
   onInstall?: () => void;
   /** Library mode: delete selected library bodies. */
@@ -34,6 +36,7 @@ export default function SkillBatchBar({
   onUpgrade,
   upgradableCount = 0,
   onUpgradeAll,
+  onDismissUpgradeAll,
   canInstall = false,
   onInstall,
   canDeleteLibrary = false,
@@ -86,7 +89,17 @@ export default function SkillBatchBar({
           升级全部可升级 {upgradableCount}
         </button>
       ) : null}
-      {canTransfer && onCopy && onMigrate ? (
+      {showUpgradeAll && checkedCount < 1 && onDismissUpgradeAll ? (
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={busy}
+          onClick={onDismissUpgradeAll}
+        >
+          关闭
+        </button>
+      ) : null}
+      {canTransfer && checkedCount >= 1 && onCopy && onMigrate ? (
         <>
           <button type="button" className="btn secondary" disabled={busy} onClick={onCopy}>
             复制

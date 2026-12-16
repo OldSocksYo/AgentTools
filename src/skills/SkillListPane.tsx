@@ -73,6 +73,8 @@ type AgentProps = {
   onUpgrade: () => void;
   upgradableNames: string[];
   onUpgradeNames: (names: string[]) => void;
+  upgradePromptHidden: boolean;
+  onDismissUpgradePrompt: () => void;
 };
 
 type SharedProps = {
@@ -468,8 +470,11 @@ export default function SkillListPane(props: Props) {
           onDelete={() => props.onDeleteNames(checkedNames)}
           canUpgrade={props.canUpgrade}
           onUpgrade={props.onUpgrade}
-          upgradableCount={props.upgradableNames.length}
+          upgradableCount={
+            props.upgradePromptHidden ? 0 : props.upgradableNames.length
+          }
           onUpgradeAll={() => props.onUpgradeNames(props.upgradableNames)}
+          onDismissUpgradeAll={props.onDismissUpgradePrompt}
         />
       )}
     </section>
