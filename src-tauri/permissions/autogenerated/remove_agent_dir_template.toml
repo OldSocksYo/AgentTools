@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-agent-dir-template"
+description = "Enables the remove_agent_dir_template command without any pre-configured scope."
+commands.allow = ["remove_agent_dir_template"]
+
+[[permission]]
+identifier = "deny-remove-agent-dir-template"
+description = "Denies the remove_agent_dir_template command without any pre-configured scope."
+commands.deny = ["remove_agent_dir_template"]

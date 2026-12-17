@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skill-dir-template-status"
+description = "Enables the skill_dir_template_status command without any pre-configured scope."
+commands.allow = ["skill_dir_template_status"]
+
+[[permission]]
+identifier = "deny-skill-dir-template-status"
+description = "Denies the skill_dir_template_status command without any pre-configured scope."
+commands.deny = ["skill_dir_template_status"]

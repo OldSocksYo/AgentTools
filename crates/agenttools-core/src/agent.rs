@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::open::{
     canonicalize_or_absolute, load_profile, save_profile, OpenError, OpenPaths,
 };
-use crate::profile::{RegisteredAgent, RegisteredSlot};
+use crate::profile::{AgentDirTemplate, RegisteredAgent, RegisteredSlot};
 
 /// Built-in preset definitions. Paths are relative to the injected home directory.
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +91,9 @@ pub struct AgentRegistration {
 pub struct SkillPage {
     pub agents: Vec<AgentScan>,
     pub preset_offers: Vec<PresetOffer>,
+    /// Set when a personal skill directory template is illegal. Empty matches stay `None`.
+    #[serde(default)]
+    pub skill_dir_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -101,6 +104,18 @@ pub struct AgentScan {
     pub slots: Vec<SlotScan>,
     /// Sidebar hint only. Skill rows stay in their own directory.
     pub also_reads_note: Option<String>,
+    /// Templates entered while adding a skill directory. Settings shows the matches.
+    #[serde(default)]
+    pub dir_templates: Vec<DirTemplateScan>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirTemplateScan {
+    pub template: String,
+    pub writable: bool,
+    pub matches: Vec<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -136,6 +151,9 @@ pub struct SkillEntry {
     pub scope_expires: String,
     /// One-line `description` from SKILL.md frontmatter. Empty when absent.
     pub description: String,
+    /// Local profile says this local-only skill should not be offered for import.
+    #[serde(default)]
+    pub ignored: bool,
 }
 
 
@@ -282,6 +300,9 @@ pub fn remove_agent_slot(
     let drop_agent = agent.slots.is_empty() && agent_id != "codex";
     if drop_agent {
         profile.agents.retain(|a| a.id != agent_id);
+        profile
+            .agent_dir_templates
+            .retain(|row| row.agent_id != agent_id);
     }
     save_profile(&paths.config_dir, &profile)
 }
@@ -406,6 +427,9 @@ pub fn unregister_agent(paths: &OpenPaths, agent_id: &str) -> Result<(), OpenErr
             "unknown agent id `{agent_id}`"
         )));
     }
+    profile
+        .agent_dir_templates
+        .retain(|row| row.agent_id != agent_id);
     save_profile(&paths.config_dir, &profile)
 }
 
@@ -418,11 +442,242 @@ fn generate_custom_agent_id() -> String {
     format!("custom-{nanos}-{pid}")
 }
 
-/// Read-only scan of registered slots. Optional `name_query` filters skill names and descriptions
-/// (case-insensitive substring). Does not create, modify, or delete slot files.
+/// Personal skill directory templates plus the directories they match right now.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillDirTemplateStatus {
+    pub templates: Vec<String>,
+    pub matches: Vec<String>,
+    /// Set when a line is illegal. Matches stay empty so a bad template is not "no hits".
+    pub error: Option<String>,
+}
+
+fn template_status(home: &Path, templates: &[String]) -> SkillDirTemplateStatus {
+    match crate::skill_dir::resolve_skill_dir_templates(home, templates) {
+        Ok(matches) => SkillDirTemplateStatus {
+            templates: templates.to_vec(),
+            matches,
+            error: None,
+        },
+        Err(err) => SkillDirTemplateStatus {
+            templates: templates.to_vec(),
+            matches: Vec::new(),
+            error: Some(err),
+        },
+    }
+}
+
+/// Read the legacy global template list. Does not seed a default and does not register slots.
+pub fn skill_dir_template_status(
+    paths: &OpenPaths,
+    home: &Path,
+) -> Result<SkillDirTemplateStatus, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let lines = profile.skill_dir_templates.clone().unwrap_or_default();
+    Ok(template_status(home, &lines))
+}
+
+/// Save templates. An illegal line is not written; the error is returned on the status.
+pub fn set_skill_dir_templates(
+    paths: &OpenPaths,
+    home: &Path,
+    lines: Vec<String>,
+) -> Result<SkillDirTemplateStatus, OpenError> {
+    let cleaned: Vec<String> = lines
+        .into_iter()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    let status = template_status(home, &cleaned);
+    if status.error.is_some() {
+        return Ok(status);
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    profile.skill_dir_templates = Some(cleaned);
+    save_profile(&paths.config_dir, &profile)?;
+    Ok(status)
+}
+
+/// Save a path template on this agent and add the directories it matches now.
+/// Does not create directories. A later scan adds new matches and keeps old slots.
+pub fn add_agent_dir_template(
+    paths: &OpenPaths,
+    home: &Path,
+    registration: AgentRegistration,
+) -> Result<(), OpenError> {
+    let id = registration.id.trim();
+    let display_name = registration.display_name.trim();
+    let template = registration.slot_path.trim();
+    if id.is_empty() {
+        return Err(OpenError::ProfileWrite("agent id is required".into()));
+    }
+    if display_name.is_empty() {
+        return Err(OpenError::ProfileWrite("display name is required".into()));
+    }
+    if template.is_empty() {
+        return Err(OpenError::ProfileWrite("slot path is required".into()));
+    }
+    let matched =
+        crate::skill_dir::resolve_dir_template(home, template).map_err(OpenError::ProfileWrite)?;
+
+    let mut profile = load_profile(&paths.config_dir)?;
+    let id = if id.starts_with("custom-") && !profile.agents.iter().any(|agent| agent.id == id) {
+        generate_custom_agent_id()
+    } else {
+        id.to_string()
+    };
+    let writable = registration.writable;
+    if let Some(existing) = profile.agents.iter_mut().find(|agent| agent.id == id) {
+        existing.display_name = display_name.to_string();
+    } else {
+        profile.agents.push(RegisteredAgent {
+            id: id.clone(),
+            display_name: display_name.to_string(),
+            slots: vec![],
+        });
+    }
+    if let Some(row) = profile
+        .agent_dir_templates
+        .iter_mut()
+        .find(|row| row.agent_id == id && row.template == template)
+    {
+        row.writable = writable;
+    } else {
+        profile.agent_dir_templates.push(AgentDirTemplate {
+            agent_id: id.clone(),
+            template: template.to_string(),
+            writable,
+        });
+    }
+    let agent_idx = profile
+        .agents
+        .iter()
+        .position(|agent| agent.id == id)
+        .ok_or_else(|| OpenError::ProfileWrite("agent id is required".into()))?;
+    for path in matched {
+        push_new_slot(&mut profile, agent_idx, path, writable);
+    }
+    save_profile(&paths.config_dir, &profile)
+}
+
+/// Forget one template. Already registered directories stay until removed on their own.
+pub fn remove_agent_dir_template(
+    paths: &OpenPaths,
+    agent_id: &str,
+    template: &str,
+) -> Result<(), OpenError> {
+    let agent_id = agent_id.trim();
+    let template = template.trim();
+    if agent_id.is_empty() || template.is_empty() {
+        return Err(OpenError::ProfileWrite("没有这条模板".into()));
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    let before = profile.agent_dir_templates.len();
+    profile
+        .agent_dir_templates
+        .retain(|row| !(row.agent_id == agent_id && row.template == template));
+    if profile.agent_dir_templates.len() == before {
+        return Err(OpenError::ProfileWrite("没有这条模板".into()));
+    }
+    save_profile(&paths.config_dir, &profile)
+}
+
+/// Move a leftover global template onto Grok Build, then add newly matched directories.
+/// Does not create agents or directories, and does not remove slots that no longer match.
+pub fn attach_discovered_skill_slots(
+    paths: &OpenPaths,
+    home: &Path,
+) -> Result<Option<String>, OpenError> {
+    let mut profile = load_profile(&paths.config_dir)?;
+    let mut changed = migrate_global_skill_dir_templates(&mut profile);
+    let mut first_error = None;
+    let rows = profile.agent_dir_templates.clone();
+    for row in rows {
+        let Some(agent_idx) = profile.agents.iter().position(|agent| agent.id == row.agent_id)
+        else {
+            continue;
+        };
+        let matched = match crate::skill_dir::resolve_dir_template(home, &row.template) {
+            Ok(paths) => paths,
+            Err(err) => {
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+                continue;
+            }
+        };
+        for path in matched {
+            if push_new_slot(&mut profile, agent_idx, path, row.writable) {
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        save_profile(&paths.config_dir, &profile)?;
+    }
+    Ok(first_error)
+}
+
+fn migrate_global_skill_dir_templates(profile: &mut crate::profile::MachineProfile) -> bool {
+    let Some(lines) = profile.skill_dir_templates.clone() else {
+        return false;
+    };
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() || !profile.agents.iter().any(|agent| agent.id == "cursor") {
+        return false;
+    }
+    for line in lines {
+        if !profile
+            .agent_dir_templates
+            .iter()
+            .any(|row| row.agent_id == "cursor" && row.template == line)
+        {
+            profile.agent_dir_templates.push(AgentDirTemplate {
+                agent_id: "cursor".into(),
+                template: line,
+                writable: true,
+            });
+        }
+    }
+    profile.skill_dir_templates = Some(Vec::new());
+    true
+}
+
+fn push_new_slot(
+    profile: &mut crate::profile::MachineProfile,
+    agent_idx: usize,
+    path: String,
+    writable: bool,
+) -> bool {
+    let taken_elsewhere = profile.agents.iter().enumerate().any(|(index, agent)| {
+        index != agent_idx && agent.slots.iter().any(|slot| paths_equal(&slot.path, &path))
+    });
+    if taken_elsewhere {
+        return false;
+    }
+    if profile.agents[agent_idx]
+        .slots
+        .iter()
+        .any(|slot| paths_equal(&slot.path, &path))
+    {
+        return false;
+    }
+    profile.agents[agent_idx].slots.push(RegisteredSlot { path, writable });
+    true
+}
+
+/// Scan registered slots. Optional `name_query` filters skill names and descriptions
+/// (case-insensitive substring). Does not create or delete skill directories.
+/// May add slots for directories a saved path template already matches.
+/// Does not seed a template by itself.
 /// May rewrite saved display names and a Codex legacy slot before reading.
 pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<SkillPage, OpenError> {
     reconcile_machine_profile(paths, home)?;
+    let skill_dir_error = attach_discovered_skill_slots(paths, home)?;
     let profile = load_profile(&paths.config_dir)?;
     let query = name_query.trim().to_ascii_lowercase();
     let library = Path::new(&profile.library_path);
@@ -491,6 +746,13 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
             }
         };
 
+        let ignored_names: HashSet<String> = profile
+            .ignored_skills
+            .iter()
+            .filter(|row| row.agent_id == agent.id)
+            .map(|row| row.name.clone())
+            .collect();
+
         let mut slots = Vec::new();
         for slot in &agent.slots {
             let scanned = scan_slot(
@@ -505,6 +767,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
                 &skill_meta,
                 &library_names,
                 &library_hashes,
+                &ignored_names,
             )?;
             let lock_repair = crate::skills_cli::plan_skill_lock_repair(
                 home,
@@ -519,17 +782,39 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
             });
         }
 
+        let dir_templates = profile
+            .agent_dir_templates
+            .iter()
+            .filter(|row| row.agent_id == agent.id)
+            .map(|row| match crate::skill_dir::resolve_dir_template(home, &row.template) {
+                Ok(matches) => DirTemplateScan {
+                    template: row.template.clone(),
+                    writable: row.writable,
+                    matches,
+                    error: None,
+                },
+                Err(err) => DirTemplateScan {
+                    template: row.template.clone(),
+                    writable: row.writable,
+                    matches: Vec::new(),
+                    error: Some(err),
+                },
+            })
+            .collect();
+
         agents.push(AgentScan {
             id: agent.id.clone(),
             display_name: agent.display_name.clone(),
             slots,
             also_reads_note,
+            dir_templates,
         });
     }
 
     Ok(SkillPage {
         agents,
         preset_offers: preset_offers(home),
+        skill_dir_error,
     })
 }
 
@@ -598,31 +883,7 @@ fn list_skill_names(slot: &Path) -> Result<BTreeSet<String>, OpenError> {
 /// When the global lock tracks tool sources, also include sibling dirs that share the
 /// same install marker as lock-tracked skills (no hardcoded skill names).
 fn load_lock_names(slot: &Path, home: &Path) -> HashSet<String> {
-    let mut names = crate::skills_cli::load_lock_skill_names(&slot.join("skills-lock.json"));
-    let global_skills = home.join(".agents").join("skills");
-    if paths_equal_path(slot, &global_skills) {
-        let global_lock = crate::skills_cli::global_skill_lock_path(home);
-        let lock_text = std::fs::read_to_string(&global_lock).unwrap_or_default();
-        let locked = crate::skills_cli::parse_lock_skill_names(&lock_text);
-        names.extend(locked.iter().cloned());
-        names.extend(crate::skills_cli::expand_tool_installed_by_lock_kin(
-            slot, &locked, &lock_text,
-        ));
-    }
-    names
-}
-
-fn paths_equal_path(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (canonicalize_or_absolute(a), canonicalize_or_absolute(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => paths_equal(
-            &a.to_string_lossy(),
-            &b.to_string_lossy(),
-        ),
-    }
+    crate::skills_cli::slot_lock_skill_names(slot, home)
 }
 
 fn apply_skill_meta(entry: &mut SkillEntry, meta_rows: &[crate::skill::SkillMeta]) {
@@ -673,6 +934,7 @@ fn scan_slot(
     skill_meta: &[crate::skill::SkillMeta],
     library_names: &HashSet<String>,
     library_hashes: &HashMap<String, String>,
+    ignored_names: &HashSet<String>,
 ) -> Result<Vec<SkillGroup>, OpenError> {
     let lock_names = load_lock_names(slot, home);
     let mut local_only = Vec::new();
@@ -727,6 +989,7 @@ fn scan_slot(
                 scope_note: String::new(),
                 scope_expires: String::new(),
                 description,
+                ignored: false,
             };
             if entry.in_library {
                 apply_skill_meta(&mut entry, skill_meta);
@@ -745,6 +1008,7 @@ fn scan_slot(
             } else if lock_names.contains(&name) {
                 external.push(entry);
             } else {
+                entry.ignored = ignored_names.contains(&name);
                 local_only.push(entry);
             }
         }
@@ -778,6 +1042,7 @@ fn scan_slot(
             scope_note: String::new(),
             scope_expires: String::new(),
             description,
+            ignored: false,
         };
         apply_skill_meta(&mut entry, skill_meta);
         not_installed.push(entry);
@@ -1925,5 +2190,120 @@ mod tests {
         let saved = load_profile(config.path()).unwrap();
         assert_eq!(saved.agents.len(), 1);
         assert_eq!(saved.agents[0].id, "general");
+    }
+
+    #[test]
+    fn scan_adds_personal_skill_dir_on_cursor_and_keeps_it_when_the_template_changes() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "local", "# local\n");
+        let personal = home
+            .path()
+            .join(".grok")
+            .join("agent-host-daemon")
+            .join("cursor_agent_stores")
+            .join("u1")
+            .join("files")
+            .join("skills");
+        write_skill(&personal, "stored", "# stored\n");
+        let session = home
+            .path()
+            .join(".grok")
+            .join("agent-host-daemon")
+            .join("cursor_agent_stores")
+            .join("abcd-session")
+            .join("files")
+            .join("skills");
+        write_skill(&session, "nope", "# nope\n");
+
+        let paths = open_paths_in(config.path(), program.path());
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        fs::create_dir_all(config.path()).unwrap();
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let mut saved = load_profile(config.path()).unwrap();
+        saved.skill_dir_templates =
+            Some(vec![crate::skill_dir::DEFAULT_SKILL_DIR_TEMPLATE.to_string()]);
+        crate::open::save_profile(&paths.config_dir, &saved).unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let cursor = page.agents.iter().find(|agent| agent.id == "cursor").unwrap();
+        assert_eq!(cursor.slots.len(), 2);
+        assert!(cursor.slots.iter().any(|slot| {
+            slot.writable && slot.path.replace('\\', "/").ends_with("/u1/files/skills")
+        }));
+        assert!(!cursor.slots.iter().any(|slot| slot.path.contains("abcd-session")));
+        assert_eq!(cursor.dir_templates.len(), 1);
+        let names: Vec<_> = cursor
+            .slots
+            .iter()
+            .flat_map(|slot| slot.groups.iter())
+            .flat_map(|group| group.skills.iter())
+            .map(|skill| skill.name.as_str())
+            .collect();
+        assert!(names.contains(&"stored"));
+        let saved = load_profile(config.path()).unwrap();
+        assert!(saved.skill_dir_templates.unwrap().is_empty());
+
+        remove_agent_dir_template(
+            &paths,
+            "cursor",
+            crate::skill_dir::DEFAULT_SKILL_DIR_TEMPLATE,
+        )
+        .unwrap();
+        add_agent_dir_template(
+            &paths,
+            home.path(),
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: r"{home}\missing\u*\skills".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let cursor = page.agents.iter().find(|agent| agent.id == "cursor").unwrap();
+        assert_eq!(cursor.slots.len(), 2);
+        assert_eq!(cursor.dir_templates.len(), 1);
+        assert!(cursor.dir_templates[0].matches.is_empty());
+
+        let bad = add_agent_dir_template(
+            &paths,
+            home.path(),
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: r"{home}\u*s\skills".into(),
+                writable: true,
+            },
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("* 后面不能再写字"), "{bad}");
+        let saved = load_profile(config.path()).unwrap();
+        let templates: Vec<_> = saved
+            .agent_dir_templates
+            .iter()
+            .filter(|row| row.agent_id == "cursor")
+            .map(|row| row.template.as_str())
+            .collect();
+        assert_eq!(templates, vec![r"{home}\missing\u*\skills"]);
     }
 }

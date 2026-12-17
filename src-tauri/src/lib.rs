@@ -44,15 +44,23 @@ use agenttools_core::{
     read_sync_settings_with_credentials as core_read_sync_settings,
     reconcile_git_on_open as core_reconcile_git_on_open,
     reconcile_webdav_on_open as core_reconcile_webdav_on_open,
-    register_agent as core_register_agent, register_mcp_client as core_register_mcp_client,
-    remove_agent_slot as core_remove_agent_slot, unregister_agent as core_unregister_agent,
+    add_agent_dir_template as core_add_agent_dir_template,
+    looks_like_dir_template, register_agent as core_register_agent,
+    register_mcp_client as core_register_mcp_client,
+    remove_agent_dir_template as core_remove_agent_dir_template,
+    remove_agent_slot as core_remove_agent_slot, resolve_unique_file_template,
+    unregister_agent as core_unregister_agent,
     unregister_mcp_client as core_unregister_mcp_client,
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
     scan_mcp_with_credentials as core_scan_mcp_with_credentials,
     scan_skills as core_scan_skills,
     set_expected_install as core_set_expected_install,
+    set_skill_dir_templates as core_set_skill_dir_templates,
     set_skill_meta as core_set_skill_meta,
+    set_skills_ignored as core_set_skills_ignored,
+    skill_dir_template_status as core_skill_dir_template_status,
     set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
+    set_mcp_ignored as core_set_mcp_ignored,
     set_sync_mode as core_set_sync_mode, agent_slot_path as core_agent_slot_path,
     merge_skill_lock_from_peer as core_merge_skill_lock_from_peer,
     repair_skill_lock as core_repair_skill_lock,
@@ -62,7 +70,8 @@ use agenttools_core::{
     DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
     MachineProfile,
     McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, OpenedLibraryPlace,
-    ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillLockRepairResult, SkillPage,
+    ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillDirTemplateStatus,
+    SkillLockRepairResult, SkillPage,
     SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
     SyncMode,
     SyncSettingsView, SystemSkillsCli, WebDavTier,
@@ -221,7 +230,17 @@ fn set_library_path(path: String) -> Result<OpenedLibraryPlace, String> {
 
 #[tauri::command]
 fn register_agent(registration: AgentRegistration) -> Result<(), String> {
-    core_register_agent(&open_paths()?, registration).map_err(|e| e.to_string())
+    let paths = open_paths()?;
+    if looks_like_dir_template(&registration.slot_path) {
+        core_add_agent_dir_template(&paths, &home_dir()?, registration).map_err(|e| e.to_string())
+    } else {
+        core_register_agent(&paths, registration).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+fn remove_agent_dir_template(agent_id: String, template: String) -> Result<(), String> {
+    core_remove_agent_dir_template(&open_paths()?, &agent_id, &template).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -355,23 +374,32 @@ fn import_skills(
     slot_path: String,
     skill_names: Vec<String>,
     agent_ids: Vec<String>,
+    machines: Vec<String>,
 ) -> Result<(), String> {
-    core_import_skills(&open_paths()?, &slot_path, &skill_names, &agent_ids)
-        .map_err(|e| e.to_string())?;
+    core_import_skills(
+        &open_paths()?,
+        &slot_path,
+        &skill_names,
+        &agent_ids,
+        &machines,
+    )
+    .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
 }
 
 #[tauri::command]
 fn preview_import_all_local_skills() -> Result<ImportAllLocalPreview, String> {
-    core_preview_import_all_local_skills(&open_paths()?).map_err(|e| e.to_string())
+    core_preview_import_all_local_skills(&open_paths()?, &home_dir()?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn import_all_local_skills(
     state: State<'_, AppSyncState>,
+    machines: Vec<String>,
 ) -> Result<ImportAllLocalResult, String> {
-    let result = core_import_all_local_skills(&open_paths()?).map_err(|e| e.to_string())?;
+    let result =
+        core_import_all_local_skills(&open_paths()?, &home_dir()?, &machines).map_err(|e| e.to_string())?;
     if !result.imported.is_empty() {
         mark_library_saved(&state);
     }
@@ -411,6 +439,36 @@ fn set_skill_meta(
     .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
+}
+
+#[tauri::command]
+fn skill_dir_template_status() -> Result<SkillDirTemplateStatus, String> {
+    core_skill_dir_template_status(&open_paths()?, &home_dir()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_skill_dir_templates(lines: Vec<String>) -> Result<SkillDirTemplateStatus, String> {
+    core_set_skill_dir_templates(&open_paths()?, &home_dir()?, lines).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_skills_ignored(
+    agent_id: String,
+    skill_names: Vec<String>,
+    ignored: bool,
+) -> Result<(), String> {
+    core_set_skills_ignored(&open_paths()?, &agent_id, &skill_names, ignored)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_mcp_ignored(
+    client_id: String,
+    server_names: Vec<String>,
+    ignored: bool,
+) -> Result<(), String> {
+    core_set_mcp_ignored(&open_paths()?, &client_id, &server_names, ignored)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -617,7 +675,11 @@ fn delete_library_skills(
 }
 
 #[tauri::command]
-fn register_mcp_client(registration: McpClientRegistration) -> Result<(), String> {
+fn register_mcp_client(mut registration: McpClientRegistration) -> Result<(), String> {
+    if looks_like_dir_template(&registration.config_path) {
+        registration.config_path =
+            resolve_unique_file_template(&home_dir()?, &registration.config_path)?;
+    }
     core_register_mcp_client(&open_paths()?, registration).map_err(|e| e.to_string())
 }
 
@@ -645,6 +707,7 @@ fn import_mcp_many(
     client_id: String,
     server_names: Vec<String>,
     agent_ids: Vec<String>,
+    machines: Vec<String>,
 ) -> Result<(), String> {
     let mut creds = SystemCredentials::new();
     core_import_mcp_many(
@@ -653,6 +716,7 @@ fn import_mcp_many(
         &client_id,
         &server_names,
         &agent_ids,
+        &machines,
     )
     .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
@@ -1072,6 +1136,7 @@ pub fn run() {
             register_agent,
             unregister_agent,
             remove_agent_slot,
+            remove_agent_dir_template,
             scan_skills,
             catalog_stamp,
             import_skills,
@@ -1079,6 +1144,10 @@ pub fn run() {
             import_all_local_skills,
             set_expected_install,
             set_skill_meta,
+            skill_dir_template_status,
+            set_skill_dir_templates,
+            set_skills_ignored,
+            set_mcp_ignored,
             install_skill,
             install_skill_to_slots,
             list_skill_diff_files,

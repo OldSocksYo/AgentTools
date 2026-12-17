@@ -163,6 +163,9 @@ pub struct McpEntry {
     pub masked_definition: String,
     /// Library lists secret keys, and this machine's credential store is missing one.
     pub secrets_missing: bool,
+    /// Local profile says this local-only server should not be offered for import.
+    #[serde(default)]
+    pub ignored: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -349,6 +352,12 @@ pub fn scan_mcp_with_credentials(
     let mut clients = Vec::new();
     let mut client_server_maps: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for client in &profile.mcp_clients {
+        let ignored_names: HashSet<String> = profile
+            .ignored_mcp
+            .iter()
+            .filter(|row| row.client_id == client.id)
+            .map(|row| row.name.clone())
+            .collect();
         let servers_map =
             read_client_servers(&client.config_path, &client.format).unwrap_or_default();
         let mut by_source: BTreeMap<String, Vec<McpEntry>> = BTreeMap::new();
@@ -391,6 +400,7 @@ pub fn scan_mcp_with_credentials(
                 expected_machines,
                 masked_definition: masked,
                 secrets_missing: secrets_missing(credentials, name, secret_keys),
+                ignored: source == "localOnly" && ignored_names.contains(name),
             });
         }
 
@@ -419,6 +429,7 @@ pub fn scan_mcp_with_credentials(
                     expected_machines: body.expected_machines.clone(),
                     masked_definition: masked,
                     secrets_missing: secrets_missing(credentials, name, &body.secret_keys),
+                    ignored: false,
                 });
         }
 
@@ -499,6 +510,7 @@ pub fn import_mcp(
     client_id: &str,
     server_name: &str,
     agent_ids: &[String],
+    machines: &[String],
 ) -> Result<(), OpenError> {
     let server_name = validate_server_name(server_name)?;
     let profile = load_profile(&paths.config_dir)?;
@@ -524,7 +536,11 @@ pub fn import_mcp(
         definition: clean,
         secret_keys,
         expected_agents: agent_ids.to_vec(),
-        expected_machines: Vec::new(),
+        expected_machines: machines
+            .iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect(),
     };
     write_library_body(&library, &server_name, &body)?;
     Ok(())
@@ -537,14 +553,51 @@ pub fn import_mcp_many(
     client_id: &str,
     server_names: &[String],
     agent_ids: &[String],
+    machines: &[String],
 ) -> Result<(), OpenError> {
     if server_names.is_empty() {
         return Err(OpenError::Mcp("请至少选择一个 server".into()));
     }
     for name in server_names {
-        import_mcp(paths, credentials, client_id, name, agent_ids)?;
+        import_mcp(paths, credentials, client_id, name, agent_ids, machines)?;
     }
     Ok(())
+}
+
+/// Remember or forget MCP servers that must not count as 未入库 on this machine.
+pub fn set_mcp_ignored(
+    paths: &OpenPaths,
+    client_id: &str,
+    server_names: &[String],
+    ignored: bool,
+) -> Result<(), OpenError> {
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return Err(OpenError::Mcp("client id is required".into()));
+    }
+    if server_names.is_empty() {
+        return Err(OpenError::Mcp("请至少选择一个 server".into()));
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    if !profile.mcp_clients.iter().any(|client| client.id == client_id) {
+        return Err(OpenError::Mcp(format!("未登记客户端「{client_id}」")));
+    }
+    for name in server_names {
+        let name = validate_server_name(name)?;
+        profile
+            .ignored_mcp
+            .retain(|row| !(row.client_id == client_id && row.name == name));
+        if ignored {
+            profile.ignored_mcp.push(crate::profile::IgnoredMcp {
+                client_id: client_id.to_string(),
+                name,
+            });
+        }
+    }
+    profile
+        .ignored_mcp
+        .sort_by(|a, b| (&a.client_id, &a.name).cmp(&(&b.client_id, &b.name)));
+    save_profile(&paths.config_dir, &profile)
 }
 
 /// Replace expected install for one library MCP server.
@@ -1886,6 +1939,7 @@ mod tests {
             "cursor",
             "github",
             &["cursor".into()],
+            &[],
         )
         .unwrap();
 
@@ -2068,6 +2122,7 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             "codex",
             "docs",
             &["codex".into()],
+            &[],
         )
         .unwrap();
 
@@ -2394,6 +2449,7 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             "cursor",
             "svc",
             &["cursor".into()],
+            &[],
         )
         .unwrap();
 
@@ -2441,6 +2497,7 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             "cursor",
             "svc",
             &["cursor".into()],
+            &[],
         )
         .unwrap();
         assert!(creds
@@ -2654,6 +2711,7 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             "cursor",
             &["one".into(), "two".into()],
             &["cursor".into()],
+            &[],
         )
         .unwrap();
 
@@ -2662,7 +2720,7 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
         assert!(load_library_body(&library, "one").unwrap().is_some());
         assert!(load_library_body(&library, "two").unwrap().is_some());
 
-        let err = import_mcp_many(&paths, &mut creds, "cursor", &[], &[]).unwrap_err();
+        let err = import_mcp_many(&paths, &mut creds, "cursor", &[], &[], &[]).unwrap_err();
         assert!(err.to_string().contains("请至少选择一个"));
     }
 
@@ -2704,5 +2762,57 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             .find(|s| s.name == "demo")
             .unwrap();
         assert!(!row.secrets_missing);
+    }
+
+    #[test]
+    fn import_current_machine_and_ignore_local_server() {
+        let (_c, _p, paths, home, appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{
+    "shared": { "command": "echo", "args": ["s"] },
+    "local": { "command": "echo", "args": ["l"] }
+  }"#,
+        );
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let mut creds = MemoryCredentials::new();
+        import_mcp(
+            &paths,
+            &mut creds,
+            "cursor",
+            "shared",
+            &["cursor".into()],
+            &["box".into()],
+        )
+        .unwrap();
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        let body = load_library_body(&library, "shared").unwrap().unwrap();
+        assert_eq!(body.expected_machines, vec!["box".to_string()]);
+        assert!(is_expected_on_machine(&body, "cursor", "box"));
+        assert!(!is_expected_on_machine(&body, "cursor", "other"));
+
+        set_mcp_ignored(&paths, "cursor", &["local".into()], true).unwrap();
+        let page = scan_mcp(&paths, &home, &appdata, "").unwrap();
+        let client = page.clients.iter().find(|client| client.id == "cursor").unwrap();
+        let local = client
+            .groups
+            .iter()
+            .find(|group| group.source == "localOnly")
+            .unwrap();
+        assert!(local.servers.iter().any(|server| server.name == "local" && server.ignored));
+        assert!(!local.servers.iter().any(|server| server.name == "shared"));
     }
 }

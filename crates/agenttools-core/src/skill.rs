@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::open::{canonicalize_or_absolute, load_profile, OpenError, OpenPaths};
+use crate::open::{canonicalize_or_absolute, load_profile, save_profile, OpenError, OpenPaths};
 use crate::profile::MachineProfile;
 
 const EXPECTED_INSTALL_FILE: &str = "expected-install.toml";
@@ -166,6 +166,7 @@ pub fn import_skill(
     slot_path: &str,
     skill_name: &str,
     agent_ids: &[String],
+    machines: &[String],
 ) -> Result<(), OpenError> {
     let skill_name = validate_skill_name(skill_name)?;
 
@@ -190,12 +191,7 @@ pub fn import_skill(
     }
     copy_dir_all(&source, &dest)?;
 
-    upsert_expected(
-        &library,
-        &skill_name,
-        agent_ids,
-        &[], // import: no machine filter — every PC with those Agents
-    )?;
+    upsert_expected(&library, &skill_name, agent_ids, machines)?;
     Ok(())
 }
 
@@ -206,14 +202,51 @@ pub fn import_skills(
     slot_path: &str,
     skill_names: &[String],
     agent_ids: &[String],
+    machines: &[String],
 ) -> Result<(), OpenError> {
     if skill_names.is_empty() {
         return Err(OpenError::Skill("skill names are required".into()));
     }
     for name in skill_names {
-        import_skill(paths, slot_path, name, agent_ids)?;
+        import_skill(paths, slot_path, name, agent_ids, machines)?;
     }
     Ok(())
+}
+
+/// Remember or forget skills that must not count as 未入库 on this machine.
+pub fn set_skills_ignored(
+    paths: &OpenPaths,
+    agent_id: &str,
+    skill_names: &[String],
+    ignored: bool,
+) -> Result<(), OpenError> {
+    let agent_id = agent_id.trim();
+    if agent_id.is_empty() {
+        return Err(OpenError::Skill("agent id is required".into()));
+    }
+    if skill_names.is_empty() {
+        return Err(OpenError::Skill("skill names are required".into()));
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    if !profile.agents.iter().any(|agent| agent.id == agent_id) {
+        return Err(OpenError::Skill(format!("未登记 Agent「{agent_id}」")));
+    }
+    for name in skill_names {
+        let name = validate_skill_name(name)?;
+        profile
+            .ignored_skills
+            .retain(|row| !(row.agent_id == agent_id && row.name == name));
+        if ignored {
+            profile.ignored_skills.push(crate::profile::IgnoredSkill {
+                agent_id: agent_id.to_string(),
+                name,
+            });
+        }
+    }
+    profile
+        .ignored_skills
+        .sort_by(|a, b| (&a.agent_id, &a.name).cmp(&(&b.agent_id, &b.name)));
+    save_profile(&paths.config_dir, &profile)
 }
 
 /// One skill that would be imported by [`import_all_local_skills`].
@@ -254,11 +287,15 @@ fn skill_source_rank(agent_id: &str) -> u8 {
     }
 }
 
-/// Plan importing every skill found on registered Agent slots that is not already
-/// in the library. Does not write. Prefer 通用 Agent as the copy source when the
-/// same name appears on multiple slots.
+/// Plan importing every 未入库 skill on registered Agent slots.
+///
+/// A skill counts only when some slot has it outside the library and outside the
+/// tool lock (the same split as the scan's 未入库 / npx 安装). Ignored names on a
+/// slot are skipped. Does not write. Prefer 通用 Agent as the copy source when the
+/// same name is 未入库 on more than one slot.
 pub fn preview_import_all_local_skills(
     paths: &OpenPaths,
+    home: &Path,
 ) -> Result<ImportAllLocalPreview, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let library = PathBuf::from(&profile.library_path);
@@ -275,6 +312,7 @@ pub fn preview_import_all_local_skills(
             if !slot_path.is_dir() {
                 continue;
             }
+            let lock_names = crate::skills_cli::slot_lock_skill_names(slot_path, home);
             for entry in fs::read_dir(slot_path)? {
                 let entry = entry?;
                 let path = entry.path();
@@ -285,6 +323,14 @@ pub fn preview_import_all_local_skills(
                     continue;
                 };
                 if name.starts_with(".agenttools-") {
+                    continue;
+                }
+                if lock_names.contains(&name) {
+                    continue;
+                }
+                if profile.ignored_skills.iter().any(|row| {
+                    row.agent_id == agent.id && row.name == name
+                }) {
                     continue;
                 }
                 locations.entry(name).or_default().push((
@@ -338,11 +384,15 @@ pub fn preview_import_all_local_skills(
     })
 }
 
-/// Import every on-disk skill not already in the library. Skips names that already
-/// have a library body (never overwrites). Expected install is set to the agents
-/// that currently have the skill.
-pub fn import_all_local_skills(paths: &OpenPaths) -> Result<ImportAllLocalResult, OpenError> {
-    let preview = preview_import_all_local_skills(paths)?;
+/// Import every 未入库 skill from [`preview_import_all_local_skills`].
+/// Skips names that already have a library body (never overwrites). Expected install
+/// is set to the agents where that skill is 未入库.
+pub fn import_all_local_skills(
+    paths: &OpenPaths,
+    home: &Path,
+    machines: &[String],
+) -> Result<ImportAllLocalResult, OpenError> {
+    let preview = preview_import_all_local_skills(paths, home)?;
     let mut imported = Vec::new();
     let mut warnings = Vec::new();
     for item in &preview.to_import {
@@ -351,6 +401,7 @@ pub fn import_all_local_skills(paths: &OpenPaths) -> Result<ImportAllLocalResult
             &item.source_slot_path,
             &item.skill_name,
             &item.present_agent_ids,
+            machines,
         ) {
             Ok(()) => imported.push(item.skill_name.clone()),
             Err(e) => warnings.push(format!("「{}」收入库失败：{e}", item.skill_name)),
@@ -1912,6 +1963,7 @@ mod tests {
             &slot.path().to_string_lossy(),
             "demo",
             &["cursor".into()],
+            &[],
         )
         .unwrap();
 
@@ -2168,7 +2220,7 @@ mod tests {
     #[test]
     fn no_bulk_import_api_compiles_as_single_name_only() {
         // import_skill takes one &str skill name — covered by the signature and other tests.
-        let _ = import_skill as fn(&OpenPaths, &str, &str, &[String]) -> Result<(), OpenError>;
+        let _ = import_skill as fn(&OpenPaths, &str, &str, &[String], &[String]) -> Result<(), OpenError>;
     }
 
     #[test]
@@ -2199,6 +2251,7 @@ mod tests {
             &slot.path().to_string_lossy(),
             &["alpha".into(), "beta".into()],
             &["cursor".into()],
+            &[],
         )
         .unwrap();
 
@@ -2213,6 +2266,7 @@ mod tests {
             &slot.path().to_string_lossy(),
             &[],
             &["cursor".into()],
+            &[],
         )
         .unwrap_err();
         assert!(err.to_string().contains("skill names are required"), "{err}");
@@ -3130,7 +3184,8 @@ mod tests {
         )
         .unwrap();
 
-        let preview = preview_import_all_local_skills(&paths).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let preview = preview_import_all_local_skills(&paths, home.path()).unwrap();
         assert!(preview.skipped_in_library.iter().any(|n| n == "already"));
         assert!(!preview.to_import.iter().any(|i| i.skill_name == "already"));
         let fresh = preview
@@ -3145,7 +3200,7 @@ mod tests {
             .iter()
             .any(|i| i.skill_name == "only-cursor"));
 
-        let result = import_all_local_skills(&paths).unwrap();
+        let result = import_all_local_skills(&paths, home.path(), &[]).unwrap();
         assert!(result.imported.iter().any(|n| n == "fresh"));
         assert!(result.imported.iter().any(|n| n == "only-cursor"));
         assert!(result.skipped_in_library.iter().any(|n| n == "already"));
@@ -3273,6 +3328,7 @@ mod tests {
             &slot.path().to_string_lossy(),
             "demo",
             &["cursor".into()],
+            &[],
         )
         .unwrap_err();
         assert!(err.to_string().contains("not registered"), "{err}");
@@ -3304,6 +3360,7 @@ mod tests {
             &slot.path().to_string_lossy(),
             "COM1",
             &["cursor".into()],
+            &[],
         )
         .unwrap_err();
         assert!(err.to_string().contains("invalid"), "{err}");
@@ -3387,5 +3444,145 @@ mod tests {
             err.to_string().contains("cycle"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn import_current_machine_limits_expected_install() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# demo\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        import_skill(
+            &paths,
+            &slot.path().to_string_lossy(),
+            "demo",
+            &["cursor".into()],
+            &["pc-a".into()],
+        )
+        .unwrap();
+        let entries = load_expected_install(&library).unwrap();
+        assert_eq!(entries[0].machines, vec!["pc-a".to_string()]);
+        assert!(is_expected_on_machine(&entries[0], "cursor", "pc-a"));
+        assert!(!is_expected_on_machine(&entries[0], "cursor", "pc-b"));
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let missing_here = find_group(&page, "cursor", "notInstalled");
+        assert!(missing_here.skills.is_empty());
+    }
+
+    #[test]
+    fn ignored_local_skill_stays_on_disk_and_skips_import_all() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "private", "# private\n");
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        set_skills_ignored(&paths, "cursor", &["private".into()], true).unwrap();
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let local = find_group(&page, "cursor", "localOnly");
+        assert!(local.skills.iter().any(|skill| skill.name == "private" && skill.ignored));
+        let preview = preview_import_all_local_skills(&paths, home.path()).unwrap();
+        assert!(!preview.to_import.iter().any(|item| item.skill_name == "private"));
+
+        set_skills_ignored(&paths, "cursor", &["private".into()], false).unwrap();
+        let preview = preview_import_all_local_skills(&paths, home.path()).unwrap();
+        assert!(preview.to_import.iter().any(|item| item.skill_name == "private"));
+    }
+
+    #[test]
+    fn import_all_skips_lock_tracked_skills() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let general = home.path().join(".agents/skills");
+        fs::create_dir_all(&general).unwrap();
+        write_skill(&general, "plain", "# plain\n");
+        write_skill(&general, "ask-matt", "# npx\n");
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"skills":{"ask-matt":{"source":"mattpocock/skills"}}}"#,
+        )
+        .unwrap();
+
+        let cursor = tempfile::tempdir().unwrap();
+        write_skill(cursor.path(), "from-lock", "# locked\n");
+        write_skill(cursor.path(), "ask-matt", "# also local\n");
+        fs::write(
+            cursor.path().join("skills-lock.json"),
+            r#"{"skills":{"from-lock":{"source":"example/skills"}}}"#,
+        )
+        .unwrap();
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: general.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: cursor.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let preview = preview_import_all_local_skills(&paths, home.path()).unwrap();
+        let names: Vec<&str> = preview
+            .to_import
+            .iter()
+            .map(|item| item.skill_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["ask-matt", "plain"]);
+        let ask = preview
+            .to_import
+            .iter()
+            .find(|item| item.skill_name == "ask-matt")
+            .unwrap();
+        assert_eq!(ask.source_agent_id, "cursor");
+        assert_eq!(ask.present_agent_ids, vec!["cursor".to_string()]);
+        assert!(!names.contains(&"from-lock"));
     }
 }

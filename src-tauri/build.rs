@@ -7,6 +7,7 @@ fn main() {
                 "register_agent",
                 "unregister_agent",
                 "remove_agent_slot",
+                "remove_agent_dir_template",
                 "scan_skills",
                 "catalog_stamp",
                 "import_skills",

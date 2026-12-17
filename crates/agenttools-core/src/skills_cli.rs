@@ -498,6 +498,37 @@ pub fn expand_tool_installed_by_lock_kin(
     out
 }
 
+/// Skill names this slot treats as tool-installed (npx), same rule as the skill scan.
+///
+/// Slot `skills-lock.json`, plus the global `~/.agents/.skill-lock.json` when `slot`
+/// is the global agents skills directory. Global locks that record a tool `source`
+/// also cover sibling dirs that share the install marker.
+pub fn slot_lock_skill_names(slot: &Path, home: &Path) -> HashSet<String> {
+    let mut names = load_lock_skill_names(&slot.join("skills-lock.json"));
+    if paths_equal_path(slot, &global_skills_dir(home)) {
+        let global_lock = global_skill_lock_path(home);
+        let lock_text = std::fs::read_to_string(&global_lock).unwrap_or_default();
+        let locked = parse_lock_skill_names(&lock_text);
+        names.extend(locked.iter().cloned());
+        names.extend(expand_tool_installed_by_lock_kin(slot, &locked, &lock_text));
+    }
+    names
+}
+
+fn paths_equal_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (crate::open::canonicalize_or_absolute(a), crate::open::canonicalize_or_absolute(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => {
+            let left = a.to_string_lossy().replace('/', "\\");
+            let right = b.to_string_lossy().replace('/', "\\");
+            left.eq_ignore_ascii_case(&right)
+        }
+    }
+}
+
 /// Path to the global agents lock file under `home`.
 pub fn global_skill_lock_path(home: &Path) -> PathBuf {
     home.join(".agents").join(".skill-lock.json")
