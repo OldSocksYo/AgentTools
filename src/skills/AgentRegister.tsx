@@ -85,6 +85,19 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
     });
   }
 
+  async function removeTemplate(agentId: string, template: string) {
+    await withBusy(async () => {
+      try {
+        await invoke("remove_agent_dir_template", { agentId, template });
+        const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(e instanceof Error ? e.message : String(e));
+      }
+    });
+  }
+
   async function addSlot(agentId: string, displayName: string) {
     const draft = draftFor(agentId);
     const slotPath = draft.path.trim();
@@ -149,7 +162,34 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
                   注销
                 </button>
               </div>
-              {agent.slots.length === 0 ? (
+              {(agent.dirTemplates ?? []).map((row) => (
+                <div key={row.template} className="registered-agent-row">
+                  <span className="registered-agent-path" title={row.template}>
+                    {row.template}
+                  </span>
+                  <span
+                    className="match-badge"
+                    title={
+                      row.error
+                        ? row.error
+                        : row.matches.length > 0
+                          ? row.matches.join("\n")
+                          : "暂时没有匹配"
+                    }
+                  >
+                    {row.error ? "模板有误" : `命中 ${row.matches.length}`}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost compact"
+                    disabled={busy}
+                    onClick={() => void removeTemplate(agent.id, row.template)}
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+              {agent.slots.length === 0 && (agent.dirTemplates ?? []).length === 0 ? (
                 <span className="registered-agent-path">还没设技能目录</span>
               ) : (
                 agent.slots.map((slot) => (
@@ -172,7 +212,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
               <div className="path-field">
                 <input
                   value={draftFor(agent.id).path}
-                  placeholder="再添加一个技能目录"
+                  placeholder="完整路径，或 {home}\…\u*\skills"
                   onChange={(event) =>
                     setDrafts((prev) => ({
                       ...prev,
@@ -278,6 +318,9 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
         </section>
       ) : null}
 
+      <p className="hint">
+        目录可以写完整路径，也可以写模板。{"{home}"} 是用户主目录。一条路径里只有一段能写 *，而且 * 必须在这一段末尾。命中的目录列在上面，鼠标放在「命中」上可以看到完整路径。
+      </p>
       <form className="custom-register" onSubmit={(event) => void registerCustom(event)}>
         <h4 className="settings-subheading">登记自定义 Agent</h4>
         <label>
@@ -292,7 +335,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
           <div className="path-field">
             <input
               value={custom.slotPath}
-              placeholder="技能目录的完整路径"
+              placeholder="完整路径，或 {home}\…\u*\skills"
               onChange={(event) => setCustom({ ...custom, slotPath: event.target.value })}
             />
             <button

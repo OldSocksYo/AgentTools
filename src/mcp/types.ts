@@ -6,6 +6,8 @@ export type McpEntry = {
   maskedDefinition: string;
   /** Library lists a secret, and this machine's credential store does not have it. */
   secretsMissing?: boolean;
+  /** Local profile: do not offer this local-only server for import. */
+  ignored?: boolean;
 };
 
 export type McpGroup = {
@@ -109,6 +111,7 @@ export type McpStatusFilter =
   | "notInstalled"
   | "modified"
   | "localOnly"
+  | "ignored"
   | "secretsMissing";
 
 export type McpCustomForm = {

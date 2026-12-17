@@ -1,5 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import CheckboxPickDialog from "../ui/CheckboxPickDialog";
+import InstallScopeField, {
+  machinesForScope,
+  type InstallScope,
+} from "../ui/InstallScopeField";
 import type { AgentScan } from "./types";
 
 type Props = {
@@ -7,8 +11,9 @@ type Props = {
   agents: AgentScan[];
   defaultAgentId: string | null;
   busy: boolean;
+  machineName: string;
   onCancel: () => void;
-  onConfirm: (agentIds: string[]) => void;
+  onConfirm: (agentIds: string[], machines: string[]) => void;
 };
 
 export default function ImportBatchDialog({
@@ -16,9 +21,11 @@ export default function ImportBatchDialog({
   agents,
   defaultAgentId,
   busy,
+  machineName,
   onCancel,
   onConfirm,
 }: Props) {
+  const [scope, setScope] = useState<InstallScope>("all");
   const items = useMemo(
     () => agents.map((agent) => ({ id: agent.id, label: agent.displayName })),
     [agents],
@@ -44,7 +51,14 @@ export default function ImportBatchDialog({
       defaultSelectedIds={defaultSelectedIds}
       busy={busy}
       onCancel={onCancel}
-      onConfirm={onConfirm}
+      onConfirm={(ids) => onConfirm(ids, machinesForScope(scope, machineName))}
+      extra={
+        <InstallScopeField
+          value={scope}
+          onChange={setScope}
+          machineReady={machineName.trim().length > 0}
+        />
+      }
       confirmLabel="收入库"
       busyLabel="处理中…"
       requireSelection

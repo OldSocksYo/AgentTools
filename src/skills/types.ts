@@ -11,6 +11,8 @@ export type SkillEntry = {
   scopeProject: string;
   scopeNote: string;
   scopeExpires: string;
+  /** Local profile: do not offer this local-only skill for import. */
+  ignored?: boolean;
 };
 
 export type SkillGroup = {
@@ -25,11 +27,19 @@ export type SlotScan = {
   lockRepair: SkillLockRepairPlan | null;
 };
 
+export type DirTemplateScan = {
+  template: string;
+  writable: boolean;
+  matches: string[];
+  error: string | null;
+};
+
 export type AgentScan = {
   id: string;
   displayName: string;
   slots: SlotScan[];
   alsoReadsNote: string | null;
+  dirTemplates?: DirTemplateScan[];
 };
 
 export type PresetOffer = {
@@ -61,6 +71,7 @@ export type SkillLockRepairResult = {
 export type SkillPage = {
   agents: AgentScan[];
   presetOffers: PresetOffer[];
+  skillDirError?: string | null;
 };
 
 export type SelectedSkill = {
@@ -141,6 +152,7 @@ export type StatusFilter =
   | "notInstalled"
   | "modified"
   | "localOnly"
+  | "ignored"
   | "external"
   | "upgradable"
   | "duplicate";

@@ -392,6 +392,7 @@ export default function App() {
           onProgress={reportProgress}
           focusSearchNonce={focusSearchNonce}
           scanEpoch={scanEpoch}
+          machineName={opened?.machineName ?? ""}
         />
       </main>
       <main className="skills-workspace" hidden={showSyncSettings || page !== "mcp"}>
@@ -399,6 +400,7 @@ export default function App() {
           onError={reportError}
           onProgress={reportProgress}
           scanEpoch={scanEpoch}
+          machineName={opened?.machineName ?? ""}
         />
       </main>
       {showSyncSettings ? (

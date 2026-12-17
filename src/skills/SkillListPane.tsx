@@ -1,4 +1,6 @@
 import { useMemo, type RefObject } from "react";
+import NameSearch from "../ui/NameSearch";
+import { matchesNameQuery } from "../ui/nameQuery";
 import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
 import {
   expectedScopeChip,
@@ -47,6 +49,8 @@ type LibraryProps = {
 type AgentProps = {
   mode: "agent";
   slot: SlotScan | null;
+  agentSlots: { path: string; writable: boolean }[];
+  onSelectSlot: (path: string) => void;
   groups: SkillGroup[];
   selectedSkill: SelectedSkill | null;
   checkedSkills: Record<string, boolean>;
@@ -60,6 +64,12 @@ type AgentProps = {
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
+  onIgnoreNames: (names: string[]) => void;
+  onUnignoreNames: (names: string[]) => void;
+  canOverwrite: boolean;
+  canAdopt: boolean;
+  onOverwrite: () => void;
+  onAdopt: () => void;
   duplicateNames: Set<string>;
   duplicateCount: number;
   onDedupeAll: () => void;
@@ -88,6 +98,9 @@ type SharedProps = {
   scopeFilter: ScopeFilter;
   onScopeFilter: (filter: ScopeFilter) => void;
   onImportAllLocal: () => void;
+  onResetFilters: () => void;
+  machineReady: boolean;
+  onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
 };
 
 type Props = SharedProps & (LibraryProps | AgentProps);
@@ -97,12 +110,19 @@ function passesFilter(
   skillName: string,
   filter: StatusFilter,
   duplicateNames: Set<string>,
+  ignored = false,
 ): boolean {
+  if (filter === "ignored") {
+    return ignored;
+  }
   if (filter === "all") {
     return true;
   }
   if (filter === "duplicate") {
     return duplicateNames.has(skillName);
+  }
+  if (filter === "localOnly") {
+    return source === "localOnly" && !ignored;
   }
   return source === filter;
 }
@@ -153,7 +173,9 @@ export default function SkillListPane(props: Props) {
                 row.name,
                 props.statusFilter,
                 props.duplicateNames,
-              ) && passesScope(row, props.scopeFilter, true),
+              ) &&
+              passesScope(row, props.scopeFilter, true) &&
+              matchesNameQuery(row.name, row.description ?? "", props.nameQuery),
           )
           .slice()
           .sort((a, b) => a.name.localeCompare(b.name))
@@ -170,8 +192,14 @@ export default function SkillListPane(props: Props) {
                   row.skill.name,
                   props.statusFilter,
                   props.duplicateNames,
+                  Boolean(row.skill.ignored),
                 ) &&
-                passesScope(row.skill, props.scopeFilter, row.skill.inLibrary),
+                passesScope(row.skill, props.scopeFilter, row.skill.inLibrary) &&
+                matchesNameQuery(
+                  row.skill.name,
+                  row.skill.description ?? "",
+                  props.nameQuery,
+                ),
             )
             .map((row) => row.skill.name),
         )
@@ -216,9 +244,14 @@ export default function SkillListPane(props: Props) {
       return chips.filter((chip) => chip.count > 0);
     }
     const counts = countBySource(flatAgentRows.map((row) => row.source));
+    counts.localOnly = flatAgentRows.filter(
+      (row) => row.source === "localOnly" && !row.skill.ignored,
+    ).length;
+    const ignoredCount = flatAgentRows.filter((row) => row.skill.ignored).length;
     pushChip(chips, "notInstalled", "未安装", counts.notInstalled, "miss");
     pushChip(chips, "modified", "有改动", counts.modified, "warn");
     pushChip(chips, "localOnly", "未入库", counts.localOnly, "local");
+    pushChip(chips, "ignored", "已忽略", ignoredCount, "neutral");
     pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
     pushChip(chips, "external", "npx 安装", counts.external, "ext");
     if (props.duplicateCount > 0) {
@@ -271,26 +304,49 @@ export default function SkillListPane(props: Props) {
           <div className="list-context">
             <h2 className="list-context-title">{props.contextTitle}</h2>
             {props.mode === "agent" && props.slot ? (
-              <div className="list-context-path" title={props.slot.path}>
-                {props.slot.path}
-                {props.slot.writable ? "" : " · 只读"}
-              </div>
+              props.agentSlots.length > 1 ? (
+                <select
+                  className="status-select slot-switch"
+                  value={
+                    props.slot &&
+                    props.agentSlots.some((slot) => slot.path === props.slot?.path)
+                      ? props.slot.path
+                      : ""
+                  }
+                  aria-label="技能目录"
+                  title={props.slot.path || "全部目录"}
+                  onChange={(event) => props.onSelectSlot(event.target.value)}
+                >
+                  <option value="">全部</option>
+                  {props.agentSlots.map((slot) => (
+                    <option key={slot.path} value={slot.path} title={slot.path}>
+                      {shortSlotLabel(slot.path)}
+                      {slot.writable ? "" : " · 只读"}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="list-context-path" title={props.slot.path}>
+                  {props.slot.path}
+                  {props.slot.writable ? "" : " · 只读"}
+                </div>
+              )
             ) : (
               <div className="list-context-path">库里的 skill，再安装到各个 Agent</div>
             )}
           </div>
 
           <div className="list-toolbar-row">
-            <input
-              ref={props.nameFilterRef}
-              className="name-filter-inline"
-              value={props.nameQuery}
-              onChange={(event) => props.onNameQuery(event.target.value)}
+            <NameSearch
+              inputRef={props.nameFilterRef}
+              applied={props.nameQuery}
+              onApply={props.onNameQuery}
+              onReset={props.onResetFilters}
               placeholder="搜索名称或说明"
-              aria-label="搜索名称或说明"
+              label="搜索名称或说明"
             />
             <select
-              className="status-select"
+              className="status-select toolbar-select"
               value={props.scopeFilter}
               onChange={(event) =>
                 props.onScopeFilter(event.target.value as ScopeFilter)
@@ -307,7 +363,7 @@ export default function SkillListPane(props: Props) {
               {props.mode === "agent" ? (
                 <button
                   type="button"
-                  className="btn secondary compact"
+                  className="btn ghost compact"
                   disabled={props.busy}
                   onClick={props.onCheckAllUpdates}
                 >
@@ -400,7 +456,7 @@ export default function SkillListPane(props: Props) {
               </span>
             </p>
           ) : visibleLibraryRows.length === 0 ? (
-            <p className="empty">没有匹配的 skill。试试清空搜索或换筛选。</p>
+            <p className="empty">没有匹配的 skill。试试重置或换筛选。</p>
           ) : (
             <LibraryList
               rows={visibleLibraryRows}
@@ -416,6 +472,8 @@ export default function SkillListPane(props: Props) {
               onInstallRow={props.onInstallRow}
               onDeleteNames={props.onDeleteNames}
               onExpectedRow={props.onExpectedRow}
+              machineReady={props.machineReady}
+              onSetInstallScope={props.onSetInstallScope}
               onMetaRow={props.onMetaRow}
               onDiffRow={props.onDiffRow}
               duplicateNames={props.duplicateNames}
@@ -439,6 +497,11 @@ export default function SkillListPane(props: Props) {
             onCopyNames={props.onCopyNames}
             onMigrateNames={props.onMigrateNames}
             onDeleteNames={props.onDeleteNames}
+            onIgnoreNames={props.onIgnoreNames}
+            onUnignoreNames={props.onUnignoreNames}
+            machineReady={props.machineReady}
+            onSetInstallScope={props.onSetInstallScope}
+            nameQuery={props.nameQuery}
             duplicateNames={props.duplicateNames}
             missingLockNames={props.missingLockNames}
             onRepairLockName={(name) => props.onRepairLockNames([name])}
@@ -471,6 +534,10 @@ export default function SkillListPane(props: Props) {
           onCopy={() => props.onCopyNames(checkedNames)}
           onMigrate={() => props.onMigrateNames(checkedNames)}
           onDelete={() => props.onDeleteNames(checkedNames)}
+          canOverwrite={props.canOverwrite}
+          onOverwrite={props.onOverwrite}
+          canAdopt={props.canAdopt}
+          onAdopt={props.onAdopt}
           canUpgrade={props.canUpgrade}
           onUpgrade={props.onUpgrade}
           upgradableCount={
@@ -519,6 +586,8 @@ function LibraryList({
   onInstallRow,
   onDeleteNames,
   onExpectedRow,
+  machineReady,
+  onSetInstallScope,
   onMetaRow,
   onDiffRow,
   duplicateNames,
@@ -536,6 +605,8 @@ function LibraryList({
   onInstallRow: (row: LibrarySkillRow) => void;
   onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
+  machineReady: boolean;
+  onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
   duplicateNames: Set<string>;
@@ -602,6 +673,9 @@ function LibraryList({
               onSelect: () => onExpectedRow(row),
               disabled: busy,
             },
+            ...scopeMenuItems(row.expectedMachines, machineReady, busy, (scope) =>
+              onSetInstallScope(row.name, row.expectedAgents, scope),
+            ),
             {
               id: "delete",
               label: "从库删除",
@@ -645,9 +719,6 @@ function LibraryList({
               >
                 <span className="skill-row-main">
                   <span className="skill-name">{row.name}</span>
-                  {row.description ? (
-                    <span className="skill-desc">{row.description}</span>
-                  ) : null}
                   {statusChip ? (
                     <span className={`status-chip tone-${statusChip.tone}`}>
                       <span className="status-dot" aria-hidden />
@@ -662,6 +733,11 @@ function LibraryList({
                   {row.alsoReadCollision ? (
                     <span className="row-mark" title="同名冲突">
                       冲突
+                    </span>
+                  ) : null}
+                  {row.expectedMachines.length > 0 ? (
+                    <span className="row-mark" title="其他机器不会把它算成未安装">
+                      当前机器
                     </span>
                   ) : null}
                 </span>
@@ -734,6 +810,11 @@ function AgentSkillList({
   onCopyNames,
   onMigrateNames,
   onDeleteNames,
+  onIgnoreNames,
+  onUnignoreNames,
+  machineReady,
+  onSetInstallScope,
+  nameQuery,
   duplicateNames,
   missingLockNames,
   onRepairLockName,
@@ -754,6 +835,11 @@ function AgentSkillList({
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
+  onIgnoreNames: (names: string[]) => void;
+  onUnignoreNames: (names: string[]) => void;
+  machineReady: boolean;
+  onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
+  nameQuery: string;
   duplicateNames: Set<string>;
   missingLockNames: Set<string>;
   onRepairLockName: (name: string) => void;
@@ -761,8 +847,15 @@ function AgentSkillList({
 }) {
   const rows = flattenGroups(groups).filter(
     (row) =>
-      passesFilter(row.source, row.skill.name, filter, duplicateNames) &&
-      passesScope(row.skill, scopeFilter, row.skill.inLibrary),
+      passesFilter(
+        row.source,
+        row.skill.name,
+        filter,
+        duplicateNames,
+        Boolean(row.skill.ignored),
+      ) &&
+      passesScope(row.skill, scopeFilter, row.skill.inLibrary) &&
+      matchesNameQuery(row.skill.name, row.skill.description ?? "", nameQuery),
   );
   const selectableNames = rows
     .filter((row) => row.source !== "notInstalled" && (canTransfer || slot.writable))
@@ -779,7 +872,7 @@ function AgentSkillList({
         <p className="empty">
           {groups.every((g) => g.skills.length === 0)
             ? "这个 Agent 里还没有 skill。"
-            : "没有匹配的 skill。试试清空搜索或换筛选。"}
+            : "没有匹配的 skill。试试重置或换筛选。"}
         </p>
       ) : (
         <>
@@ -818,11 +911,34 @@ function AgentSkillList({
                   disabled: busy,
                 });
               }
-              if (source === "localOnly" && primary !== "收入库") {
+              if (source === "localOnly" && !skill.ignored && primary !== "收入库") {
                 moreItems.push({
                   id: "import",
                   label: "收入库",
                   onSelect: () => onImportNames([skill.name]),
+                  disabled: busy,
+                });
+              }
+              if (source === "localOnly" && !skill.ignored) {
+                moreItems.push({
+                  id: "ignore",
+                  label: "忽略",
+                  onSelect: () => onIgnoreNames([skill.name]),
+                  disabled: busy,
+                });
+              }
+              if (skill.inLibrary) {
+                moreItems.push(
+                  ...scopeMenuItems(skill.expectedMachines, machineReady, busy, (scope) =>
+                    onSetInstallScope(skill.name, skill.expectedAgents, scope),
+                  ),
+                );
+              }
+              if (skill.ignored) {
+                moreItems.push({
+                  id: "unignore",
+                  label: "取消忽略",
+                  onSelect: () => onUnignoreNames([skill.name]),
                   disabled: busy,
                 });
               }
@@ -874,9 +990,6 @@ function AgentSkillList({
                   >
                     <span className="skill-row-main">
                       <span className="skill-name">{skill.name}</span>
-                      {skill.description ? (
-                        <span className="skill-desc">{skill.description}</span>
-                      ) : null}
                       {statusChip ? (
                         <span className={`status-chip tone-${statusChip.tone}`}>
                           <span className="status-dot" aria-hidden />
@@ -889,6 +1002,16 @@ function AgentSkillList({
                           title="像是工具装的，但锁文件里没有记录"
                         >
                           缺锁
+                        </span>
+                      ) : null}
+                      {skill.ignored ? (
+                        <span className="row-mark" title="已忽略，不计入未入库">
+                          已忽略
+                        </span>
+                      ) : null}
+                      {skill.inLibrary && skill.expectedMachines.length > 0 ? (
+                        <span className="row-mark" title="其他机器不会把它算成未安装">
+                          当前机器
                         </span>
                       ) : null}
                       {duplicateNames.has(skill.name) ? (
@@ -904,7 +1027,7 @@ function AgentSkillList({
                     </span>
                   </button>
                   <div className="row-actions">
-                    {primary === "收入库" ? (
+                    {primary === "收入库" && !skill.ignored ? (
                       <button
                         type="button"
                         className="btn secondary compact"
@@ -912,6 +1035,16 @@ function AgentSkillList({
                         onClick={() => onImportNames([skill.name])}
                       >
                         收入库
+                      </button>
+                    ) : null}
+                    {skill.ignored ? (
+                      <button
+                        type="button"
+                        className="btn secondary compact"
+                        disabled={busy}
+                        onClick={() => onUnignoreNames([skill.name])}
+                      >
+                        取消忽略
                       </button>
                     ) : null}
                     {primary === "升级" ? (
@@ -954,4 +1087,38 @@ function AgentSkillList({
       )}
     </>
   );
+}
+
+function scopeMenuItems(
+  machines: string[],
+  machineReady: boolean,
+  busy: boolean,
+  onSet: (scope: "all" | "machine") => void,
+): RowMenuItem[] {
+  if (machines.length > 0) {
+    return [
+      {
+        id: "scope-all",
+        label: "改为全部机器",
+        onSelect: () => onSet("all"),
+        disabled: busy,
+      },
+    ];
+  }
+  return [
+    {
+      id: "scope-machine",
+      label: "只在当前机器",
+      onSelect: () => onSet("machine"),
+      disabled: busy || !machineReady,
+    },
+  ];
+}
+
+function shortSlotLabel(path: string): string {
+  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (parts.length <= 2) {
+    return path;
+  }
+  return `…/${parts.slice(-2).join("/")}`;
 }

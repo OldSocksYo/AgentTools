@@ -13,6 +13,9 @@ import McpListPane from "./mcp/McpListPane";
 import McpSidebar from "./mcp/McpSidebar";
 import McpTransferTargetDialog from "./mcp/McpTransferTargetDialog";
 import { sourceLabel } from "./mcp/labels";
+import { matchesNameQuery } from "./ui/nameQuery";
+import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
+import BatchSyncDialog from "./ui/BatchSyncDialog";
 import type {
   CopyMcpResult,
   DeleteLibraryMcpPreview,
@@ -59,11 +62,13 @@ export default function McpPage({
   onError,
   onProgress,
   scanEpoch = 0,
+  machineName = "",
 }: {
   onError: (message: string | null) => void;
   onProgress?: (label: string | null) => void;
   /** Increments when the catalog changes. 0 waits for the first open. */
   scanEpoch?: number;
+  machineName?: string;
 }) {
   const [page, setPage] = useState<McpPageData | null>(null);
   const [view, setView] = useState<McpSidebarView>("library");
@@ -81,6 +86,9 @@ export default function McpPage({
     null,
   );
   const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
+  const [pendingBatchSync, setPendingBatchSync] = useState<
+    "overwrite" | "adopt" | null
+  >(null);
   const [pendingLibraryInstall, setPendingLibraryInstall] =
     useState<McpLibraryRow | null>(null);
   const [pendingLibraryExpected, setPendingLibraryExpected] =
@@ -99,9 +107,9 @@ export default function McpPage({
   >(null);
 
   const refresh = useCallback(
-    async (query: string) => {
+    async (_query: string) => {
       const requestId = ++scanRequestIdRef.current;
-      const result = await invoke<McpPageData>("scan_mcp", { nameQuery: query });
+      const result = await invoke<McpPageData>("scan_mcp", { nameQuery: "" });
       if (requestId !== scanRequestIdRef.current) {
         return result;
       }
@@ -254,6 +262,17 @@ export default function McpPage({
     }
   }
 
+  function setInstallScope(name: string, agentIds: string[], scope: InstallScope) {
+    void runBusy(async () => {
+      await invoke("set_mcp_expected_install", {
+        serverName: name,
+        agentIds,
+        machines: machinesForScope(scope, machineName),
+      });
+      await refresh(nameQuery);
+    }, "正在保存安装范围…");
+  }
+
   function openLibraryRow(row: McpLibraryRow) {
     setLibraryRow(row);
     setSelected({
@@ -284,13 +303,29 @@ export default function McpPage({
     const names = new Set<string>();
     for (const group of selectedClient.groups) {
       for (const server of group.servers) {
-        if (statusFilter === "all" || group.source === statusFilter) {
+        if (!matchesNameQuery(server.name, "", nameQuery)) {
+          continue;
+        }
+        const ignored = Boolean(server.ignored);
+        if (statusFilter === "ignored") {
+          if (ignored) {
+            names.add(server.name);
+          }
+        } else if (statusFilter === "localOnly") {
+          if (group.source === "localOnly" && !ignored) {
+            names.add(server.name);
+          }
+        } else if (statusFilter === "secretsMissing") {
+          if (server.secretsMissing) {
+            names.add(server.name);
+          }
+        } else if (statusFilter === "all" || group.source === statusFilter) {
           names.add(server.name);
         }
       }
     }
     return names;
-  }, [selectedClient, statusFilter]);
+  }, [selectedClient, statusFilter, nameQuery]);
 
   const checkedNames = Object.entries(checked)
     .filter(([name, on]) => on && filteredVisibleNames.has(name))
@@ -308,9 +343,23 @@ export default function McpPage({
     return null;
   }
 
-  const checkedLocalOnly = checkedNames.filter(
-    (name) => sourceOfChecked(name) === "localOnly",
+  const checkedLocalOnly = checkedNames.filter((name) => {
+    if (sourceOfChecked(name) !== "localOnly" || !selectedClient) {
+      return false;
+    }
+    for (const group of selectedClient.groups) {
+      const server = group.servers.find((item) => item.name === name);
+      if (server) {
+        return !server.ignored;
+      }
+    }
+    return false;
+  });
+  const checkedModified = checkedNames.filter(
+    (name) => sourceOfChecked(name) === "modified",
   );
+  const allCheckedModified =
+    checkedNames.length > 0 && checkedModified.length === checkedNames.length;
 
   function openTransferPick(mode: "copy" | "migrate", serverNames: string[]) {
     if (serverNames.length === 0) {
@@ -399,7 +448,47 @@ export default function McpPage({
     }, mode === "migrate" ? "正在迁移 MCP…" : "正在复制 MCP…");
   }
 
-  async function confirmImportBatch(clientIds: string[]) {
+  async function setMcpIgnored(names: string[], ignored: boolean) {
+    if (!selectedClient || names.length === 0) {
+      return;
+    }
+    await runBusy(async () => {
+      await invoke("set_mcp_ignored", {
+        clientId: selectedClient.id,
+        serverNames: names,
+        ignored,
+      });
+      await refresh(nameQuery);
+    }, ignored ? "正在忽略…" : "正在取消忽略…");
+  }
+
+  async function confirmMcpBatchSync() {
+    if (!pendingBatchSync || !selectedClient) {
+      return;
+    }
+    const names = checkedNames.filter((name) => sourceOfChecked(name) === "modified");
+    const mode = pendingBatchSync;
+    await runBusy(async () => {
+      for (const name of names) {
+        if (mode === "overwrite") {
+          await invoke("overwrite_mcp_from_library", {
+            clientId: selectedClient.id,
+            serverName: name,
+          });
+        } else {
+          await invoke("adopt_mcp_from_client", {
+            clientId: selectedClient.id,
+            serverName: name,
+          });
+        }
+      }
+      setPendingBatchSync(null);
+      setChecked({});
+      await refresh(nameQuery);
+    }, mode === "overwrite" ? "正在用库覆盖…" : "正在写回库…");
+  }
+
+  async function confirmImportBatch(clientIds: string[], machines: string[]) {
     if (
       !selectedClient ||
       !pendingImportNames ||
@@ -418,6 +507,7 @@ export default function McpPage({
         clientId: selectedClient.id,
         serverNames: pendingImportNames,
         agentIds: clientIds,
+        machines,
       });
       setPendingImportNames(null);
       setChecked({});
@@ -673,12 +763,10 @@ export default function McpPage({
             setView({ clientId: client.id });
           }}
           nameQuery={nameQuery}
-          onNameQuery={(q) => {
-            setNameQuery(q);
-            void refresh(q).catch((e) =>
-              onError(e instanceof Error ? e.message : String(e)),
-            );
-          }}
+          onNameQuery={setNameQuery}
+          onResetFilters={() => setStatusFilter("all")}
+          machineReady={machineName.trim().length > 0}
+          onSetInstallScope={setInstallScope}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
@@ -723,31 +811,60 @@ export default function McpPage({
           onDeleteNames={(names) =>
             void beginDelete(names.filter((name) => filteredVisibleNames.has(name)))
           }
+          onIgnoreNames={(names) => void setMcpIgnored(names, true)}
+          onUnignoreNames={(names) => void setMcpIgnored(names, false)}
+          canOverwrite={allCheckedModified}
+          canAdopt={allCheckedModified}
+          onOverwrite={() => setPendingBatchSync("overwrite")}
+          onAdopt={() => setPendingBatchSync("adopt")}
           nameQuery={nameQuery}
-          onNameQuery={(q) => {
-            setNameQuery(q);
-            void refresh(q).catch((e) =>
-              onError(e instanceof Error ? e.message : String(e)),
-            );
-          }}
+          onNameQuery={setNameQuery}
+          onResetFilters={() => setStatusFilter("all")}
+          machineReady={machineName.trim().length > 0}
+          onSetInstallScope={setInstallScope}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
         />
       )}
 
+      {pendingBatchSync ? (
+        <BatchSyncDialog
+          titleId="mcp-batch-sync-title"
+          title={
+            pendingBatchSync === "overwrite"
+              ? `用库覆盖 · ${checkedModified.length} 个`
+              : `写回库 · ${checkedModified.length} 个`
+          }
+          lead={
+            pendingBatchSync === "overwrite"
+              ? "覆盖会改这个客户端的配置，库不动。"
+              : "写回库会改库里的定义，这个客户端不动。"
+          }
+          busy={busy}
+          confirmLabel={pendingBatchSync === "overwrite" ? "用库覆盖" : "写回库"}
+          onCancel={() => {
+            if (!busy) {
+              setPendingBatchSync(null);
+            }
+          }}
+          onConfirm={() => void confirmMcpBatchSync()}
+        />
+      ) : null}
+
       {pendingImportNames ? (
         <McpImportBatchDialog
           serverNames={pendingImportNames}
           clients={page?.clients ?? []}
           defaultClientId={selectedClient?.id ?? null}
+          machineName={machineName}
           busy={busy}
           onCancel={() => {
             if (!busy) {
               setPendingImportNames(null);
             }
           }}
-          onConfirm={(ids) => void confirmImportBatch(ids)}
+          onConfirm={(ids, machines) => void confirmImportBatch(ids, machines)}
         />
       ) : null}
 
@@ -785,6 +902,7 @@ export default function McpPage({
         <McpExpectedInstallDialog
           row={pendingLibraryExpected}
           clients={page?.clients ?? []}
+          machineName={machineName}
           busy={busy}
           onCancel={() => {
             if (!busy) {
@@ -888,17 +1006,64 @@ export default function McpPage({
           aria-label={selected.entry.name}
         >
           <div className="drawer-header">
-            <div className="drawer-heading">
-              <p className="drawer-crumb">
-                {detailContextLabel}
-                {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
-                <span className="drawer-crumb-hint">Esc 关闭</span>
-              </p>
+            <p className="drawer-crumb">
+              {detailContextLabel}
+              {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
+            </p>
+            <div className="drawer-title-row">
               <h2 className="drawer-title">{selected.entry.name}</h2>
+              <div className="drawer-title-actions">
+                {view !== "library" && selected.source === "modified" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn primary compact"
+                      disabled={busy || !selectedClient?.writable}
+                      title="改这个客户端的配置，库不动"
+                      onClick={() =>
+                        void runBusy(async () => {
+                          if (!selectedClient) {
+                            return;
+                          }
+                          await invoke("overwrite_mcp_from_library", {
+                            clientId: selectedClient.id,
+                            serverName: selected.entry.name,
+                          });
+                          const next = await refresh(nameQuery);
+                          setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+                        })
+                      }
+                    >
+                      用库覆盖
+                    </button>
+                    <button
+                      type="button"
+                      className="btn secondary compact"
+                      disabled={busy}
+                      title="改库里的定义，这个客户端不动"
+                      onClick={() =>
+                        void runBusy(async () => {
+                          if (!selectedClient) {
+                            return;
+                          }
+                          await invoke("adopt_mcp_from_client", {
+                            clientId: selectedClient.id,
+                            serverName: selected.entry.name,
+                          });
+                          const next = await refresh(nameQuery);
+                          setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+                        })
+                      }
+                    >
+                      写回库
+                    </button>
+                  </>
+                ) : null}
+                <button type="button" className="drawer-close" title="Esc" onClick={closeDrawer}>
+                  关闭
+                </button>
+              </div>
             </div>
-            <button type="button" className="btn ghost compact" onClick={closeDrawer}>
-              关闭
-            </button>
           </div>
           <McpDetailPane
             viewMode={view === "library" ? "library" : "client"}

@@ -48,6 +48,7 @@ export const STATUS_FILTER_OPTIONS: { id: StatusFilter; label: string }[] = [
   { id: "consistent", label: "一致" },
   { id: "modified", label: "有改动" },
   { id: "localOnly", label: "未入库" },
+  { id: "ignored", label: "已忽略" },
   { id: "external", label: "npx 安装" },
   { id: "upgradable", label: "可升级" },
   { id: "duplicate", label: "重复" },

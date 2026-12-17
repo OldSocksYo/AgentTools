@@ -1,18 +1,26 @@
+import { useState } from "react";
+import InstallScopeField, {
+  machinesForScope,
+  type InstallScope,
+} from "../ui/InstallScopeField";
 import type { ImportAllLocalPreview } from "./types";
 
 type Props = {
   preview: ImportAllLocalPreview;
   busy: boolean;
+  machineName: string;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (machines: string[]) => void;
 };
 
 export default function ImportAllLocalDialog({
   preview,
   busy,
+  machineName,
   onCancel,
   onConfirm,
 }: Props) {
+  const [scope, setScope] = useState<InstallScope>("all");
   const sample = preview.toImport.slice(0, 12);
   const more = preview.toImport.length - sample.length;
 
@@ -33,7 +41,7 @@ export default function ImportAllLocalDialog({
           收入库（全部未入库）
         </h3>
         <p className="modal-lead">
-          把各 Agent（含通用）里、只在本机还没有进库的 skill 写入技能库；库中已有的同名项会跳过，不会覆盖。
+          把各 Agent 里「未入库」的 skill 写入技能库。npx 安装和已忽略的不在这里。库中已有的同名项会跳过，不会覆盖。
         </p>
         <p className="hint">
           待收入 {preview.toImport.length} 个
@@ -63,6 +71,11 @@ export default function ImportAllLocalDialog({
         ) : (
           <p className="hint">没有需要收入的项。</p>
         )}
+        <InstallScopeField
+          value={scope}
+          onChange={setScope}
+          machineReady={machineName.trim().length > 0}
+        />
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>
             取消
@@ -71,7 +84,7 @@ export default function ImportAllLocalDialog({
             type="button"
             className="btn primary"
             disabled={busy || preview.toImport.length === 0}
-            onClick={onConfirm}
+            onClick={() => onConfirm(machinesForScope(scope, machineName))}
           >
             {busy ? "收入中…" : "确认收入库"}
           </button>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
 import { pickSkillLockFile } from "./pickPath";
 import {
   buildLibraryRows,
@@ -20,6 +21,8 @@ import {
   UpgradeAdoptDialog,
 } from "./skills/ActionConfirmDialogs";
 import { sourceLabel } from "./skills/labels";
+import { matchesNameQuery } from "./ui/nameQuery";
+import BatchSyncDialog from "./ui/BatchSyncDialog";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
 import ImportAllLocalDialog from "./skills/ImportAllLocalDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
@@ -47,7 +50,9 @@ import type {
   SidebarView,
   SkillDiffSides,
   SkillEntry,
+  SkillGroup,
   SkillPage,
+  SlotScan,
   ImportAllLocalPreview,
   ImportAllLocalResult,
   SkillLockRepairResult,
@@ -84,6 +89,59 @@ function firstWritableSlot(agent: AgentScan): string | null {
   return writable?.path ?? null;
 }
 
+// shortcut: 同名只留更需要处理的那一份，另一份要切到具体目录才看得到。
+const SLOT_SOURCE_RANK: Record<string, number> = {
+  modified: 0,
+  localOnly: 1,
+  upgradable: 2,
+  external: 3,
+  consistent: 4,
+  notInstalled: 5,
+};
+
+function mergeAgentSlots(slots: SlotScan[]): {
+  groups: SkillGroup[];
+  slotByName: Map<string, string>;
+} {
+  const chosen = new Map<
+    string,
+    { skill: SkillEntry; source: string; path: string; writable: boolean; rank: number }
+  >();
+  for (const slot of slots) {
+    for (const group of slot.groups) {
+      const rank = SLOT_SOURCE_RANK[group.source] ?? 9;
+      for (const skill of group.skills) {
+        const prev = chosen.get(skill.name);
+        if (
+          !prev ||
+          rank < prev.rank ||
+          (rank === prev.rank && slot.writable && !prev.writable)
+        ) {
+          chosen.set(skill.name, {
+            skill,
+            source: group.source,
+            path: slot.path,
+            writable: slot.writable,
+            rank,
+          });
+        }
+      }
+    }
+  }
+  const groups: SkillGroup[] = [];
+  const slotByName = new Map<string, string>();
+  for (const [name, row] of chosen) {
+    slotByName.set(name, row.path);
+    let group = groups.find((item) => item.source === row.source);
+    if (!group) {
+      group = { source: row.source, skills: [] };
+      groups.push(group);
+    }
+    group.skills.push(row.skill);
+  }
+  return { groups, slotByName };
+}
+
 function findSkill(
   page: SkillPage,
   agentId: string,
@@ -109,12 +167,14 @@ export default function SkillsPage({
   onProgress,
   focusSearchNonce = 0,
   scanEpoch = 0,
+  machineName = "",
 }: {
   onError: (message: string | null, tone?: "error" | "warn" | "info") => void;
   onProgress?: (label: string | null) => void;
   focusSearchNonce?: number;
   /** Increments after open and after the library folder changes. 0 waits for open. */
   scanEpoch?: number;
+  machineName?: string;
 }) {
   const [page, setPage] = useState<SkillPage | null>(null);
   const [view, setView] = useState<SidebarView>("library");
@@ -138,6 +198,9 @@ export default function SkillsPage({
     null,
   );
   const [pendingImportNames, setPendingImportNames] = useState<string[] | null>(null);
+  const [pendingBatchSync, setPendingBatchSync] = useState<
+    "overwrite" | "adopt" | null
+  >(null);
   const [pendingImportAll, setPendingImportAll] =
     useState<ImportAllLocalPreview | null>(null);
   const [pendingLibraryInstallNames, setPendingLibraryInstallNames] = useState<
@@ -183,15 +246,15 @@ export default function SkillsPage({
   >(null);
 
   const refresh = useCallback(
-    async (query: string, upgradable: string[] = upgradableNames) => {
+    async (_query: string, upgradable: string[] = upgradableNames) => {
       const requestId = ++scanRequestIdRef.current;
       const result =
         upgradable.length > 0
           ? await invoke<SkillPage>("scan_skills_with_upgradable", {
-              nameQuery: query,
+              nameQuery: "",
               upgradableNames: upgradable,
             })
-          : await invoke<SkillPage>("scan_skills", { nameQuery: query });
+          : await invoke<SkillPage>("scan_skills", { nameQuery: "" });
       if (requestId !== scanRequestIdRef.current) {
         return result;
       }
@@ -289,11 +352,13 @@ export default function SkillsPage({
       : (page?.agents.find((agent) => agent.id === view.agentId) ?? null);
 
   const selectedSlot =
-    view === "library"
+    view === "library" || !selectedAgent
       ? null
-      : (selectedAgent?.slots.find((slot) => slot.path === view.slotPath) ??
-        selectedAgent?.slots[0] ??
-        null);
+      : view.slotPath
+        ? (selectedAgent.slots.find((slot) => slot.path === view.slotPath) ?? null)
+        : selectedAgent.slots.length === 1
+          ? selectedAgent.slots[0]
+          : null;
 
   // Keep agent view slot path valid when scan refreshes.
   useEffect(() => {
@@ -314,15 +379,81 @@ export default function SkillsPage({
       return;
     }
     if (
-      !view.slotPath ||
+      view.slotPath &&
       !selectedAgent.slots.some((slot) => slot.path === view.slotPath)
     ) {
-      setView({
-        agentId: selectedAgent.id,
-        slotPath: selectedAgent.slots[0]?.path ?? null,
-      });
+      setView({ agentId: selectedAgent.id, slotPath: null });
     }
   }, [selectedAgent, view]);
+
+  const listed = useMemo(() => {
+    if (view === "library" || !selectedAgent) {
+      return { groups: [] as SkillGroup[], slotByName: new Map<string, string>() };
+    }
+    const slots = view.slotPath
+      ? selectedAgent.slots.filter((slot) => slot.path === view.slotPath)
+      : selectedAgent.slots;
+    if (slots.length <= 1) {
+      const slot = slots[0];
+      const slotByName = new Map<string, string>();
+      if (slot) {
+        for (const group of slot.groups) {
+          for (const skill of group.skills) {
+            slotByName.set(skill.name, slot.path);
+          }
+        }
+      }
+      return { groups: slot?.groups ?? [], slotByName };
+    }
+    return mergeAgentSlots(slots);
+  }, [selectedAgent, view]);
+
+  function pathFor(name: string): string | null {
+    return listed.slotByName.get(name) ?? null;
+  }
+
+  function sharedSlotPath(names: string[]): string | null {
+    const paths = new Set<string>();
+    for (const name of names) {
+      const path = pathFor(name);
+      if (path) {
+        paths.add(path);
+      }
+    }
+    if (paths.size === 1) {
+      return [...paths][0];
+    }
+    if (paths.size > 1) {
+      onError("这些 skill 不在同一个目录，请先选中具体目录再一起操作");
+    }
+    return null;
+  }
+
+  function slotForPath(path: string | null): SlotScan | null {
+    if (!path || !selectedAgent) {
+      return null;
+    }
+    return selectedAgent.slots.find((slot) => slot.path === path) ?? null;
+  }
+
+  const listSlot: SlotScan | null =
+    view === "library"
+      ? null
+      : (selectedSlot ??
+        (selectedAgent && selectedAgent.slots.length > 0
+          ? {
+              path: "",
+              writable: selectedAgent.slots.some((slot) => slot.writable),
+              groups: listed.groups,
+              lockRepair: null,
+            }
+          : null));
+
+  const detailSlot =
+    view !== "library" && selectedSkill?.slotPath
+      ? (selectedAgent?.slots.find((slot) => slot.path === selectedSkill.slotPath) ??
+        null)
+      : selectedSlot;
 
   useEffect(() => {
     const pending = pendingOpenRef.current;
@@ -373,7 +504,10 @@ export default function SkillsPage({
   );
 
   useEffect(() => {
-    if (!pendingTransfer || !copyDiffSkill || !selectedSlot) {
+    const sourceSlot = copyDiffSkill
+      ? (listed.slotByName.get(copyDiffSkill) ?? null)
+      : null;
+    if (!pendingTransfer || !copyDiffSkill || !sourceSlot) {
       setCopyDiffFiles([]);
       setCopyDiffPath(null);
       setCopyDiffSides(null);
@@ -383,7 +517,7 @@ export default function SkillsPage({
     (async () => {
       try {
         const files = await invoke<string[]>("list_skill_copy_diff_files", {
-          sourceSlot: selectedSlot.path,
+          sourceSlot,
           targetSlot: pendingTransfer.targetSlot,
           skillName: copyDiffSkill,
         });
@@ -406,7 +540,7 @@ export default function SkillsPage({
     return () => {
       cancelled = true;
     };
-  }, [pendingTransfer, copyDiffSkill, selectedSlot, onError]);
+  }, [pendingTransfer, copyDiffSkill, listed, onError]);
 
   useEffect(() => {
     if (!selectedSkill) {
@@ -446,11 +580,12 @@ export default function SkillsPage({
   }, [selectedSkill, selectedSlot?.path, view]);
 
   useEffect(() => {
+    const slotPath = selectedSkill?.slotPath ?? null;
     if (
       !selectedSkill ||
       selectedSkill.source !== "modified" ||
       view === "library" ||
-      !selectedSlot
+      !slotPath
     ) {
       setDiffFiles([]);
       setSelectedDiffPath(null);
@@ -461,15 +596,29 @@ export default function SkillsPage({
     (async () => {
       try {
         const files = await invoke<string[]>("list_skill_diff_files", {
-          slotPath: selectedSlot.path,
+          slotPath,
           skillName: selectedSkill.skill.name,
         });
         if (cancelled) {
           return;
         }
         setDiffFiles(files);
-        setSelectedDiffPath(null);
-        setDiffSides(null);
+        const first = files[0];
+        if (first) {
+          const sides = await invoke<SkillDiffSides>("read_skill_diff_file", {
+            slotPath,
+            skillName: selectedSkill.skill.name,
+            relativePath: first,
+          });
+          if (cancelled) {
+            return;
+          }
+          setSelectedDiffPath(first);
+          setDiffSides(sides);
+        } else {
+          setSelectedDiffPath(null);
+          setDiffSides(null);
+        }
         onError(null);
       } catch (e) {
         if (!cancelled) {
@@ -483,7 +632,7 @@ export default function SkillsPage({
     return () => {
       cancelled = true;
     };
-  }, [selectedSkill, selectedSlot, view, onError]);
+  }, [selectedSkill, view, onError]);
 
   const libraryRows = useMemo(
     () => (page ? buildLibraryRows(page) : []),
@@ -495,7 +644,7 @@ export default function SkillsPage({
       skill,
       source,
       agentId: selectedAgent?.id,
-      slotPath: selectedSlot?.path,
+      slotPath: pathFor(skill.name) ?? selectedSlot?.path,
     });
     setSelectedDiffPath(null);
     setDiffSides(null);
@@ -511,12 +660,13 @@ export default function SkillsPage({
   }
 
   async function openDiffFile(relativePath: string) {
-    if (!selectedSkill || !selectedSlot) {
+    const slotPath = selectedSkill?.slotPath ?? null;
+    if (!selectedSkill || !slotPath) {
       return;
     }
     try {
       const sides = await invoke<SkillDiffSides>("read_skill_diff_file", {
-        slotPath: selectedSlot.path,
+        slotPath,
         skillName: selectedSkill.skill.name,
         relativePath,
       });
@@ -528,10 +678,15 @@ export default function SkillsPage({
     }
   }
 
-  function selectAgent(agent: AgentScan, slotPath?: string) {
+  function selectAgent(agent: AgentScan, slotPath?: string | null) {
     setView({
       agentId: agent.id,
-      slotPath: slotPath ?? agent.slots[0]?.path ?? null,
+      slotPath:
+        slotPath === undefined
+          ? agent.slots.length > 1
+            ? null
+            : (agent.slots[0]?.path ?? null)
+          : slotPath,
     });
   }
 
@@ -542,13 +697,8 @@ export default function SkillsPage({
     setDiffFiles([]);
   }
 
-  async function applyFilter(query: string) {
+  function applyFilter(query: string) {
     setNameQuery(query);
-    try {
-      await refresh(query);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    }
   }
 
   async function saveLibraryMeta(
@@ -589,6 +739,25 @@ export default function SkillsPage({
     }
   }
 
+  async function setInstallScope(skillName: string, agentIds: string[], scope: InstallScope) {
+    if (!beginBusy()) {
+      return;
+    }
+    try {
+      await invoke("set_expected_install", {
+        skillName,
+        agentIds,
+        machines: machinesForScope(scope, machineName),
+      });
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
   async function saveLibraryExpected(
     row: LibrarySkillRow,
     agentIds: string[],
@@ -621,7 +790,7 @@ export default function SkillsPage({
         const refreshed = findSkill(
           result,
           selectedAgent?.id ?? "",
-          selectedSlot?.path ?? "",
+          selectedSkill.slotPath ?? selectedSlot?.path ?? "",
           selectedSkill.skill.name,
         );
         if (refreshed) {
@@ -639,7 +808,7 @@ export default function SkillsPage({
   }
 
   async function installSelected(slotPath?: string, agentId?: string) {
-    const path = slotPath ?? selectedSlot?.path;
+    const path = slotPath ?? selectedSkill?.slotPath ?? selectedSlot?.path;
     const aid = agentId ?? selectedAgent?.id;
     if (!selectedSkill || !path || !beginBusy()) {
       return;
@@ -671,19 +840,20 @@ export default function SkillsPage({
   }
 
   async function overwriteSelected() {
-    if (!selectedSkill || !selectedSlot || !beginBusy()) {
+    const slotPath = selectedSkill?.slotPath ?? null;
+    if (!selectedSkill || !slotPath || !beginBusy()) {
       return;
     }
     try {
       await invoke("overwrite_from_library", {
-        slotPath: selectedSlot.path,
+        slotPath,
         skillName: selectedSkill.skill.name,
       });
       const result = await refresh(nameQuery);
       const refreshed = findSkill(
         result,
         selectedAgent?.id ?? "",
-        selectedSlot.path,
+        slotPath,
         selectedSkill.skill.name,
       );
       if (refreshed) {
@@ -698,19 +868,20 @@ export default function SkillsPage({
   }
 
   async function adoptSelected() {
-    if (!selectedSkill || !selectedSlot || !beginBusy()) {
+    const slotPath = selectedSkill?.slotPath ?? null;
+    if (!selectedSkill || !slotPath || !beginBusy()) {
       return;
     }
     try {
       await invoke("adopt_from_slot", {
-        slotPath: selectedSlot.path,
+        slotPath,
         skillName: selectedSkill.skill.name,
       });
       const result = await refresh(nameQuery);
       const refreshed = findSkill(
         result,
         selectedAgent?.id ?? "",
-        selectedSlot.path,
+        slotPath,
         selectedSkill.skill.name,
       );
       if (refreshed) {
@@ -725,16 +896,27 @@ export default function SkillsPage({
   }
 
   const filteredVisibleNames = useMemo(() => {
-    if (!selectedSlot) {
-      return new Set<string>();
-    }
     const names = new Set<string>();
-    for (const group of selectedSlot.groups) {
+    for (const group of listed.groups) {
       for (const skill of group.skills) {
-        if (statusFilter === "all") {
+        if (
+          !matchesNameQuery(skill.name, skill.description ?? "", nameQuery)
+        ) {
+          continue;
+        }
+        const ignored = Boolean(skill.ignored);
+        if (statusFilter === "ignored") {
+          if (ignored) {
+            names.add(skill.name);
+          }
+        } else if (statusFilter === "all") {
           names.add(skill.name);
         } else if (statusFilter === "duplicate") {
           if (duplicateNames.has(skill.name)) {
+            names.add(skill.name);
+          }
+        } else if (statusFilter === "localOnly") {
+          if (group.source === "localOnly" && !ignored) {
             names.add(skill.name);
           }
         } else if (group.source === statusFilter) {
@@ -743,7 +925,7 @@ export default function SkillsPage({
       }
     }
     return names;
-  }, [selectedSlot, statusFilter, duplicateNames]);
+  }, [listed, statusFilter, duplicateNames, nameQuery]);
 
   const checkedNames = Object.entries(checkedSkills)
     .filter(([name, checked]) => checked && filteredVisibleNames.has(name))
@@ -783,17 +965,14 @@ export default function SkillsPage({
   }
 
   async function beginDelete(skillNames: string[]) {
-    if (
-      !selectedSlot ||
-      skillNames.length === 0 ||
-      !selectedSlot.writable ||
-      !beginBusy()
-    ) {
+    const slotPath = sharedSlotPath(skillNames);
+    const slot = slotForPath(slotPath);
+    if (skillNames.length === 0 || !slotPath || !slot?.writable || !beginBusy()) {
       return;
     }
     try {
       const preview = await invoke<DeleteSkillsPreview>("preview_delete_slot_skills", {
-        slotPath: selectedSlot.path,
+        slotPath,
         skillNames,
       });
       setPendingDelete({
@@ -814,7 +993,12 @@ export default function SkillsPage({
   }
 
   async function confirmDelete() {
-    if (!selectedSlot || !pendingDelete || !beginBusy()) {
+    if (!pendingDelete || !beginBusy()) {
+      return;
+    }
+    const slotPath = sharedSlotPath(pendingDelete.skillNames);
+    if (!slotPath) {
+      endBusy();
       return;
     }
     const singleName =
@@ -825,7 +1009,7 @@ export default function SkillsPage({
       pendingDelete.preview.inLibrary.includes(singleName);
     try {
       await invoke("delete_slot_skills", {
-        slotPath: selectedSlot.path,
+        slotPath,
         skillNames: pendingDelete.skillNames,
         alsoDeleteLibrary,
       });
@@ -886,12 +1070,13 @@ export default function SkillsPage({
   }
 
   async function openCopyDiffFile(relativePath: string) {
-    if (!pendingTransfer || !copyDiffSkill || !selectedSlot) {
+    const sourceSlot = copyDiffSkill ? pathFor(copyDiffSkill) : null;
+    if (!pendingTransfer || !copyDiffSkill || !sourceSlot) {
       return;
     }
     try {
       const sides = await invoke<SkillDiffSides>("read_skill_copy_diff_file", {
-        sourceSlot: selectedSlot.path,
+        sourceSlot,
         targetSlot: pendingTransfer.targetSlot,
         skillName: copyDiffSkill,
         relativePath,
@@ -909,8 +1094,9 @@ export default function SkillsPage({
     skillNames: string[],
     targetAgentIds: string[],
   ) {
+    const sourceSlot = sharedSlotPath(skillNames);
     if (
-      !selectedSlot ||
+      !sourceSlot ||
       skillNames.length === 0 ||
       targetAgentIds.length === 0 ||
       !beginBusy()
@@ -928,7 +1114,7 @@ export default function SkillsPage({
       for (let i = 0; i < targets.length; i += 1) {
         const target = targets[i];
         const result = await invoke<CopySkillsResult>("copy_skills", {
-          sourceSlot: selectedSlot.path,
+          sourceSlot,
           skillNames,
           targetSlot: target.slotPath,
         });
@@ -953,7 +1139,7 @@ export default function SkillsPage({
       }
       if (mode === "migrate") {
         await invoke("delete_slot_skills", {
-          slotPath: selectedSlot.path,
+          slotPath: sourceSlot,
           skillNames,
           alsoDeleteLibrary: false,
         });
@@ -971,7 +1157,12 @@ export default function SkillsPage({
   }
 
   async function confirmCopyOverwrite() {
-    if (!selectedSlot || !pendingTransfer || !beginBusy()) {
+    if (!pendingTransfer || !beginBusy()) {
+      return;
+    }
+    const sourceSlot = sharedSlotPath(pendingTransfer.skillNames);
+    if (!sourceSlot) {
+      endBusy();
       return;
     }
     try {
@@ -980,7 +1171,7 @@ export default function SkillsPage({
           ? pendingTransfer.skillNames
           : pendingTransfer.needsConfirm;
       await invoke("copy_skills_overwrite", {
-        sourceSlot: selectedSlot.path,
+        sourceSlot,
         skillNames: overwriteNames,
         targetSlot: pendingTransfer.targetSlot,
       });
@@ -989,7 +1180,7 @@ export default function SkillsPage({
       for (let i = 0; i < remaining.length; i += 1) {
         const target = remaining[i];
         const result = await invoke<CopySkillsResult>("copy_skills", {
-          sourceSlot: selectedSlot.path,
+          sourceSlot,
           skillNames: pendingTransfer.skillNames,
           targetSlot: target.slotPath,
         });
@@ -1012,7 +1203,7 @@ export default function SkillsPage({
 
       if (pendingTransfer.mode === "migrate") {
         await invoke("delete_slot_skills", {
-          slotPath: selectedSlot.path,
+          slotPath: sourceSlot,
           skillNames: pendingTransfer.skillNames,
           alsoDeleteLibrary: false,
         });
@@ -1117,10 +1308,7 @@ export default function SkillsPage({
   }
 
   function sourceOfChecked(name: string): string | null {
-    if (!selectedSlot) {
-      return null;
-    }
-    for (const group of selectedSlot.groups) {
+    for (const group of listed.groups) {
       if (group.skills.some((s) => s.name === name)) {
         return group.source;
       }
@@ -1132,11 +1320,8 @@ export default function SkillsPage({
     (name) => sourceOfChecked(name) === "upgradable",
   );
   const slotUpgradableNames = useMemo(() => {
-    if (!selectedSlot) {
-      return [] as string[];
-    }
     const names: string[] = [];
-    for (const group of selectedSlot.groups) {
+    for (const group of listed.groups) {
       if (group.source !== "upgradable") {
         continue;
       }
@@ -1145,7 +1330,7 @@ export default function SkillsPage({
       }
     }
     return names;
-  }, [selectedSlot]);
+  }, [listed]);
   const selectedLockRepair = selectedSlot?.lockRepair ?? null;
   const missingLockNames = useMemo(
     () => new Set(selectedLockRepair?.skillNames ?? []),
@@ -1153,9 +1338,23 @@ export default function SkillsPage({
   );
   const canRepairLock = missingLockNames.size > 0;
   const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
-  const checkedLocalOnly = checkedNames.filter(
-    (name) => sourceOfChecked(name) === "localOnly",
+  const checkedLocalOnly = checkedNames.filter((name) => {
+    if (sourceOfChecked(name) !== "localOnly") {
+      return false;
+    }
+    for (const group of listed.groups) {
+      const skill = group.skills.find((item) => item.name === name);
+      if (skill) {
+        return !skill.ignored;
+      }
+    }
+    return false;
+  });
+  const checkedModified = checkedNames.filter(
+    (name) => sourceOfChecked(name) === "modified",
   );
+  const allCheckedModified =
+    checkedNames.length > 0 && checkedModified.length === checkedNames.length;
 
   function openImportNames(skillNames: string[]) {
     if (skillNames.length === 0) {
@@ -1196,12 +1395,14 @@ export default function SkillsPage({
     }
   }
 
-  async function confirmImportAllLocal() {
+  async function confirmImportAllLocal(machines: string[]) {
     if (!pendingImportAll || !beginBusy("正在收入库…")) {
       return;
     }
     try {
-      const result = await invoke<ImportAllLocalResult>("import_all_local_skills");
+      const result = await invoke<ImportAllLocalResult>("import_all_local_skills", {
+        machines,
+      });
       setPendingImportAll(null);
       await refresh(nameQuery);
       await refreshDuplicates();
@@ -1225,9 +1426,10 @@ export default function SkillsPage({
     }
   }
 
-  async function confirmImportBatch(agentIds: string[]) {
+  async function confirmImportBatch(agentIds: string[], machines: string[]) {
+    const slotPath = pendingImportNames ? sharedSlotPath(pendingImportNames) : null;
     if (
-      !selectedSlot ||
+      !slotPath ||
       !pendingImportNames ||
       pendingImportNames.length === 0 ||
       !beginBusy(`正在收入库（${pendingImportNames.length} 个）…`)
@@ -1241,9 +1443,10 @@ export default function SkillsPage({
     }
     try {
       await invoke("import_skills", {
-        slotPath: selectedSlot.path,
+        slotPath,
         skillNames: pendingImportNames,
         agentIds,
+        machines,
       });
       setPendingImportNames(null);
       setCheckedSkills({});
@@ -1383,14 +1586,12 @@ export default function SkillsPage({
       setCliWarnings(result.warnings);
       setCliMessage(result.message);
       const pageResult = await refresh(nameQuery, next);
-      if (selection && selection.size === 1 && selectedAgent && selectedSlot) {
+      if (selection && selection.size === 1 && selectedAgent) {
         const only = [...selection][0];
-        const refreshed = findSkill(
-          pageResult,
-          selectedAgent.id,
-          selectedSlot.path,
-          only,
-        );
+        const slotPath = pathFor(only);
+        const refreshed = slotPath
+          ? findSkill(pageResult, selectedAgent.id, slotPath, only)
+          : null;
         if (refreshed) {
           setSelectedSkill(refreshed);
         }
@@ -1545,7 +1746,7 @@ export default function SkillsPage({
   }
 
   async function runUpgrade(names: string[]) {
-    if (names.length === 0 || !selectedSlot || !beginBusy(`正在升级（${names.length} 个）…`)) {
+    if (names.length === 0 || !beginBusy(`正在升级（${names.length} 个）…`)) {
       return;
     }
     try {
@@ -1559,10 +1760,13 @@ export default function SkillsPage({
       await refresh(nameQuery, remaining);
       await refreshDuplicates();
       if (result.librarySameNames.length > 0) {
-        setPendingUpgradeAdopt({
-          skillNames: result.librarySameNames,
-          slotPath: selectedSlot.path,
-        });
+        const slotPath = sharedSlotPath(result.librarySameNames);
+        if (slotPath) {
+          setPendingUpgradeAdopt({
+            skillNames: result.librarySameNames,
+            slotPath,
+          });
+        }
       }
       setCheckedSkills({});
       onError(null);
@@ -1696,10 +1900,64 @@ export default function SkillsPage({
     }
   }
 
+  async function setSkillsIgnored(names: string[], ignored: boolean) {
+    if (!selectedAgent || names.length === 0 || !beginBusy(ignored ? "正在忽略…" : "正在取消忽略…")) {
+      return;
+    }
+    try {
+      await invoke("set_skills_ignored", {
+        agentId: selectedAgent.id,
+        skillNames: names,
+        ignored,
+      });
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function confirmBatchSync() {
+    if (!pendingBatchSync || !beginBusy(pendingBatchSync === "overwrite" ? "正在用库覆盖…" : "正在写回库…")) {
+      return;
+    }
+    const names = checkedNames.filter((name) => sourceOfChecked(name) === "modified");
+    try {
+      for (const name of names) {
+        const slotPath = pathFor(name);
+        if (!slotPath) {
+          continue;
+        }
+        if (pendingBatchSync === "overwrite") {
+          await invoke("overwrite_from_library", {
+            slotPath,
+            skillName: name,
+          });
+        } else {
+          await invoke("adopt_from_slot", {
+            slotPath,
+            skillName: name,
+          });
+        }
+      }
+      setPendingBatchSync(null);
+      setCheckedSkills({});
+      await refresh(nameQuery);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
   const dialogOpen = Boolean(
     pendingTargetPick ||
       pendingImportNames ||
       pendingImportAll ||
+      pendingBatchSync ||
       pendingLibraryInstallNames ||
       pendingLibraryExpected ||
       pendingLibraryMeta ||
@@ -1726,6 +1984,11 @@ export default function SkillsPage({
 
   return (
     <>
+    {page?.skillDirError ? (
+      <p className="error" role="alert">
+        {page.skillDirError}
+      </p>
+    ) : null}
     <InboxBar
       items={inboxItems}
       active={statusFilter}
@@ -1777,19 +2040,28 @@ export default function SkillsPage({
           onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
+          onResetFilters={() => setStatusFilter("all")}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
+          machineReady={machineName.trim().length > 0}
+          onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateNames={duplicateNames}
         />
       ) : (
         <SkillListPane
           mode="agent"
           contextTitle={contextTitle}
-          slot={selectedSlot}
-          groups={selectedSlot?.groups ?? []}
+          slot={listSlot}
+          agentSlots={selectedAgent?.slots ?? []}
+          onSelectSlot={(path) => {
+            if (selectedAgent) {
+              selectAgent(selectedAgent, path || null);
+            }
+          }}
+          groups={listed.groups}
           selectedSkill={selectedSkill}
           checkedSkills={checkedSkills}
           onToggleChecked={toggleChecked}
@@ -1804,13 +2076,22 @@ export default function SkillsPage({
           onCopyNames={(names) => openTransferPick("copy", names)}
           onMigrateNames={(names) => openTransferPick("migrate", names)}
           onDeleteNames={(names) => void beginDelete(names)}
+          onIgnoreNames={(names) => void setSkillsIgnored(names, true)}
+          onUnignoreNames={(names) => void setSkillsIgnored(names, false)}
+          canOverwrite={allCheckedModified}
+          canAdopt={allCheckedModified}
+          onOverwrite={() => setPendingBatchSync("overwrite")}
+          onAdopt={() => setPendingBatchSync("adopt")}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
+          onResetFilters={() => setStatusFilter("all")}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
+          machineReady={machineName.trim().length > 0}
+          onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateNames={duplicateNames}
           duplicateCount={duplicateNames.size}
           onDedupeAll={() => void beginDedupe([...duplicateNames])}
@@ -1833,31 +2114,57 @@ export default function SkillsPage({
         />
       )}
 
+      {pendingBatchSync ? (
+        <BatchSyncDialog
+          titleId="skill-batch-sync-title"
+          title={
+            pendingBatchSync === "overwrite"
+              ? `用库覆盖 · ${checkedModified.length} 个`
+              : `写回库 · ${checkedModified.length} 个`
+          }
+          lead={
+            pendingBatchSync === "overwrite"
+              ? "覆盖会改这个 Agent 里的文件，库不动。"
+              : "写回库会改库里的正文，这个 Agent 不动。"
+          }
+          busy={busy}
+          confirmLabel={pendingBatchSync === "overwrite" ? "用库覆盖" : "写回库"}
+          onCancel={() => {
+            if (!busy) {
+              setPendingBatchSync(null);
+            }
+          }}
+          onConfirm={() => void confirmBatchSync()}
+        />
+      ) : null}
+
       {pendingImportNames ? (
         <ImportBatchDialog
           skillNames={pendingImportNames}
           agents={page?.agents ?? []}
           defaultAgentId={selectedAgent?.id ?? null}
+          machineName={machineName}
           busy={busy}
           onCancel={() => {
             if (!busy) {
               setPendingImportNames(null);
             }
           }}
-          onConfirm={(ids) => void confirmImportBatch(ids)}
+          onConfirm={(ids, machines) => void confirmImportBatch(ids, machines)}
         />
       ) : null}
 
       {pendingImportAll ? (
         <ImportAllLocalDialog
           preview={pendingImportAll}
+          machineName={machineName}
           busy={busy}
           onCancel={() => {
             if (!busy) {
               setPendingImportAll(null);
             }
           }}
-          onConfirm={() => void confirmImportAllLocal()}
+          onConfirm={(machines) => void confirmImportAllLocal(machines)}
         />
       ) : null}
 
@@ -1881,6 +2188,7 @@ export default function SkillsPage({
         <ExpectedInstallDialog
           row={pendingLibraryExpected}
           agents={page?.agents ?? []}
+          machineName={machineName}
           busy={busy}
           onCancel={() => {
             if (!busy) {
@@ -2032,22 +2340,50 @@ export default function SkillsPage({
           aria-label={selectedSkill.skill.name}
         >
           <div className="drawer-header">
-            <div className="drawer-heading">
-              <p className="drawer-crumb">
-                {detailContextLabel}
-                {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
-                <span className="drawer-crumb-hint">Esc 关闭</span>
-              </p>
+            <p className="drawer-crumb">
+              {detailContextLabel}
+              {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
+            </p>
+            <div className="drawer-title-row">
               <h2 className="drawer-title">{selectedSkill.skill.name}</h2>
+              <div className="drawer-title-actions">
+                {view !== "library" && selectedSkill.source === "modified" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn primary compact"
+                      disabled={busy || !detailSlot?.writable}
+                      title="改这个 Agent 里的文件，库不动"
+                      onClick={() => void overwriteSelected()}
+                    >
+                      用库覆盖
+                    </button>
+                    <button
+                      type="button"
+                      className="btn secondary compact"
+                      disabled={busy}
+                      title="改库里的正文，这个 Agent 不动"
+                      onClick={() => void adoptSelected()}
+                    >
+                      写回库
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className="drawer-close"
+                  title="Esc"
+                  onClick={closeDrawer}
+                >
+                  关闭
+                </button>
+              </div>
             </div>
-            <button type="button" className="btn ghost compact" onClick={closeDrawer}>
-              关闭
-            </button>
           </div>
           <SkillDetailPane
             viewMode={view === "library" ? "library" : "agent"}
             selectedSkill={selectedSkill}
-            selectedSlot={selectedSlot}
+            selectedSlot={detailSlot}
             preview={preview}
             previewLoading={previewLoading}
             previewError={previewError}

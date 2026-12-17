@@ -85,34 +85,6 @@ export default function SkillSidebar({
                       <span className="side-nav-meta">{agent.alsoReadsNote}</span>
                     ) : null}
                   </button>
-                  {agent.slots.length > 1 ? (
-                    <ul className="slot-list">
-                      {agent.slots.map((slot) => (
-                        <li key={slot.path}>
-                          <button
-                            type="button"
-                            className={
-                              active && view.slotPath === slot.path
-                                ? "slot-row selected"
-                                : "slot-row"
-                            }
-                            onClick={() => onSelectAgent(agent, slot.path)}
-                            title={slot.path}
-                          >
-                            <span className="side-nav-main">
-                              <span>
-                                {shortPath(slot.path)}
-                                {slot.writable ? "" : " · 只读"}
-                              </span>
-                              <span className="side-nav-count">
-                                {slotSkillCount(slot)}
-                              </span>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
                 </li>
               );
             })}
@@ -128,22 +100,6 @@ function skillOfferMeta(offer: PresetOffer): string {
     return offer.slotExists ? "只读旧目录" : "技能在通用 Agent";
   }
   return offer.slotExists ? "目录已在" : "将创建目录";
-}
-
-function shortPath(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) {
-    return path;
-  }
-  return `…/${parts.slice(-2).join("/")}`;
-}
-
-function slotSkillCount(slot: { groups: { skills: { name: string }[] }[] }): number {
-  let total = 0;
-  for (const group of slot.groups) {
-    total += group.skills.length;
-  }
-  return total;
 }
 
 function agentSkillCount(agent: {

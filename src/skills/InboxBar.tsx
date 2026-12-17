@@ -22,6 +22,9 @@ function countNames(page: SkillPage | null, source: string): number {
           continue;
         }
         for (const skill of group.skills) {
+          if (source === "localOnly" && skill.ignored) {
+            continue;
+          }
           names.add(skill.name);
         }
       }

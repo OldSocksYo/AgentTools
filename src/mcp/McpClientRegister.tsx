@@ -170,7 +170,7 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
           <div className="path-field">
             <input
               value={custom.configPath}
-              placeholder="mcp.json 或 config.toml 绝对路径"
+              placeholder="绝对路径，或 {home}\…\*\mcp.json"
               onChange={(event) => {
                 const configPath = event.target.value;
                 setCustom({
@@ -200,6 +200,9 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
             </button>
           </div>
         </label>
+        <p className="hint">
+          也可以写模板。{"{home}"} 开头，* 只能在一段目录名末尾，并且只能命中一个已有的配置文件。登记后这里显示解析出来的路径。
+        </p>
         <fieldset className="manage-mode">
           <legend>配置格式</legend>
           <label>

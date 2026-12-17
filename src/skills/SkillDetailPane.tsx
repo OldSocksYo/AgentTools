@@ -45,94 +45,64 @@ function SkillDetailBody(props: Props) {
   const showInstall = agentView && source === "notInstalled" && canWriteSlot;
   const showUpgrade = agentView && source === "upgradable";
   const showDiffActions = agentView && source === "modified";
-  const showHeaderActions = showInstall || showUpgrade || showDiffActions;
 
   return (
     <div className="skill-detail">
-      <header className="detail-head">
-        <div className="detail-head-main">
-          <h2 className="skills-heading">{selectedSkill.skill.name}</h2>
-          <span className={`status-chip tone-${sourceTone(source)}`}>
-            <span className="status-dot" aria-hidden />
-            {sourceLabel(source)}
-          </span>
-        </div>
-        {showHeaderActions ? (
-          <div className="detail-head-actions">
-            {showInstall ? (
-              <button
-                type="button"
-                className="btn primary compact"
-                disabled={props.busy}
-                onClick={props.onInstall}
-              >
-                安装到这个 Agent
-              </button>
-            ) : null}
-            {showUpgrade ? (
-              <button
-                type="button"
-                className="btn primary compact"
-                disabled={props.busy}
-                title="上游有新版本时执行 npx skills update，不会用库覆盖这个 Agent"
-                onClick={props.onUpgrade}
-              >
-                升级
-              </button>
-            ) : null}
-            {showDiffActions ? (
-              <>
+      {showDiffActions ? null : (
+        <header className="detail-head">
+          <div className="detail-head-main">
+            <h2 className="skills-heading">{selectedSkill.skill.name}</h2>
+            <span className={`status-chip tone-${sourceTone(source)}`}>
+              <span className="status-dot" aria-hidden />
+              {sourceLabel(source)}
+            </span>
+          </div>
+          {showInstall || showUpgrade ? (
+            <div className="detail-head-actions">
+              {showInstall ? (
                 <button
                   type="button"
                   className="btn primary compact"
-                  disabled={props.busy || !canWriteSlot}
-                  onClick={props.onOverwrite}
+                  disabled={props.busy}
+                  onClick={props.onInstall}
                 >
-                  用库覆盖这个 Agent
+                  安装到这个 Agent
                 </button>
+              ) : null}
+              {showUpgrade ? (
                 <button
                   type="button"
-                  className="btn secondary compact"
+                  className="btn primary compact"
                   disabled={props.busy}
-                  onClick={props.onAdopt}
+                  title="上游有新版本时执行 npx skills update，不会用库覆盖这个 Agent"
+                  onClick={props.onUpgrade}
                 >
-                  写回库
+                  升级
                 </button>
-              </>
-            ) : null}
-          </div>
-        ) : null}
-        {showDiffActions ? (
-          <p className="detail-action-hint">
-            覆盖会改这个 Agent 里的文件，库不动。写回库会改库里的正文，这个 Agent 不动。
-          </p>
-        ) : null}
-      </header>
+              ) : null}
+            </div>
+          ) : null}
+        </header>
+      )}
 
       {showDiffActions ? (
         <div className="skill-detail-block skill-diff-block">
-          <h3 className="skills-subheading">有改动的文件</h3>
-          {props.diffFiles.length === 0 ? (
-            <p className="hint">没有哈希不同的文件</p>
-          ) : (
-            <ul className="diff-file-list">
+          {props.diffFiles.length > 1 ? (
+            <select
+              className="status-select diff-file-switch"
+              aria-label="有改动的文件"
+              value={props.selectedDiffPath ?? props.diffFiles[0]}
+              onChange={(event) => props.onOpenDiffFile(event.target.value)}
+            >
               {props.diffFiles.map((path) => (
-                <li key={path}>
-                  <button
-                    type="button"
-                    className={
-                      props.selectedDiffPath === path
-                        ? "diff-file-row selected"
-                        : "diff-file-row"
-                    }
-                    onClick={() => props.onOpenDiffFile(path)}
-                  >
-                    {path}
-                  </button>
-                </li>
+                <option key={path} value={path}>
+                  {path}
+                </option>
               ))}
-            </ul>
-          )}
+            </select>
+          ) : props.diffFiles.length === 0 ? (
+            <p className="hint">没有哈希不同的文件</p>
+          ) : null}
           {props.diffSides ? (
             <TextDiffView
               leftLabel="库"
@@ -144,11 +114,13 @@ function SkillDetailBody(props: Props) {
         </div>
       ) : null}
 
-      <SkillPreview
-        preview={props.preview}
-        loading={props.previewLoading}
-        error={props.previewError}
-      />
+      {showDiffActions ? null : (
+        <SkillPreview
+          preview={props.preview}
+          loading={props.previewLoading}
+          error={props.previewError}
+        />
+      )}
 
       {props.cliWarnings.length > 0 || props.cliMessage ? (
         <div className="skill-detail-block">

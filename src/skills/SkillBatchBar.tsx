@@ -5,6 +5,10 @@ type Props = {
   canTransfer?: boolean;
   canImport?: boolean;
   onImport?: () => void;
+  canOverwrite?: boolean;
+  onOverwrite?: () => void;
+  canAdopt?: boolean;
+  onAdopt?: () => void;
   onCopy?: () => void;
   onMigrate?: () => void;
   onDelete?: () => void;
@@ -29,6 +33,10 @@ export default function SkillBatchBar({
   canTransfer = false,
   canImport = false,
   onImport,
+  canOverwrite = false,
+  onOverwrite,
+  canAdopt = false,
+  onAdopt,
   onCopy,
   onMigrate,
   onDelete,
@@ -49,6 +57,8 @@ export default function SkillBatchBar({
     (writable ||
       canTransfer ||
       canImport ||
+      canOverwrite ||
+      canAdopt ||
       canUpgrade ||
       canInstall ||
       canDeleteLibrary);
@@ -72,6 +82,16 @@ export default function SkillBatchBar({
       {canImport && onImport ? (
         <button type="button" className="btn primary" disabled={busy} onClick={onImport}>
           收入库
+        </button>
+      ) : null}
+      {canOverwrite && onOverwrite ? (
+        <button type="button" className="btn primary" disabled={busy || !writable} onClick={onOverwrite}>
+          用库覆盖
+        </button>
+      ) : null}
+      {canAdopt && onAdopt ? (
+        <button type="button" className="btn secondary" disabled={busy} onClick={onAdopt}>
+          写回库
         </button>
       ) : null}
       {canUpgrade && onUpgrade ? (

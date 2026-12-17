@@ -1,5 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import CheckboxPickDialog from "../ui/CheckboxPickDialog";
+import InstallScopeField, {
+  machinesForScope,
+  type InstallScope,
+} from "../ui/InstallScopeField";
 import type { McpClientScan } from "./types";
 
 type Props = {
@@ -7,8 +11,9 @@ type Props = {
   clients: McpClientScan[];
   defaultClientId: string | null;
   busy: boolean;
+  machineName: string;
   onCancel: () => void;
-  onConfirm: (clientIds: string[]) => void;
+  onConfirm: (clientIds: string[], machines: string[]) => void;
 };
 
 export default function McpImportBatchDialog({
@@ -16,9 +21,11 @@ export default function McpImportBatchDialog({
   clients,
   defaultClientId,
   busy,
+  machineName,
   onCancel,
   onConfirm,
 }: Props) {
+  const [scope, setScope] = useState<InstallScope>("all");
   const items = useMemo(
     () => clients.map((client) => ({ id: client.id, label: client.displayName })),
     [clients],
@@ -44,7 +51,14 @@ export default function McpImportBatchDialog({
       defaultSelectedIds={defaultSelectedIds}
       busy={busy}
       onCancel={onCancel}
-      onConfirm={onConfirm}
+      onConfirm={(ids) => onConfirm(ids, machinesForScope(scope, machineName))}
+      extra={
+        <InstallScopeField
+          value={scope}
+          onChange={setScope}
+          machineReady={machineName.trim().length > 0}
+        />
+      }
       confirmLabel="收入库"
       busyLabel="处理中…"
       requireSelection

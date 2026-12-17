@@ -1,4 +1,6 @@
 import { useMemo, type RefObject } from "react";
+import NameSearch from "../ui/NameSearch";
+import { matchesNameQuery } from "../ui/nameQuery";
 import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
 import {
   expectedScopeChip,
@@ -50,6 +52,12 @@ type ClientProps = {
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
+  onIgnoreNames: (names: string[]) => void;
+  onUnignoreNames: (names: string[]) => void;
+  canOverwrite: boolean;
+  canAdopt: boolean;
+  onOverwrite: () => void;
+  onAdopt: () => void;
 };
 
 type SharedProps = {
@@ -58,6 +66,9 @@ type SharedProps = {
   nameFilterRef: RefObject<HTMLInputElement | null>;
   statusFilter: McpStatusFilter;
   onStatusFilter: (filter: McpStatusFilter) => void;
+  onResetFilters: () => void;
+  machineReady: boolean;
+  onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
 };
 
 type Props = SharedProps & (LibraryProps | ClientProps);
@@ -66,12 +77,19 @@ function passesFilter(
   source: string,
   filter: McpStatusFilter,
   secretsMissing = false,
+  ignored = false,
 ): boolean {
+  if (filter === "ignored") {
+    return ignored;
+  }
   if (filter === "all") {
     return true;
   }
   if (filter === "secretsMissing") {
     return secretsMissing;
+  }
+  if (filter === "localOnly") {
+    return source === "localOnly" && !ignored;
   }
   return source === filter;
 }
@@ -112,8 +130,10 @@ export default function McpListPane(props: Props) {
   const visibleLibraryRows =
     props.mode === "library"
       ? props.rows
-          .filter((row) =>
-            passesFilter(row.summarySource, props.statusFilter, row.secretsMissing),
+          .filter(
+            (row) =>
+              passesFilter(row.summarySource, props.statusFilter, row.secretsMissing) &&
+              matchesNameQuery(row.name, "", props.nameQuery),
           )
           .slice()
           .sort((a, b) => a.name.localeCompare(b.name))
@@ -122,8 +142,14 @@ export default function McpListPane(props: Props) {
     props.mode === "client"
       ? new Set(
           flatClientRows
-            .filter((row) =>
-              passesFilter(row.source, props.statusFilter, row.entry.secretsMissing),
+            .filter(
+              (row) =>
+                passesFilter(
+                  row.source,
+                  props.statusFilter,
+                  row.entry.secretsMissing,
+                  Boolean(row.entry.ignored),
+                ) && matchesNameQuery(row.entry.name, "", props.nameQuery),
             )
             .map((row) => row.entry.name),
         )
@@ -137,7 +163,13 @@ export default function McpListPane(props: Props) {
     const sources =
       props.mode === "library"
         ? props.rows.map((row) => row.summarySource)
-        : flatClientRows.map((row) => row.source);
+        : flatClientRows
+            .filter((row) => !(row.source === "localOnly" && row.entry.ignored))
+            .map((row) => row.source);
+    const ignoredCount =
+      props.mode === "client"
+        ? flatClientRows.filter((row) => row.entry.ignored).length
+        : 0;
     const counts: Record<string, number> = {};
     for (const source of sources) {
       counts[source] = (counts[source] ?? 0) + 1;
@@ -152,6 +184,9 @@ export default function McpListPane(props: Props) {
     push("notInstalled", "未安装", "miss");
     push("modified", "有改动", "warn");
     push("localOnly", "未入库", "local");
+    if (ignoredCount > 0) {
+      chips.push({ id: "ignored", label: "已忽略", count: ignoredCount, tone: "neutral" });
+    }
     const missingSecrets =
       props.mode === "library"
         ? props.rows.filter((row) => row.secretsMissing).length
@@ -190,13 +225,13 @@ export default function McpListPane(props: Props) {
             )}
           </div>
           <div className="list-toolbar-row">
-            <input
-              ref={props.nameFilterRef}
-              className="name-filter-inline"
-              value={props.nameQuery}
-              onChange={(event) => props.onNameQuery(event.target.value)}
+            <NameSearch
+              inputRef={props.nameFilterRef}
+              applied={props.nameQuery}
+              onApply={props.onNameQuery}
+              onReset={props.onResetFilters}
               placeholder="搜索 server 名"
-              aria-label="搜索 server 名"
+              label="搜索 server 名"
             />
           </div>
           {todoChips.length > 0 ? (
@@ -259,7 +294,7 @@ export default function McpListPane(props: Props) {
               </span>
             </p>
           ) : visibleLibraryRows.length === 0 ? (
-            <p className="empty">没有匹配的 MCP。试试清空搜索或换筛选。</p>
+            <p className="empty">没有匹配的 MCP。试试重置或换筛选。</p>
           ) : (
             <LibraryMcpList
               rows={visibleLibraryRows}
@@ -273,6 +308,8 @@ export default function McpListPane(props: Props) {
               onInstallRow={props.onInstallRow}
               onDeleteNames={props.onDeleteNames}
               onExpectedRow={props.onExpectedRow}
+              machineReady={props.machineReady}
+              onSetInstallScope={props.onSetInstallScope}
               onDiffRow={props.onDiffRow}
             />
           )
@@ -295,6 +332,11 @@ export default function McpListPane(props: Props) {
             onCopyNames={props.onCopyNames}
             onMigrateNames={props.onMigrateNames}
             onDeleteNames={props.onDeleteNames}
+            onIgnoreNames={props.onIgnoreNames}
+            onUnignoreNames={props.onUnignoreNames}
+            machineReady={props.machineReady}
+            onSetInstallScope={props.onSetInstallScope}
+            nameQuery={props.nameQuery}
           />
         )}
       </div>
@@ -317,6 +359,10 @@ export default function McpListPane(props: Props) {
           onCopy={() => props.onCopyNames(checkedNames)}
           onMigrate={() => props.onMigrateNames(checkedNames)}
           onDelete={() => props.onDeleteNames(checkedNames)}
+          canOverwrite={props.canOverwrite}
+          onOverwrite={props.onOverwrite}
+          canAdopt={props.canAdopt}
+          onAdopt={props.onAdopt}
         />
       )}
     </section>
@@ -335,6 +381,8 @@ function LibraryMcpList({
   onInstallRow,
   onDeleteNames,
   onExpectedRow,
+  machineReady,
+  onSetInstallScope,
   onDiffRow,
 }: {
   rows: McpLibraryRow[];
@@ -348,6 +396,8 @@ function LibraryMcpList({
   onInstallRow: (row: McpLibraryRow) => void;
   onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: McpLibraryRow) => void;
+  machineReady: boolean;
+  onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onDiffRow: (row: McpLibraryRow) => void;
 }) {
   const selectableNames = rows.map((row) => row.name);
@@ -401,6 +451,9 @@ function LibraryMcpList({
               onSelect: () => onExpectedRow(row),
               disabled: busy,
             },
+            ...scopeMenuItems(row.expectedMachines, machineReady, busy, (scope) =>
+              onSetInstallScope(row.name, row.expectedAgents, scope),
+            ),
             {
               id: "delete",
               label: "从库删除",
@@ -451,6 +504,11 @@ function LibraryMcpList({
                     </span>
                   ) : null}
                   {row.secretsMissing ? <SecretMissingChip /> : null}
+                  {row.expectedMachines.length > 0 ? (
+                    <span className="row-mark" title="其他机器不会把它算成未安装">
+                      当前机器
+                    </span>
+                  ) : null}
                 </span>
                 <span className="status-matrix" aria-label="各客户端状态">
                   {clients.map((client) => {
@@ -520,6 +578,11 @@ function ClientServerList({
   onCopyNames,
   onMigrateNames,
   onDeleteNames,
+  onIgnoreNames,
+  onUnignoreNames,
+  machineReady,
+  onSetInstallScope,
+  nameQuery,
 }: {
   client: McpClientScan;
   groups: McpGroup[];
@@ -535,9 +598,16 @@ function ClientServerList({
   onCopyNames: (names: string[]) => void;
   onMigrateNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
+  onIgnoreNames: (names: string[]) => void;
+  onUnignoreNames: (names: string[]) => void;
+  machineReady: boolean;
+  onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
+  nameQuery: string;
 }) {
-  const rows = flattenGroups(groups).filter((row) =>
-    passesFilter(row.source, filter, row.entry.secretsMissing),
+  const rows = flattenGroups(groups).filter(
+    (row) =>
+      passesFilter(row.source, filter, row.entry.secretsMissing, Boolean(row.entry.ignored)) &&
+      matchesNameQuery(row.entry.name, "", nameQuery),
   );
   const selectableNames = rows
     .filter((row) => row.source !== "notInstalled" && (canTransfer || client.writable))
@@ -553,7 +623,7 @@ function ClientServerList({
       <p className="empty">
         {groups.every((g) => g.servers.length === 0)
           ? "这个客户端还没有 MCP。"
-          : "没有匹配的 MCP。试试清空搜索或换筛选。"}
+          : "没有匹配的 MCP。试试重置或换筛选。"}
       </p>
     );
   }
@@ -602,6 +672,29 @@ function ClientServerList({
             },
           );
         }
+        if (source === "localOnly" && !entry.ignored) {
+          moreItems.push({
+            id: "ignore",
+            label: "忽略",
+            onSelect: () => onIgnoreNames([entry.name]),
+            disabled: busy,
+          });
+        }
+        if (entry.inLibrary) {
+          moreItems.push(
+            ...scopeMenuItems(entry.expectedMachines, machineReady, busy, (scope) =>
+              onSetInstallScope(entry.name, entry.expectedAgents, scope),
+            ),
+          );
+        }
+        if (entry.ignored) {
+          moreItems.push({
+            id: "unignore",
+            label: "取消忽略",
+            onSelect: () => onUnignoreNames([entry.name]),
+            disabled: busy,
+          });
+        }
         if (client.writable && canSelect) {
           moreItems.push({
             id: "delete",
@@ -639,11 +732,21 @@ function ClientServerList({
                     {statusChip.label}
                   </span>
                 ) : null}
+                {entry.ignored ? (
+                  <span className="row-mark" title="已忽略，不计入未入库">
+                    已忽略
+                  </span>
+                ) : null}
+                {entry.inLibrary && entry.expectedMachines.length > 0 ? (
+                  <span className="row-mark" title="其他机器不会把它算成未安装">
+                    当前机器
+                  </span>
+                ) : null}
                 {entry.secretsMissing ? <SecretMissingChip /> : null}
               </span>
             </button>
             <div className="row-actions">
-              {primary === "收入库" ? (
+              {primary === "收入库" && !entry.ignored ? (
                 <button
                   type="button"
                   className="btn secondary compact"
@@ -651,6 +754,16 @@ function ClientServerList({
                   onClick={() => onImportNames([entry.name])}
                 >
                   收入库
+                </button>
+              ) : null}
+              {entry.ignored ? (
+                <button
+                  type="button"
+                  className="btn secondary compact"
+                  disabled={busy}
+                  onClick={() => onUnignoreNames([entry.name])}
+                >
+                  取消忽略
                 </button>
               ) : null}
               {primary === "差异" ? (
@@ -681,4 +794,30 @@ function ClientServerList({
     </ul>
     </>
   );
+}
+
+function scopeMenuItems(
+  machines: string[],
+  machineReady: boolean,
+  busy: boolean,
+  onSet: (scope: "all" | "machine") => void,
+): RowMenuItem[] {
+  if (machines.length > 0) {
+    return [
+      {
+        id: "scope-all",
+        label: "改为全部机器",
+        onSelect: () => onSet("all"),
+        disabled: busy,
+      },
+    ];
+  }
+  return [
+    {
+      id: "scope-machine",
+      label: "只在当前机器",
+      onSelect: () => onSet("machine"),
+      disabled: busy || !machineReady,
+    },
+  ];
 }
