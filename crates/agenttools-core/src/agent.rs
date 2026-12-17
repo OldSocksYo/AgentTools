@@ -768,6 +768,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
                 &library_names,
                 &library_hashes,
                 &ignored_names,
+                names_by_agent.get(&agent.id).expect("agent names"),
             )?;
             let lock_repair = crate::skills_cli::plan_skill_lock_repair(
                 home,
@@ -935,6 +936,7 @@ fn scan_slot(
     library_names: &HashSet<String>,
     library_hashes: &HashMap<String, String>,
     ignored_names: &HashSet<String>,
+    agent_names: &HashSet<String>,
 ) -> Result<Vec<SkillGroup>, OpenError> {
     let lock_names = load_lock_names(slot, home);
     let mut local_only = Vec::new();
@@ -942,7 +944,6 @@ fn scan_slot(
     let mut consistent = Vec::new();
     let mut modified = Vec::new();
     let mut not_installed = Vec::new();
-    let mut on_slot: HashSet<String> = HashSet::new();
 
     if slot.is_dir() {
         for entry in fs::read_dir(slot)? {
@@ -960,7 +961,6 @@ fn scan_slot(
             if !path.join("SKILL.md").is_file() {
                 continue;
             }
-            on_slot.insert(name.clone());
             let library_dir = library.join("skills").join(&name);
             let description = skill_blurb(if library_names.contains(&name) {
                 &library_dir
@@ -1018,7 +1018,8 @@ fn scan_slot(
         if !crate::skill::is_expected_on_machine(row, agent_id, machine_name) {
             continue;
         }
-        if on_slot.contains(&row.name) {
+        // Expected install names the agent. Any of its directories counts as installed.
+        if agent_names.contains(&row.name) {
             continue;
         }
         if !library_names.contains(&row.name) {

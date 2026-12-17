@@ -2046,6 +2046,53 @@ mod tests {
     }
 
     #[test]
+    fn skill_already_in_another_directory_of_the_same_agent_is_not_uninstalled() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        fs::create_dir_all(library.join("skills/only-lib")).unwrap();
+        fs::write(library.join("skills/only-lib/SKILL.md"), "# only\n").unwrap();
+        let has_it = tempfile::tempdir().unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        write_skill(has_it.path(), "demo", "# demo\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        for slot in [has_it.path(), empty.path()] {
+            register_agent(
+                &paths,
+                AgentRegistration {
+                    id: "cursor".into(),
+                    display_name: "Grok Build".into(),
+                    slot_path: slot.to_string_lossy().into_owned(),
+                    writable: true,
+                },
+            )
+            .unwrap();
+        }
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+        set_expected_install(&paths, "only-lib", &["cursor".into()], &[]).unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let agent = page.agents.iter().find(|agent| agent.id == "cursor").unwrap();
+        assert_eq!(agent.slots.len(), 2);
+        for slot in &agent.slots {
+            let missing = slot.groups.iter().find(|group| group.source == "notInstalled").unwrap();
+            assert!(missing.skills.iter().all(|skill| skill.name != "demo"));
+            assert!(missing.skills.iter().any(|skill| skill.name == "only-lib"));
+        }
+        assert!(agent.slots.iter().any(|slot| {
+            slot.groups.iter().any(|group| {
+                group.source == "consistent"
+                    && group.skills.iter().any(|skill| skill.name == "demo")
+            })
+        }));
+    }
+
+    #[test]
     fn install_writes_slot_consistent_and_removes_temp() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
