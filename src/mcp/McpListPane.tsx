@@ -1,4 +1,5 @@
 import { useMemo, type RefObject } from "react";
+import { MachineScopeMark } from "../ui/InstallScopeField";
 import NameSearch from "../ui/NameSearch";
 import { matchesNameQuery } from "../ui/nameQuery";
 import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
@@ -68,6 +69,7 @@ type SharedProps = {
   onStatusFilter: (filter: McpStatusFilter) => void;
   onResetFilters: () => void;
   machineReady: boolean;
+  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
 };
 
@@ -309,6 +311,7 @@ export default function McpListPane(props: Props) {
               onDeleteNames={props.onDeleteNames}
               onExpectedRow={props.onExpectedRow}
               machineReady={props.machineReady}
+              machineName={props.machineName}
               onSetInstallScope={props.onSetInstallScope}
               onDiffRow={props.onDiffRow}
             />
@@ -335,6 +338,7 @@ export default function McpListPane(props: Props) {
             onIgnoreNames={props.onIgnoreNames}
             onUnignoreNames={props.onUnignoreNames}
             machineReady={props.machineReady}
+            machineName={props.machineName}
             onSetInstallScope={props.onSetInstallScope}
             nameQuery={props.nameQuery}
           />
@@ -382,6 +386,7 @@ function LibraryMcpList({
   onDeleteNames,
   onExpectedRow,
   machineReady,
+  machineName,
   onSetInstallScope,
   onDiffRow,
 }: {
@@ -397,6 +402,7 @@ function LibraryMcpList({
   onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: McpLibraryRow) => void;
   machineReady: boolean;
+  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onDiffRow: (row: McpLibraryRow) => void;
 }) {
@@ -504,11 +510,10 @@ function LibraryMcpList({
                     </span>
                   ) : null}
                   {row.secretsMissing ? <SecretMissingChip /> : null}
-                  {row.expectedMachines.length > 0 ? (
-                    <span className="row-mark" title="其他机器不会把它算成未安装">
-                      当前机器
-                    </span>
-                  ) : null}
+                  <MachineScopeMark
+                    machines={row.expectedMachines}
+                    machineName={machineName}
+                  />
                 </span>
                 <span className="status-matrix" aria-label="各客户端状态">
                   {clients.map((client) => {
@@ -581,6 +586,7 @@ function ClientServerList({
   onIgnoreNames,
   onUnignoreNames,
   machineReady,
+  machineName,
   onSetInstallScope,
   nameQuery,
 }: {
@@ -601,6 +607,7 @@ function ClientServerList({
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
   machineReady: boolean;
+  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   nameQuery: string;
 }) {
@@ -737,10 +744,11 @@ function ClientServerList({
                     已忽略
                   </span>
                 ) : null}
-                {entry.inLibrary && entry.expectedMachines.length > 0 ? (
-                  <span className="row-mark" title="其他机器不会把它算成未安装">
-                    当前机器
-                  </span>
+                {entry.inLibrary ? (
+                  <MachineScopeMark
+                    machines={entry.expectedMachines}
+                    machineName={machineName}
+                  />
                 ) : null}
                 {entry.secretsMissing ? <SecretMissingChip /> : null}
               </span>

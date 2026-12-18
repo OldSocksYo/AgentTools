@@ -766,6 +766,7 @@ export default function McpPage({
           onNameQuery={setNameQuery}
           onResetFilters={() => setStatusFilter("all")}
           machineReady={machineName.trim().length > 0}
+          machineName={machineName}
           onSetInstallScope={setInstallScope}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
@@ -821,6 +822,7 @@ export default function McpPage({
           onNameQuery={setNameQuery}
           onResetFilters={() => setStatusFilter("all")}
           machineReady={machineName.trim().length > 0}
+          machineName={machineName}
           onSetInstallScope={setInstallScope}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}

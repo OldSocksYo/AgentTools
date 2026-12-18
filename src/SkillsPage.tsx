@@ -2047,6 +2047,7 @@ export default function SkillsPage({
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
           machineReady={machineName.trim().length > 0}
+          machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateNames={duplicateNames}
         />
@@ -2091,6 +2092,7 @@ export default function SkillsPage({
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
           machineReady={machineName.trim().length > 0}
+          machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateNames={duplicateNames}
           duplicateCount={duplicateNames.size}

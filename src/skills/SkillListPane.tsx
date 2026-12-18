@@ -1,4 +1,5 @@
 import { useMemo, type RefObject } from "react";
+import { MachineScopeMark } from "../ui/InstallScopeField";
 import NameSearch from "../ui/NameSearch";
 import { matchesNameQuery } from "../ui/nameQuery";
 import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
@@ -100,6 +101,7 @@ type SharedProps = {
   onImportAllLocal: () => void;
   onResetFilters: () => void;
   machineReady: boolean;
+  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
 };
 
@@ -473,6 +475,7 @@ export default function SkillListPane(props: Props) {
               onDeleteNames={props.onDeleteNames}
               onExpectedRow={props.onExpectedRow}
               machineReady={props.machineReady}
+              machineName={props.machineName}
               onSetInstallScope={props.onSetInstallScope}
               onMetaRow={props.onMetaRow}
               onDiffRow={props.onDiffRow}
@@ -500,6 +503,7 @@ export default function SkillListPane(props: Props) {
             onIgnoreNames={props.onIgnoreNames}
             onUnignoreNames={props.onUnignoreNames}
             machineReady={props.machineReady}
+            machineName={props.machineName}
             onSetInstallScope={props.onSetInstallScope}
             nameQuery={props.nameQuery}
             duplicateNames={props.duplicateNames}
@@ -587,6 +591,7 @@ function LibraryList({
   onDeleteNames,
   onExpectedRow,
   machineReady,
+  machineName,
   onSetInstallScope,
   onMetaRow,
   onDiffRow,
@@ -606,6 +611,7 @@ function LibraryList({
   onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: LibrarySkillRow) => void;
   machineReady: boolean;
+  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
@@ -735,11 +741,10 @@ function LibraryList({
                       冲突
                     </span>
                   ) : null}
-                  {row.expectedMachines.length > 0 ? (
-                    <span className="row-mark" title="其他机器不会把它算成未安装">
-                      当前机器
-                    </span>
-                  ) : null}
+                  <MachineScopeMark
+                    machines={row.expectedMachines}
+                    machineName={machineName}
+                  />
                 </span>
                 <span className="status-matrix" aria-label="各 Agent 状态">
                   {agents.map((agent) => {
@@ -813,6 +818,7 @@ function AgentSkillList({
   onIgnoreNames,
   onUnignoreNames,
   machineReady,
+  machineName,
   onSetInstallScope,
   nameQuery,
   duplicateNames,
@@ -838,6 +844,7 @@ function AgentSkillList({
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
   machineReady: boolean;
+  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   nameQuery: string;
   duplicateNames: Set<string>;
@@ -1009,10 +1016,11 @@ function AgentSkillList({
                           已忽略
                         </span>
                       ) : null}
-                      {skill.inLibrary && skill.expectedMachines.length > 0 ? (
-                        <span className="row-mark" title="其他机器不会把它算成未安装">
-                          当前机器
-                        </span>
+                      {skill.inLibrary ? (
+                        <MachineScopeMark
+                          machines={skill.expectedMachines}
+                          machineName={machineName}
+                        />
                       ) : null}
                       {duplicateNames.has(skill.name) ? (
                         <span className="row-mark" title="重复">
