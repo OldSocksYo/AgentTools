@@ -1,7 +1,33 @@
 import { FormEvent, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { pickDirectory } from "../pickPath";
-import { emptyCustom, type CustomForm, type PresetOffer, type SkillPage } from "./types";
+import {
+  emptyCustom,
+  type AgentScan,
+  type CustomForm,
+  type PresetOffer,
+  type SkillPage,
+} from "./types";
+
+type MatchView = {
+  template: string;
+  matches: string[];
+  error: string | null;
+};
+
+function normPath(path: string): string {
+  return path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function slotsBesideTemplates(agent: AgentScan) {
+  const covered = new Set<string>();
+  for (const row of agent.dirTemplates ?? []) {
+    for (const path of row.matches) {
+      covered.add(normPath(path));
+    }
+  }
+  return agent.slots.filter((slot) => !covered.has(normPath(slot.path)));
+}
 
 type Props = {
   page: SkillPage | null;
@@ -15,6 +41,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
     {},
   );
   const [busy, setBusy] = useState(false);
+  const [matchView, setMatchView] = useState<MatchView | null>(null);
   const busyRef = useRef(false);
 
   const registeredIds = new Set(page?.agents.map((agent) => agent.id) ?? []);
@@ -164,21 +191,24 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
               </div>
               {(agent.dirTemplates ?? []).map((row) => (
                 <div key={row.template} className="registered-agent-row">
-                  <span className="registered-agent-path" title={row.template}>
-                    {row.template}
-                  </span>
-                  <span
-                    className="match-badge"
-                    title={
-                      row.error
-                        ? row.error
-                        : row.matches.length > 0
-                          ? row.matches.join("\n")
-                          : "暂时没有匹配"
+                  <button
+                    type="button"
+                    className="template-row-btn"
+                    onClick={() =>
+                      setMatchView({
+                        template: row.template,
+                        matches: row.matches,
+                        error: row.error,
+                      })
                     }
                   >
-                    {row.error ? "模板有误" : `命中 ${row.matches.length}`}
-                  </span>
+                    <span className="registered-agent-path" title={row.template}>
+                      {row.template}
+                    </span>
+                    <span className="match-badge">
+                      {row.error ? "模板有误" : `命中 ${row.matches.length}`}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     className="btn ghost compact"
@@ -189,10 +219,11 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
                   </button>
                 </div>
               ))}
-              {agent.slots.length === 0 && (agent.dirTemplates ?? []).length === 0 ? (
+              {slotsBesideTemplates(agent).length === 0 &&
+              (agent.dirTemplates ?? []).length === 0 ? (
                 <span className="registered-agent-path">还没设技能目录</span>
               ) : (
-                agent.slots.map((slot) => (
+                slotsBesideTemplates(agent).map((slot) => (
                   <div key={slot.path} className="registered-agent-row">
                     <span className="registered-agent-path" title={slot.path}>
                       {slot.path}
@@ -319,7 +350,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
       ) : null}
 
       <p className="hint">
-        目录可以写完整路径，也可以写模板。{"{home}"} 是用户主目录。一条路径里只有一段能写 *，而且 * 必须在这一段末尾。命中的目录列在上面，鼠标放在「命中」上可以看到完整路径。
+        目录可以写完整路径，也可以写模板。{"{home}"} 是用户主目录。一条路径里只有一段能写 *，而且 * 必须在这一段末尾。命中的目录不列在下面，点模板行查看。删掉模板会一并去掉这些目录。下次打开会再扫，新目录会自动加上。
       </p>
       <form className="custom-register" onSubmit={(event) => void registerCustom(event)}>
         <h4 className="settings-subheading">登记自定义 Agent</h4>
@@ -379,6 +410,41 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
           登记
         </button>
       </form>
+      {matchView ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => setMatchView(null)}
+        >
+          <div
+            className="modal-card modal-card-wide"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="template-matches-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="template-matches-title" className="modal-title">
+              命中目录
+            </h3>
+            {matchView.error ? (
+              <p className="error">{matchView.error}</p>
+            ) : matchView.matches.length === 0 ? (
+              <p className="empty">暂时没有匹配。</p>
+            ) : (
+              <ul className="template-match-list">
+                {matchView.matches.map((path) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setMatchView(null)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -79,10 +79,15 @@ fn resolve_named(home: &Path, line: &str, files: bool) -> Result<Vec<String>, St
 }
 
 fn resolve_one(home: &Path, line: &str, files: bool) -> Result<Vec<String>, String> {
+    let (base, segments) = template_parts(home, line)?;
+    resolve_from(&base, &segments, files)
+}
+
+fn template_parts(home: &Path, line: &str) -> Result<(PathBuf, Vec<String>), String> {
     if line.matches('{').count() != line.matches('}').count() {
         return Err("花括号不成对".into());
     }
-    let (base, segments) = if line.contains('{') {
+    if line.contains('{') {
         if !line.starts_with("{home}") {
             return Err("{home} 只能写在开头".into());
         }
@@ -93,11 +98,63 @@ fn resolve_one(home: &Path, line: &str, files: bool) -> Result<Vec<String>, Stri
         if !rest.is_empty() && !rest.starts_with('\\') && !rest.starts_with('/') {
             return Err("{home} 后面要接目录分隔符".into());
         }
-        (home.to_path_buf(), split_segments(rest))
+        return Ok((home.to_path_buf(), split_segments(rest)));
+    }
+    absolute_base(line)
+}
+
+/// Whether a registered directory path is one this template would claim.
+/// The directory does not have to still exist.
+pub fn slot_matches_template(home: &Path, template: &str, slot_path: &str) -> Result<bool, String> {
+    let line = template.trim();
+    if line.is_empty() {
+        return Err("目录模板：这一行为空".into());
+    }
+    let (base, segments) =
+        template_parts(home, line).map_err(|err| format!("目录模板：{err}"))?;
+    let mut saw_star = false;
+    for segment in &segments {
+        if star_prefix(segment)?.is_some() {
+            if saw_star {
+                return Err("目录模板：一条路径里只能有一段 *".into());
+            }
+            saw_star = true;
+        }
+    }
+    let base_norm = norm_path(&base.to_string_lossy());
+    let slot_norm = norm_path(slot_path);
+    let rest = if slot_norm == base_norm {
+        String::new()
     } else {
-        absolute_base(line)?
+        let prefix = format!("{base_norm}\\");
+        let Some(stripped) = slot_norm.strip_prefix(&prefix) else {
+            return Ok(false);
+        };
+        stripped.to_string()
     };
-    resolve_from(&base, &segments, files)
+    let slot_segs: Vec<&str> = rest.split('\\').filter(|segment| !segment.is_empty()).collect();
+    if slot_segs.len() != segments.len() {
+        return Ok(false);
+    }
+    for (got, want) in slot_segs.iter().zip(&segments) {
+        match star_prefix(want)? {
+            None => {
+                if !got.eq_ignore_ascii_case(want) {
+                    return Ok(false);
+                }
+            }
+            Some(prefix) => {
+                if !got.starts_with(&prefix.to_ascii_lowercase()) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn norm_path(path: &str) -> String {
+    path.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase()
 }
 
 fn absolute_base(line: &str) -> Result<(PathBuf, Vec<String>), String> {
@@ -228,6 +285,9 @@ mod tests {
         let found = resolve_skill_dir_templates(home.path(), &lines).unwrap();
         assert_eq!(found.len(), 1);
         assert!(found[0].replace('\\', "/").ends_with("/u547627646/files/skills"));
+        assert!(slot_matches_template(home.path(), &lines[0], &found[0]).unwrap());
+        let other = home.path().join(".cursor").join("skills");
+        assert!(!slot_matches_template(home.path(), &lines[0], &other.to_string_lossy()).unwrap());
     }
 
     #[test]

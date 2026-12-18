@@ -560,9 +560,12 @@ pub fn add_agent_dir_template(
     save_profile(&paths.config_dir, &profile)
 }
 
-/// Forget one template. Already registered directories stay until removed on their own.
+/// Forget one template and drop this agent's directories that the template matches.
+/// A directory still matched by another template on the same agent stays.
+/// Does not delete the folders on disk.
 pub fn remove_agent_dir_template(
     paths: &OpenPaths,
+    home: &Path,
     agent_id: &str,
     template: &str,
 ) -> Result<(), OpenError> {
@@ -578,6 +581,40 @@ pub fn remove_agent_dir_template(
         .retain(|row| !(row.agent_id == agent_id && row.template == template));
     if profile.agent_dir_templates.len() == before {
         return Err(OpenError::ProfileWrite("没有这条模板".into()));
+    }
+    let still: Vec<String> = profile
+        .agent_dir_templates
+        .iter()
+        .filter(|row| row.agent_id == agent_id)
+        .map(|row| row.template.clone())
+        .collect();
+    if let Some(agent) = profile.agents.iter_mut().find(|agent| agent.id == agent_id) {
+        agent.slots.retain(|slot| {
+            let claimed = crate::skill_dir::slot_matches_template(home, template, &slot.path)
+                .unwrap_or(false);
+            if !claimed {
+                return true;
+            }
+            still.iter().any(|other| {
+                crate::skill_dir::slot_matches_template(home, other, &slot.path).unwrap_or(false)
+            })
+        });
+    }
+    let templates_left = profile
+        .agent_dir_templates
+        .iter()
+        .any(|row| row.agent_id == agent_id);
+    let drop_agent = !templates_left
+        && profile
+            .agents
+            .iter()
+            .find(|agent| agent.id == agent_id)
+            .is_some_and(|agent| agent.slots.is_empty() && agent_id != "codex");
+    if drop_agent {
+        profile.agents.retain(|agent| agent.id != agent_id);
+        profile
+            .agent_dir_templates
+            .retain(|row| row.agent_id != agent_id);
     }
     save_profile(&paths.config_dir, &profile)
 }
@@ -2194,7 +2231,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_adds_personal_skill_dir_on_cursor_and_keeps_it_when_the_template_changes() {
+    fn scan_adds_personal_skill_dir_and_drops_it_when_the_template_is_removed() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -2265,10 +2302,18 @@ mod tests {
 
         remove_agent_dir_template(
             &paths,
+            home.path(),
             "cursor",
             crate::skill_dir::DEFAULT_SKILL_DIR_TEMPLATE,
         )
         .unwrap();
+        let saved = load_profile(config.path()).unwrap();
+        let cursor = saved.agents.iter().find(|agent| agent.id == "cursor").unwrap();
+        assert_eq!(cursor.slots.len(), 1);
+        assert!(!cursor.slots[0]
+            .path
+            .replace('\\', "/")
+            .contains("/u1/files/skills"));
         add_agent_dir_template(
             &paths,
             home.path(),
@@ -2282,7 +2327,7 @@ mod tests {
         .unwrap();
         let page = scan_skills(&paths, home.path(), "").unwrap();
         let cursor = page.agents.iter().find(|agent| agent.id == "cursor").unwrap();
-        assert_eq!(cursor.slots.len(), 2);
+        assert_eq!(cursor.slots.len(), 1);
         assert_eq!(cursor.dir_templates.len(), 1);
         assert!(cursor.dir_templates[0].matches.is_empty());
 

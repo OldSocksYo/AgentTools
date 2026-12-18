@@ -535,9 +535,39 @@ body,
   margin-top: 0.5rem;
 }
 
+.template-row-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 0;
+  background: transparent;
+  padding: 0.12rem 0;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
 .match-badge {
-  cursor: help;
-  border-bottom: 1px dotted var(--line-strong);
+  flex: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.template-match-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 16rem;
+  overflow: auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
 }
 
 .status-select {
@@ -1894,6 +1924,7 @@ body,
   margin: 0;
   padding: 0;
   display: flex;
+  align-items: center;
   gap: 1rem;
 }
 
@@ -1904,6 +1935,7 @@ body,
 }
 
 .manage-mode label {
+  display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: 0.35rem;

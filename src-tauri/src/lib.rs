@@ -240,7 +240,8 @@ fn register_agent(registration: AgentRegistration) -> Result<(), String> {
 
 #[tauri::command]
 fn remove_agent_dir_template(agent_id: String, template: String) -> Result<(), String> {
-    core_remove_agent_dir_template(&open_paths()?, &agent_id, &template).map_err(|e| e.to_string())
+    core_remove_agent_dir_template(&open_paths()?, &home_dir()?, &agent_id, &template)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
