@@ -21,6 +21,7 @@ import {
   UpgradeAdoptDialog,
 } from "./skills/ActionConfirmDialogs";
 import { sourceLabel } from "./skills/labels";
+import { formatInvokeError } from "./formatError";
 import { matchesNameQuery } from "./ui/nameQuery";
 import BatchSyncDialog from "./ui/BatchSyncDialog";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
@@ -410,6 +411,24 @@ export default function SkillsPage({
 
   function pathFor(name: string): string | null {
     return listed.slotByName.get(name) ?? null;
+  }
+
+  async function revealSkillDirectory(name: string) {
+    const slotPath = pathFor(name);
+    if (!slotPath) {
+      onError("没有可打开的目录");
+      return;
+    }
+    const sep = slotPath.includes("\\") ? "\\" : "/";
+    const dir = slotPath.endsWith("\\") || slotPath.endsWith("/")
+      ? `${slotPath}${name}`
+      : `${slotPath}${sep}${name}`;
+    try {
+      await invoke("reveal_path", { path: dir });
+      onError(null);
+    } catch (e) {
+      onError(formatInvokeError(e));
+    }
   }
 
   function sharedSlotPath(names: string[]): string | null {
@@ -2079,6 +2098,7 @@ export default function SkillsPage({
           onDeleteNames={(names) => void beginDelete(names)}
           onIgnoreNames={(names) => void setSkillsIgnored(names, true)}
           onUnignoreNames={(names) => void setSkillsIgnored(names, false)}
+          onOpenDirectory={(name) => void revealSkillDirectory(name)}
           canOverwrite={allCheckedModified}
           canAdopt={allCheckedModified}
           onOverwrite={() => setPendingBatchSync("overwrite")}

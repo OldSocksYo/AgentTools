@@ -67,6 +67,7 @@ type AgentProps = {
   onDeleteNames: (names: string[]) => void;
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
+  onOpenDirectory: (name: string) => void;
   canOverwrite: boolean;
   canAdopt: boolean;
   onOverwrite: () => void;
@@ -502,6 +503,7 @@ export default function SkillListPane(props: Props) {
             onDeleteNames={props.onDeleteNames}
             onIgnoreNames={props.onIgnoreNames}
             onUnignoreNames={props.onUnignoreNames}
+            onOpenDirectory={props.onOpenDirectory}
             machineReady={props.machineReady}
             machineName={props.machineName}
             onSetInstallScope={props.onSetInstallScope}
@@ -817,6 +819,7 @@ function AgentSkillList({
   onDeleteNames,
   onIgnoreNames,
   onUnignoreNames,
+  onOpenDirectory,
   machineReady,
   machineName,
   onSetInstallScope,
@@ -843,6 +846,7 @@ function AgentSkillList({
   onDeleteNames: (names: string[]) => void;
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
+  onOpenDirectory: (name: string) => void;
   machineReady: boolean;
   machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
@@ -910,6 +914,14 @@ function AgentSkillList({
               const statusChip = sourceStatusChip(source);
               const primary = primaryActionLabel(source);
               const moreItems: RowMenuItem[] = [];
+              if (source !== "notInstalled") {
+                moreItems.push({
+                  id: "reveal",
+                  label: "打开目录",
+                  onSelect: () => onOpenDirectory(skill.name),
+                  disabled: busy,
+                });
+              }
               if (missingLock) {
                 moreItems.push({
                   id: "repair",
