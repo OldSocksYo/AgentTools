@@ -10,6 +10,7 @@ import type {
 
 type Props = {
   viewMode: "library" | "agent";
+  agentLabel: string;
   selectedSkill: SelectedSkill;
   selectedSlot: SlotScan | null;
   preview: SkillPreviewData | null;
@@ -106,7 +107,7 @@ function SkillDetailBody(props: Props) {
           {props.diffSides ? (
             <TextDiffView
               leftLabel="库"
-              rightLabel="这个 Agent"
+              rightLabel={props.agentLabel || "这个 Agent"}
               leftText={props.diffSides.libraryText}
               rightText={props.diffSides.slotText}
             />

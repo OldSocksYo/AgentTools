@@ -2375,19 +2375,19 @@ export default function SkillsPage({
                       type="button"
                       className="btn primary compact"
                       disabled={busy || !detailSlot?.writable}
-                      title="改这个 Agent 里的文件，库不动"
+                      title={`用库里的正文覆盖${detailContextLabel}，库不动`}
                       onClick={() => void overwriteSelected()}
                     >
-                      用库覆盖
+                      {`用库覆盖${detailContextLabel}`}
                     </button>
                     <button
                       type="button"
                       className="btn secondary compact"
                       disabled={busy}
-                      title="改库里的正文，这个 Agent 不动"
+                      title={`把${detailContextLabel}的正文写回库，${detailContextLabel}不动`}
                       onClick={() => void adoptSelected()}
                     >
-                      写回库
+                      {`${detailContextLabel} 写回库`}
                     </button>
                   </>
                 ) : null}
@@ -2404,6 +2404,7 @@ export default function SkillsPage({
           </div>
           <SkillDetailPane
             viewMode={view === "library" ? "library" : "agent"}
+            agentLabel={detailContextLabel}
             selectedSkill={selectedSkill}
             selectedSlot={detailSlot}
             preview={preview}
