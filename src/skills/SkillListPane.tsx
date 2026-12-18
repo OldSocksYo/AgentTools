@@ -16,6 +16,8 @@ import {
 import { writableNotInstalledSlots } from "./library";
 import type {
   AgentScan,
+  DuplicateGroup,
+  DuplicateLocation,
   LibrarySkillRow,
   ScopeFilter,
   SelectedSkill,
@@ -44,7 +46,6 @@ type LibraryProps = {
   onExpectedRow: (row: LibrarySkillRow) => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
-  duplicateNames: Set<string>;
 };
 
 type AgentProps = {
@@ -72,9 +73,7 @@ type AgentProps = {
   canAdopt: boolean;
   onOverwrite: () => void;
   onAdopt: () => void;
-  duplicateNames: Set<string>;
-  duplicateCount: number;
-  onDedupeAll: () => void;
+  onDedupe: (names: string[]) => void;
   onCheckAllUpdates: () => void;
   canRepairLock: boolean;
   onRepairLock: () => void;
@@ -104,6 +103,8 @@ type SharedProps = {
   machineReady: boolean;
   machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
+  /** Skill name → mark text. Agent view: only names installed in the open slots. */
+  duplicateMarks: Map<string, string>;
 };
 
 type Props = SharedProps & (LibraryProps | AgentProps);
@@ -112,7 +113,7 @@ function passesFilter(
   source: string,
   skillName: string,
   filter: StatusFilter,
-  duplicateNames: Set<string>,
+  duplicateNames: { has(name: string): boolean },
   ignored = false,
 ): boolean {
   if (filter === "ignored") {
@@ -144,6 +145,75 @@ function passesScope(
   return skillMatchesScopeFilter(skill, filter);
 }
 
+function sortedDuplicateLocations(locs: DuplicateLocation[]): DuplicateLocation[] {
+  return [...locs].sort((a, b) => {
+    if (a.agentId === "general" && b.agentId !== "general") {
+      return -1;
+    }
+    if (b.agentId === "general" && a.agentId !== "general") {
+      return 1;
+    }
+    const byName = a.agentDisplayName.localeCompare(b.agentDisplayName, "zh");
+    if (byName !== 0) {
+      return byName;
+    }
+    return a.slotPath.localeCompare(b.slotPath);
+  });
+}
+
+/** Agents that also have this copy. `herePaths` are the slots open right now. */
+export function duplicateMarkText(
+  group: DuplicateGroup,
+  herePaths: ReadonlySet<string>,
+): string {
+  const peers = group.locations.filter((loc) => !herePaths.has(loc.slotPath));
+  const shown = peers.length > 0 ? peers : group.locations;
+  const hereAgentIds = new Set(
+    group.locations
+      .filter((loc) => herePaths.has(loc.slotPath))
+      .map((loc) => loc.agentId),
+  );
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const loc of sortedDuplicateLocations(shown)) {
+    const agent = loc.agentDisplayName.trim() || loc.agentId;
+    const split =
+      hereAgentIds.has(loc.agentId) ||
+      shown.filter((item) => item.agentId === loc.agentId).length > 1;
+    const label = split ? `${agent}（${shortSlotLabel(loc.slotPath)}）` : agent;
+    if (seen.has(label)) {
+      continue;
+    }
+    seen.add(label);
+    labels.push(label);
+  }
+  if (labels.length === 0) {
+    return "重复";
+  }
+  return peers.length > 0
+    ? `与 ${labels.join("、")} 重复`
+    : `重复 · ${labels.join("、")}`;
+}
+
+function installedDuplicateNames(
+  rows: FlatRow[],
+  marks: { has(name: string): boolean },
+): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (row.source === "notInstalled" || !marks.has(row.skill.name)) {
+      continue;
+    }
+    if (seen.has(row.skill.name)) {
+      continue;
+    }
+    seen.add(row.skill.name);
+    names.push(row.skill.name);
+  }
+  return names;
+}
+
 function flattenGroups(groups: SkillGroup[]): FlatRow[] {
   const rows: FlatRow[] = [];
   for (const group of groups) {
@@ -165,6 +235,10 @@ type TodoChip = {
 export default function SkillListPane(props: Props) {
   const flatAgentRows =
     props.mode === "agent" ? flattenGroups(props.groups) : [];
+  const agentDuplicateNames =
+    props.mode === "agent"
+      ? installedDuplicateNames(flatAgentRows, props.duplicateMarks)
+      : [];
 
   const visibleLibraryRows =
     props.mode === "library"
@@ -175,7 +249,7 @@ export default function SkillListPane(props: Props) {
                 row.summarySource,
                 row.name,
                 props.statusFilter,
-                props.duplicateNames,
+                props.duplicateMarks,
               ) &&
               passesScope(row, props.scopeFilter, true) &&
               matchesNameQuery(row.name, row.description ?? "", props.nameQuery),
@@ -194,7 +268,7 @@ export default function SkillListPane(props: Props) {
                   row.source,
                   row.skill.name,
                   props.statusFilter,
-                  props.duplicateNames,
+                  props.duplicateMarks,
                   Boolean(row.skill.ignored),
                 ) &&
                 passesScope(row.skill, props.scopeFilter, row.skill.inLibrary) &&
@@ -227,6 +301,10 @@ export default function SkillListPane(props: Props) {
   const checkedLibraryNames = checkedNames.filter((name) =>
     librarySelectableNames.includes(name),
   );
+  const checkedDuplicateNames =
+    props.mode === "agent"
+      ? checkedNames.filter((name) => agentDuplicateNames.includes(name))
+      : [];
 
   const todoChips = useMemo(() => {
     const chips: TodoChip[] = [];
@@ -236,11 +314,14 @@ export default function SkillListPane(props: Props) {
       pushChip(chips, "modified", "有改动", counts.modified, "warn");
       pushChip(chips, "localOnly", "未入库", counts.localOnly, "local");
       pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
-      if (props.duplicateNames.size > 0) {
+      const libraryDupCount = props.rows.filter((row) =>
+        props.duplicateMarks.has(row.name),
+      ).length;
+      if (libraryDupCount > 0) {
         chips.push({
           id: "duplicate",
           label: "重复",
-          count: props.rows.filter((row) => props.duplicateNames.has(row.name)).length,
+          count: libraryDupCount,
           tone: "warn",
         });
       }
@@ -257,16 +338,16 @@ export default function SkillListPane(props: Props) {
     pushChip(chips, "ignored", "已忽略", ignoredCount, "neutral");
     pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
     pushChip(chips, "external", "npx 安装", counts.external, "ext");
-    if (props.duplicateCount > 0) {
+    if (agentDuplicateNames.length > 0) {
       chips.push({
         id: "duplicate",
         label: "重复",
-        count: props.duplicateCount,
+        count: agentDuplicateNames.length,
         tone: "warn",
       });
     }
     return chips.filter((chip) => chip.count > 0);
-  }, [flatAgentRows, props]);
+  }, [agentDuplicateNames, flatAgentRows, props]);
 
   const missingLockCount =
     props.mode === "agent" ? props.missingLockNames.size : 0;
@@ -279,11 +360,11 @@ export default function SkillListPane(props: Props) {
     disabled: props.busy,
   });
   if (props.mode === "agent") {
-    if (props.duplicateCount > 0) {
+    if (agentDuplicateNames.length > 0) {
       maintenanceItems.push({
         id: "dedupe-all",
-        label: `清理重复 ${props.duplicateCount}`,
-        onSelect: props.onDedupeAll,
+        label: `清理重复 ${agentDuplicateNames.length}`,
+        onSelect: () => props.onDedupe(agentDuplicateNames),
         disabled: props.busy,
       });
     }
@@ -480,7 +561,7 @@ export default function SkillListPane(props: Props) {
               onSetInstallScope={props.onSetInstallScope}
               onMetaRow={props.onMetaRow}
               onDiffRow={props.onDiffRow}
-              duplicateNames={props.duplicateNames}
+              duplicateMarks={props.duplicateMarks}
             />
           )
         ) : props.slot ? (
@@ -508,7 +589,8 @@ export default function SkillListPane(props: Props) {
             machineName={props.machineName}
             onSetInstallScope={props.onSetInstallScope}
             nameQuery={props.nameQuery}
-            duplicateNames={props.duplicateNames}
+            duplicateMarks={props.duplicateMarks}
+            onDedupe={props.onDedupe}
             missingLockNames={props.missingLockNames}
             onRepairLockName={(name) => props.onRepairLockNames([name])}
             onUpgradeNames={props.onUpgradeNames}
@@ -551,6 +633,8 @@ export default function SkillListPane(props: Props) {
           }
           onUpgradeAll={() => props.onUpgradeNames(props.upgradableNames)}
           onDismissUpgradeAll={props.onDismissUpgradePrompt}
+          canDedupe={checkedDuplicateNames.length > 0}
+          onDedupe={() => props.onDedupe(checkedDuplicateNames)}
         />
       )}
     </section>
@@ -597,7 +681,7 @@ function LibraryList({
   onSetInstallScope,
   onMetaRow,
   onDiffRow,
-  duplicateNames,
+  duplicateMarks,
 }: {
   rows: LibrarySkillRow[];
   agents: AgentScan[];
@@ -617,7 +701,7 @@ function LibraryList({
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
-  duplicateNames: Set<string>;
+  duplicateMarks: Map<string, string>;
 }) {
   const checkedSelectable = selectableNames.filter((name) => checkedSkills[name]);
   const allChecked =
@@ -668,6 +752,7 @@ function LibraryList({
               : canDiff
                 ? "差异"
                 : primaryActionLabel(row.summarySource);
+          const duplicateMark = duplicateMarks.get(row.name);
           const moreItems: RowMenuItem[] = [
             {
               id: "meta",
@@ -733,9 +818,9 @@ function LibraryList({
                       {statusChip.label}
                     </span>
                   ) : null}
-                  {duplicateNames.has(row.name) ? (
-                    <span className="row-mark" title="重复">
-                      重复
+                  {duplicateMark ? (
+                    <span className="row-mark" title={duplicateMark}>
+                      {duplicateMark}
                     </span>
                   ) : null}
                   {row.alsoReadCollision ? (
@@ -824,7 +909,8 @@ function AgentSkillList({
   machineName,
   onSetInstallScope,
   nameQuery,
-  duplicateNames,
+  duplicateMarks,
+  onDedupe,
   missingLockNames,
   onRepairLockName,
   onUpgradeNames,
@@ -851,7 +937,8 @@ function AgentSkillList({
   machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   nameQuery: string;
-  duplicateNames: Set<string>;
+  duplicateMarks: Map<string, string>;
+  onDedupe: (names: string[]) => void;
   missingLockNames: Set<string>;
   onRepairLockName: (name: string) => void;
   onUpgradeNames: (names: string[]) => void;
@@ -862,7 +949,7 @@ function AgentSkillList({
         row.source,
         row.skill.name,
         filter,
-        duplicateNames,
+        duplicateMarks,
         Boolean(row.skill.ignored),
       ) &&
       passesScope(row.skill, scopeFilter, row.skill.inLibrary) &&
@@ -913,6 +1000,8 @@ function AgentSkillList({
               const useScope = skill.inLibrary ? useScopeChip(skill) : null;
               const statusChip = sourceStatusChip(source);
               const primary = primaryActionLabel(source);
+              const duplicateMark =
+                source === "notInstalled" ? undefined : duplicateMarks.get(skill.name);
               const moreItems: RowMenuItem[] = [];
               if (source !== "notInstalled") {
                 moreItems.push({
@@ -1034,9 +1123,9 @@ function AgentSkillList({
                           machineName={machineName}
                         />
                       ) : null}
-                      {duplicateNames.has(skill.name) ? (
-                        <span className="row-mark" title="重复">
-                          重复
+                      {duplicateMark ? (
+                        <span className="row-mark" title={duplicateMark}>
+                          {duplicateMark}
                         </span>
                       ) : null}
                       {skill.alsoReadCollision ? (
@@ -1047,6 +1136,16 @@ function AgentSkillList({
                     </span>
                   </button>
                   <div className="row-actions">
+                    {duplicateMark ? (
+                      <button
+                        type="button"
+                        className="btn secondary compact"
+                        disabled={busy}
+                        onClick={() => onDedupe([skill.name])}
+                      >
+                        去重
+                      </button>
+                    ) : null}
                     {primary === "收入库" && !skill.ignored ? (
                       <button
                         type="button"

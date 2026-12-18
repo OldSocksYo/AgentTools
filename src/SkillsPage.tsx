@@ -10,7 +10,7 @@ import {
 } from "./skills/library";
 import InboxBar, { skillInboxItems } from "./skills/InboxBar";
 import SkillDetailPane from "./skills/SkillDetailPane";
-import SkillListPane from "./skills/SkillListPane";
+import SkillListPane, { duplicateMarkText } from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
 import {
   DeleteConfirmDialog,
@@ -225,7 +225,6 @@ export default function SkillsPage({
   );
   const [upgradableNames, setUpgradableNames] = useState<string[]>([]);
   const [upgradePromptHidden, setUpgradePromptHidden] = useState(false);
-  const [duplicateNames, setDuplicateNames] = useState<Set<string>>(new Set());
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
   const [cliWarnings, setCliWarnings] = useState<string[]>([]);
   const [cliMessage, setCliMessage] = useState<string | null>(null);
@@ -310,10 +309,8 @@ export default function SkillsPage({
       const groups = await invoke<DuplicateGroup[]>("find_skill_duplicates");
       const nameGroups = groups.filter((g) => g.kind === "name");
       setDuplicateGroups(nameGroups);
-      setDuplicateNames(new Set(nameGroups.map((g) => g.key)));
     } catch {
       setDuplicateGroups([]);
-      setDuplicateNames(new Set());
     }
   }, []);
 
@@ -914,6 +911,32 @@ export default function SkillsPage({
     }
   }
 
+  const libraryDuplicateMarks = useMemo(() => {
+    const marks = new Map<string, string>();
+    for (const group of duplicateGroups) {
+      marks.set(group.key, duplicateMarkText(group, new Set()));
+    }
+    return marks;
+  }, [duplicateGroups]);
+
+  const agentDuplicateMarks = useMemo(() => {
+    const marks = new Map<string, string>();
+    if (view === "library" || !selectedAgent) {
+      return marks;
+    }
+    const slots = view.slotPath
+      ? selectedAgent.slots.filter((slot) => slot.path === view.slotPath)
+      : selectedAgent.slots;
+    const paths = new Set(slots.map((slot) => slot.path));
+    for (const group of duplicateGroups) {
+      if (!group.locations.some((loc) => paths.has(loc.slotPath))) {
+        continue;
+      }
+      marks.set(group.key, duplicateMarkText(group, paths));
+    }
+    return marks;
+  }, [duplicateGroups, selectedAgent, view]);
+
   const filteredVisibleNames = useMemo(() => {
     const names = new Set<string>();
     for (const group of listed.groups) {
@@ -931,7 +954,10 @@ export default function SkillsPage({
         } else if (statusFilter === "all") {
           names.add(skill.name);
         } else if (statusFilter === "duplicate") {
-          if (duplicateNames.has(skill.name)) {
+          if (
+            group.source !== "notInstalled" &&
+            agentDuplicateMarks.has(skill.name)
+          ) {
             names.add(skill.name);
           }
         } else if (statusFilter === "localOnly") {
@@ -944,7 +970,7 @@ export default function SkillsPage({
       }
     }
     return names;
-  }, [listed, statusFilter, duplicateNames, nameQuery]);
+  }, [agentDuplicateMarks, listed, statusFilter, nameQuery]);
 
   const checkedNames = Object.entries(checkedSkills)
     .filter(([name, checked]) => checked && filteredVisibleNames.has(name))
@@ -1356,7 +1382,9 @@ export default function SkillsPage({
     [selectedLockRepair?.skillNames],
   );
   const canRepairLock = missingLockNames.size > 0;
-  const checkedDuplicates = checkedNames.filter((name) => duplicateNames.has(name));
+  const checkedDuplicates = checkedNames.filter((name) =>
+    agentDuplicateMarks.has(name),
+  );
   const checkedLocalOnly = checkedNames.filter((name) => {
     if (sourceOfChecked(name) !== "localOnly") {
       return false;
@@ -1513,9 +1541,6 @@ export default function SkillsPage({
           (group) => group.kind === "name" && targets.includes(group.key),
         );
         setDuplicateGroups(all.filter((group) => group.kind === "name"));
-        setDuplicateNames(
-          new Set(all.filter((group) => group.kind === "name").map((g) => g.key)),
-        );
       }
       if (groups.length === 0) {
         onError("所选 skill 不是多个 Agent 里的同名重复");
@@ -2068,7 +2093,7 @@ export default function SkillsPage({
           machineReady={machineName.trim().length > 0}
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
-          duplicateNames={duplicateNames}
+          duplicateMarks={libraryDuplicateMarks}
         />
       ) : (
         <SkillListPane
@@ -2114,9 +2139,8 @@ export default function SkillsPage({
           machineReady={machineName.trim().length > 0}
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
-          duplicateNames={duplicateNames}
-          duplicateCount={duplicateNames.size}
-          onDedupeAll={() => void beginDedupe([...duplicateNames])}
+          duplicateMarks={agentDuplicateMarks}
+          onDedupe={(names) => void beginDedupe(names)}
           onCheckAllUpdates={() => void runCheckUpdates()}
           canRepairLock={canRepairLock}
           onRepairLock={() => void runRepairLock()}
