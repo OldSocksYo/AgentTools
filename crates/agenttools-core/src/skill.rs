@@ -577,6 +577,9 @@ pub fn install_skill(
         )));
     }
 
+    // Merge library-carried lock entry into this slot's lock (no-op if absent).
+    let _ = crate::skills_cli::apply_library_lock_entry(&slot_abs, &library, &skill_name);
+
     Ok(())
 }
 
@@ -920,6 +923,15 @@ pub fn adopt_from_slot(
         )));
     }
     let _ = fs::remove_dir_all(&backup);
+
+    // Carry real lock metadata with the library so other machines can merge it
+    // on install/overwrite (ADR-0007: by-name upsert, never invent entries).
+    let _ = crate::skills_cli::capture_skill_lock_to_library(
+        Path::new(slot_path.trim()),
+        &library,
+        &skill_name,
+    );
+
     Ok(())
 }
 
@@ -2546,6 +2558,78 @@ mod tests {
             .skills
             .iter()
             .any(|s| s.name == "demo"));
+    }
+
+    #[test]
+    fn adopt_captures_lock_entry_and_overwrite_merges_it() {
+        let home_a = tempfile::tempdir().unwrap();
+        let slot_a = home_a.path().join(".agents/skills");
+        fs::create_dir_all(slot_a.join("demo")).unwrap();
+        fs::write(slot_a.join("demo/SKILL.md"), "# upgraded\n").unwrap();
+        fs::write(
+            home_a.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"demo":{"commit":"newcommit","source":"mattpocock/skills","skillFolderHash":"newhash"}}}"#,
+        )
+        .unwrap();
+
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# old library\n").unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用".into(),
+                slot_path: slot_a.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        adopt_from_slot(&paths, &slot_a.to_string_lossy(), "demo").unwrap();
+        assert_eq!(
+            fs::read_to_string(library.join("skills/demo/SKILL.md")).unwrap(),
+            "# upgraded\n"
+        );
+        let cached = crate::skills_cli::load_library_lock_entry(&library, "demo").unwrap();
+        assert_eq!(cached["commit"], "newcommit");
+
+        // PC B: stale lock, then overwrite from library.
+        let home_b = tempfile::tempdir().unwrap();
+        let slot_b = home_b.path().join(".agents/skills");
+        fs::create_dir_all(slot_b.join("demo")).unwrap();
+        fs::write(slot_b.join("demo/SKILL.md"), "# stale body\n").unwrap();
+        let lock_b = home_b.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_b,
+            r#"{"version":3,"skills":{"demo":{"commit":"oldcommit","source":"mattpocock/skills"},"other":{"source":"keep"}}}"#,
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general-b".into(),
+                display_name: "B".into(),
+                slot_path: slot_b.to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        overwrite_from_library(&paths, &slot_b.to_string_lossy(), "demo").unwrap();
+        assert_eq!(
+            fs::read_to_string(slot_b.join("demo/SKILL.md")).unwrap(),
+            "# upgraded\n"
+        );
+        let after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&lock_b).unwrap()).unwrap();
+        assert_eq!(after["skills"]["demo"]["commit"], "newcommit");
+        assert_eq!(after["skills"]["demo"]["skillFolderHash"], "newhash");
+        assert!(after["skills"].get("other").is_some());
     }
 
     #[test]

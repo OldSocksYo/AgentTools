@@ -541,7 +541,7 @@ where
 async fn check_skill_updates() -> Result<SkillUpdateCheck, String> {
     run_blocking_cli(|| {
         let mut cli = SystemSkillsCli;
-        core_check_skill_updates(&mut cli).map_err(|e| e.to_string())
+        core_check_skill_updates(&open_paths()?, &home_dir()?, &mut cli).map_err(|e| e.to_string())
     })
     .await
 }

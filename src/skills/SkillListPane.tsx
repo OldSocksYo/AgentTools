@@ -27,6 +27,7 @@ import type {
   SlotScan,
   StatusFilter,
 } from "./types";
+import CliResultBanner from "./CliResultBanner";
 import SkillBatchBar from "./SkillBatchBar";
 
 type FlatRow = { skill: SkillEntry; source: string };
@@ -116,6 +117,9 @@ type SharedProps = {
   loading: boolean;
   registeredCount: number;
   onEmptyAction?: () => void;
+  cliWarnings: string[];
+  cliMessage: string | null;
+  onDismissCliResult: () => void;
 };
 
 type Props = SharedProps & (LibraryProps | AgentProps);
@@ -599,6 +603,12 @@ export default function SkillListPane(props: Props) {
               </button>
             </div>
           ) : null}
+
+          <CliResultBanner
+            warnings={props.cliWarnings}
+            message={props.cliMessage}
+            onDismiss={props.onDismissCliResult}
+          />
         </div>
       </div>
 

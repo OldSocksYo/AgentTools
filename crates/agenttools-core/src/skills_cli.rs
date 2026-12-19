@@ -93,6 +93,9 @@ pub struct SkillUpdateCheck {
     pub warnings: Vec<String>,
     /// Combined stdout+stderr for the detail panel.
     pub message: String,
+    /// How many library∩lock object entries were upserted into `skill-lock-entries.json`.
+    #[serde(default)]
+    pub lock_entries_captured: usize,
 }
 
 /// Outcome of `npx skills update -- <names> -g -y`.
@@ -109,7 +112,14 @@ pub struct SkillUpgradeResult {
 
 /// Run `npx skills check -g` and parse upgradable skill names + warnings.
 /// Exit code 1 with updates is normal for the CLI; only spawn failures are errors.
-pub fn check_skill_updates(cli: &mut dyn SkillsCli) -> Result<SkillUpdateCheck, OpenError> {
+///
+/// After a successful CLI check, also copies object lock entries for skills that
+/// already exist in the library into `{library}/skill-lock-entries.json`.
+pub fn check_skill_updates(
+    paths: &OpenPaths,
+    home: &Path,
+    cli: &mut dyn SkillsCli,
+) -> Result<SkillUpdateCheck, OpenError> {
     let args = vec!["check".into(), "-g".into()];
     let out = cli.run(&args).map_err(OpenError::Skill)?;
     let message = combine_output(&out);
@@ -123,11 +133,92 @@ pub fn check_skill_updates(cli: &mut dyn SkillsCli) -> Result<SkillUpdateCheck, 
     if out.exit_code > 1 && upgradable.is_empty() {
         warnings.push(format!("npx skills check 退出码 {}", out.exit_code));
     }
+
+    let lock_entries_captured = match sync_library_lock_entries_from_locks(paths, home) {
+        Ok(n) => n,
+        Err(e) => {
+            warnings.push(format!("补齐库锁缓存失败：{e}"));
+            0
+        }
+    };
+
     Ok(SkillUpdateCheck {
         upgradable,
         warnings,
         message,
+        lock_entries_captured,
     })
+}
+
+/// Upsert into the library cache every object lock entry whose skill name is already
+/// in `{library}/skills/`. Sources: global `.skill-lock.json`, then each registered
+/// slot's `skills-lock.json`. Later sources overwrite earlier ones for the same name.
+pub fn sync_library_lock_entries_from_locks(
+    paths: &OpenPaths,
+    home: &Path,
+) -> Result<usize, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Ok(0);
+    }
+    let library_names: HashSet<String> = list_library_skill_names(&library)?.into_iter().collect();
+    if library_names.is_empty() {
+        return Ok(0);
+    }
+
+    let mut by_name: std::collections::BTreeMap<String, serde_json::Value> =
+        std::collections::BTreeMap::new();
+
+    collect_matching_lock_entries(
+        &global_skill_lock_path(home),
+        &library_names,
+        &mut by_name,
+    );
+
+    for agent in &profile.agents {
+        for slot in &agent.slots {
+            let slot_path = Path::new(slot.path.trim());
+            if slot_path.as_os_str().is_empty() {
+                continue;
+            }
+            // Global agents skills already covered via `.skill-lock.json`.
+            if slot_matches_global(slot_path, &global_skills_dir(home)) {
+                continue;
+            }
+            collect_matching_lock_entries(
+                &slot_path.join("skills-lock.json"),
+                &library_names,
+                &mut by_name,
+            );
+        }
+    }
+
+    if by_name.is_empty() {
+        return Ok(0);
+    }
+    let entries: Vec<(String, serde_json::Value)> = by_name.into_iter().collect();
+    capture_lock_entries_to_library(&library, &entries)
+}
+
+fn collect_matching_lock_entries(
+    lock_path: &Path,
+    library_names: &HashSet<String>,
+    into: &mut std::collections::BTreeMap<String, serde_json::Value>,
+) {
+    let Ok(text) = std::fs::read_to_string(lock_path) else {
+        return;
+    };
+    let Ok(map) = read_skills_object_map(&text) else {
+        return;
+    };
+    for name in library_names {
+        if let Some(entry) = map.get(name) {
+            if entry.is_object() {
+                into.insert(name.clone(), entry.clone());
+            }
+        }
+    }
 }
 
 /// Run `npx skills update -- <names…> -g -y` (never `--bypass-audit`).
@@ -781,6 +872,14 @@ pub fn repair_skill_lock(
     })
 }
 
+/// Library-side cache of real lock entries, synced with the skill library.
+pub const LIBRARY_LOCK_ENTRIES_FILE: &str = "skill-lock-entries.json";
+
+/// `{library}/skill-lock-entries.json`
+pub fn library_lock_entries_path(library: &Path) -> PathBuf {
+    library.join(LIBRARY_LOCK_ENTRIES_FILE)
+}
+
 /// Which lock file receives merges for this slot: global agents lock, else slot `skills-lock.json`.
 pub fn lock_file_for_slot(home: &Path, slot: &Path) -> PathBuf {
     let global = global_skills_dir(home);
@@ -789,6 +888,183 @@ pub fn lock_file_for_slot(home: &Path, slot: &Path) -> PathBuf {
     } else {
         slot.join("skills-lock.json")
     }
+}
+
+/// Same as [`lock_file_for_slot`] when the slot path is `…/.agents/skills` (home inferred).
+/// Otherwise `slot/skills-lock.json`. Used by install/adopt so callers need not pass home.
+pub fn lock_file_for_slot_path(slot: &Path) -> PathBuf {
+    if let Some(home) = infer_home_from_agents_skills_slot(slot) {
+        global_skill_lock_path(&home)
+    } else {
+        slot.join("skills-lock.json")
+    }
+}
+
+/// If `slot` is `home/.agents/skills`, return `home`.
+fn infer_home_from_agents_skills_slot(slot: &Path) -> Option<PathBuf> {
+    let slot = crate::open::canonicalize_or_absolute(slot).ok()?;
+    let skills_name = slot.file_name()?.to_str()?;
+    if !skills_name.eq_ignore_ascii_case("skills") {
+        return None;
+    }
+    let agents = slot.parent()?;
+    let agents_name = agents.file_name()?.to_str()?;
+    if !agents_name.eq_ignore_ascii_case(".agents") {
+        return None;
+    }
+    agents.parent().map(Path::to_path_buf)
+}
+
+fn empty_library_lock_entries() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "skills": {}
+    })
+}
+
+/// Read one object entry from a lock (or library cache) JSON file.
+pub fn read_lock_entry(lock_path: &Path, skill_name: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(lock_path).ok()?;
+    let map = read_skills_object_map(&text).ok()?;
+    let entry = map.get(skill_name)?.clone();
+    if entry.is_object() {
+        Some(entry)
+    } else {
+        None
+    }
+}
+
+/// Upsert object entries into `{library}/skill-lock-entries.json` by skill name.
+pub fn capture_lock_entries_to_library(
+    library: &Path,
+    entries: &[(String, serde_json::Value)],
+) -> Result<usize, OpenError> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let path = library_lock_entries_path(library);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut doc = if text.trim().is_empty() {
+        empty_library_lock_entries()
+    } else {
+        serde_json::from_str(&text).map_err(|e| {
+            OpenError::Skill(format!("库锁缓存不是合法 JSON：{e}"))
+        })?
+    };
+    if !doc.get("skills").map(|s| s.is_object()).unwrap_or(false) {
+        doc = empty_library_lock_entries();
+    }
+    let Some(serde_json::Value::Object(skills)) = doc.get_mut("skills") else {
+        return Err(OpenError::Skill("库锁缓存缺少 skills 对象".into()));
+    };
+    let mut written = 0usize;
+    for (name, entry) in entries {
+        if !entry.is_object() {
+            continue;
+        }
+        skills.insert(name.clone(), entry.clone());
+        written += 1;
+    }
+    if written == 0 {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(library).map_err(|e| {
+        OpenError::Skill(format!("无法创建库目录：{e}"))
+    })?;
+    let pretty = serde_json::to_string_pretty(&doc).map_err(|e| {
+        OpenError::Skill(format!("无法序列化库锁缓存：{e}"))
+    })?;
+    std::fs::write(&path, pretty).map_err(|e| {
+        OpenError::Skill(format!("无法写入库锁缓存：{e}"))
+    })?;
+    Ok(written)
+}
+
+/// Copy the slot lock object entry for `skill_name` into the library cache (no-op if missing).
+pub fn capture_skill_lock_to_library(
+    slot: &Path,
+    library: &Path,
+    skill_name: &str,
+) -> Result<bool, OpenError> {
+    let lock_path = lock_file_for_slot_path(slot);
+    let Some(entry) = read_lock_entry(&lock_path, skill_name) else {
+        return Ok(false);
+    };
+    let n = capture_lock_entries_to_library(library, &[(skill_name.to_string(), entry)])?;
+    Ok(n > 0)
+}
+
+/// Load one cached lock entry from the library, if present.
+pub fn load_library_lock_entry(library: &Path, skill_name: &str) -> Option<serde_json::Value> {
+    read_lock_entry(&library_lock_entries_path(library), skill_name)
+}
+
+/// Upsert object entries into this slot's lock file by name. Never replaces the whole file.
+pub fn upsert_lock_entries(
+    slot: &Path,
+    entries: &[(String, serde_json::Value)],
+) -> Result<usize, OpenError> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let local_path = lock_file_for_slot_path(slot);
+    let local_text = std::fs::read_to_string(&local_path).unwrap_or_default();
+    let mut local_doc = if local_text.trim().is_empty() {
+        empty_lock_document()
+    } else {
+        serde_json::from_str(&local_text).map_err(|e| {
+            OpenError::Skill(format!("本机锁文件不是合法 JSON：{e}"))
+        })?
+    };
+    if !local_doc.get("skills").map(|s| s.is_object()).unwrap_or(false) {
+        if local_doc.get("skills").map(|s| s.is_array()).unwrap_or(false) {
+            return Err(OpenError::Skill(
+                "本机锁是旧版数组格式，无法按条目合并。请先备份后换成带 skills 对象的锁文件。".into(),
+            ));
+        }
+        local_doc = empty_lock_document();
+    }
+    let Some(serde_json::Value::Object(local_skills)) = local_doc.get_mut("skills") else {
+        return Err(OpenError::Skill("本机锁缺少 skills 对象".into()));
+    };
+
+    let mut written = 0usize;
+    for (name, entry) in entries {
+        if !entry.is_object() {
+            continue;
+        }
+        local_skills.insert(name.clone(), entry.clone());
+        written += 1;
+    }
+    if written == 0 {
+        return Ok(0);
+    }
+
+    if let Some(parent) = local_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            OpenError::Skill(format!("无法创建锁目录：{e}"))
+        })?;
+    }
+    let pretty = serde_json::to_string_pretty(&local_doc).map_err(|e| {
+        OpenError::Skill(format!("无法序列化锁文件：{e}"))
+    })?;
+    std::fs::write(&local_path, pretty).map_err(|e| {
+        OpenError::Skill(format!("无法写入锁文件：{e}"))
+    })?;
+    Ok(written)
+}
+
+/// After install/overwrite: merge the library cache entry into the slot lock if present.
+pub fn apply_library_lock_entry(
+    slot: &Path,
+    library: &Path,
+    skill_name: &str,
+) -> Result<bool, OpenError> {
+    let Some(entry) = load_library_lock_entry(library, skill_name) else {
+        return Ok(false);
+    };
+    let n = upsert_lock_entries(slot, &[(skill_name.to_string(), entry)])?;
+    Ok(n > 0)
 }
 
 fn slot_matches_global(slot: &Path, global: &Path) -> bool {
@@ -1009,29 +1285,85 @@ mod tests {
         assert_eq!(names, vec!["a", "b"]);
     }
 
+    fn empty_check_paths() -> (tempfile::TempDir, tempfile::TempDir, tempfile::TempDir, OpenPaths) {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        (config, program, home, paths)
+    }
+
     #[test]
     fn check_uses_global_flag_and_records_warnings() {
+        let (_c, _p, home, paths) = empty_check_paths();
         let mut cli = FakeCli::default().push_ok(
             1,
             "↑ demo-skill\n",
             "Warning: skills.sh audit medium risk\n",
         );
-        let result = check_skill_updates(&mut cli).unwrap();
+        let result = check_skill_updates(&paths, home.path(), &mut cli).unwrap();
         assert_eq!(
             cli.calls,
             vec![vec!["check".to_string(), "-g".to_string()]]
         );
         assert_eq!(result.upgradable, vec!["demo-skill"]);
         assert!(result.warnings.iter().any(|w| w.to_ascii_lowercase().contains("audit")));
+        assert_eq!(result.lock_entries_captured, 0);
     }
 
     #[test]
     fn missing_npx_is_friendly_error() {
+        let (_c, _p, home, paths) = empty_check_paths();
         let mut cli = FakeCli::default().push_err(
             "本机未找到 npx（需要已安装 Node.js）。请安装 Node 后再检查/升级工具安装的 skill。",
         );
-        let err = check_skill_updates(&mut cli).unwrap_err().to_string();
+        let err = check_skill_updates(&paths, home.path(), &mut cli)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("npx"));
+    }
+
+    #[test]
+    fn check_captures_library_lock_entries_from_global_lock() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        fs::create_dir_all(library.join("skills/local-only")).unwrap();
+        fs::write(library.join("skills/local-only/SKILL.md"), "# local\n").unwrap();
+        fs::create_dir_all(home.path().join(".agents")).unwrap();
+        fs::write(
+            home.path().join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{"demo":{"commit":"c1","source":"mattpocock/skills"},"not-in-lib":{"source":"x"}}}"#,
+        )
+        .unwrap();
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+
+        let mut cli = FakeCli::default().push_ok(0, "All skills up to date\n", "");
+        let result = check_skill_updates(&paths, home.path(), &mut cli).unwrap();
+        assert_eq!(result.lock_entries_captured, 1);
+        let cached = load_library_lock_entry(&library, "demo").unwrap();
+        assert_eq!(cached["commit"], "c1");
+        assert!(load_library_lock_entry(&library, "local-only").is_none());
+        assert!(load_library_lock_entry(&library, "not-in-lib").is_none());
     }
 
     #[test]
@@ -1434,5 +1766,77 @@ mod tests {
         assert!(cli.inner.calls[0].iter().any(|a| a == "kin"));
         assert!(cli.inner.calls[0].windows(2).any(|w| w == ["-a", "cursor"]));
         assert!(!cli.inner.calls[0].iter().any(|a| a == "other"));
+    }
+
+    #[test]
+    fn capture_and_apply_library_lock_entry_round_trip() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(slot.join("demo")).unwrap();
+        fs::write(slot.join("demo/SKILL.md"), "# demo\n").unwrap();
+        let lock_path = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"demo":{"commit":"abc123","source":"mattpocock/skills","skillFolderHash":"hash1"}}}"#,
+        )
+        .unwrap();
+
+        let library = tempfile::tempdir().unwrap();
+        assert!(capture_skill_lock_to_library(&slot, library.path(), "demo").unwrap());
+        let cache = library_lock_entries_path(library.path());
+        assert!(cache.is_file());
+        let cached = load_library_lock_entry(library.path(), "demo").unwrap();
+        assert_eq!(cached["commit"], "abc123");
+        assert_eq!(cached["source"], "mattpocock/skills");
+
+        // Stale lock on another machine: old commit.
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"demo":{"commit":"old","source":"mattpocock/skills"},"keep":{"source":"other"}}}"#,
+        )
+        .unwrap();
+        assert!(apply_library_lock_entry(&slot, library.path(), "demo").unwrap());
+
+        let after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        let skills = after.get("skills").unwrap().as_object().unwrap();
+        assert_eq!(skills["demo"]["commit"], "abc123");
+        assert_eq!(skills["demo"]["skillFolderHash"], "hash1");
+        assert!(skills.contains_key("keep"));
+    }
+
+    #[test]
+    fn apply_library_lock_entry_noop_without_cache() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(&slot).unwrap();
+        let lock_path = home.path().join(".agents/.skill-lock.json");
+        fs::write(
+            &lock_path,
+            r#"{"version":3,"skills":{"demo":{"commit":"old","source":"x"}}}"#,
+        )
+        .unwrap();
+        let library = tempfile::tempdir().unwrap();
+        assert!(!apply_library_lock_entry(&slot, library.path(), "demo").unwrap());
+        let after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        assert_eq!(after["skills"]["demo"]["commit"], "old");
+    }
+
+    #[test]
+    fn lock_file_for_slot_path_infers_global_agents_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join(".agents/skills");
+        fs::create_dir_all(&slot).unwrap();
+        assert_eq!(
+            lock_file_for_slot_path(&slot),
+            home.path().join(".agents/.skill-lock.json")
+        );
+
+        let project = tempfile::tempdir().unwrap();
+        assert_eq!(
+            lock_file_for_slot_path(project.path()),
+            project.path().join("skills-lock.json")
+        );
     }
 }

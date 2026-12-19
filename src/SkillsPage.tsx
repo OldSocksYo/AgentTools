@@ -574,6 +574,7 @@ export default function SkillsPage({
     const pending = pendingOpenRef.current;
     pendingOpenRef.current = null;
     setCheckedSkills({});
+    setCliWarnings([]);
     setCliMessage(null);
     setPendingTargetPick(null);
     setPendingImportNames(null);
@@ -1177,9 +1178,13 @@ export default function SkillsPage({
     .filter(([key, checked]) => checked && filteredVisibleNames.has(key))
     .map(([key]) => key);
 
+  function clearCliResult() {
+    setCliWarnings([]);
+    setCliMessage(null);
+  }
+
   function toggleChecked(name: string, checked: boolean) {
     setCheckedSkills((prev) => ({ ...prev, [name]: checked }));
-    setCliMessage(null);
     setPendingDelete(null);
   }
 
@@ -1191,7 +1196,6 @@ export default function SkillsPage({
       }
       return next;
     });
-    setCliMessage(null);
     setPendingDelete(null);
   }
 
@@ -2635,6 +2639,9 @@ export default function SkillsPage({
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           loading={page === null}
           registeredCount={page?.agents.length ?? 0}
+          cliWarnings={cliWarnings}
+          cliMessage={cliMessage}
+          onDismissCliResult={clearCliResult}
           onEmptyAction={() => {
             if ((page?.agents.length ?? 0) === 0) {
               onOpenSettings?.();
@@ -2709,6 +2716,9 @@ export default function SkillsPage({
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           upgradePromptHidden={upgradePromptHidden}
           onDismissUpgradePrompt={() => setUpgradePromptHidden(true)}
+          cliWarnings={cliWarnings}
+          cliMessage={cliMessage}
+          onDismissCliResult={clearCliResult}
           emptyHint={
             selectedAgent
               ? (selectedAgent.alsoReadsNote ?? "这个 Agent 还没有技能目录。")
@@ -3155,8 +3165,6 @@ export default function SkillsPage({
             onUpgrade={() => {
               void runUpgrade([selectedSkill.skill.name]);
             }}
-            cliWarnings={cliWarnings}
-            cliMessage={cliMessage}
             libraryRow={selectedLibraryRow}
             agents={page?.agents ?? []}
             duplicateMark={

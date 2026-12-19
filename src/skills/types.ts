@@ -200,6 +200,8 @@ export type SkillUpdateCheck = {
   upgradable: string[];
   warnings: string[];
   message: string;
+  /** Library∩lock entries written into skill-lock-entries.json during check. */
+  lockEntriesCaptured?: number;
 };
 
 export type SkillUpgradeResult = {

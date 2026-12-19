@@ -43,9 +43,12 @@ pub use skill::{
     SkillPreview, SKILL_SCOPE_GLOBAL, SKILL_SCOPE_PROJECT, SKILL_SCOPE_TEMP,
 };
 pub use skills_cli::{
-    check_skill_updates, lock_file_for_slot, merge_skill_lock_from_peer, plan_skill_lock_repair,
-    repair_skill_lock, upgrade_skills, SkillLockRepairPlan, SkillLockRepairResult, SkillUpdateCheck,
-    SkillUpgradeResult, SkillsCli, SkillsCliOutput, SystemSkillsCli,
+    apply_library_lock_entry, capture_skill_lock_to_library, check_skill_updates,
+    library_lock_entries_path, load_library_lock_entry, lock_file_for_slot, lock_file_for_slot_path,
+    merge_skill_lock_from_peer, plan_skill_lock_repair, repair_skill_lock,
+    sync_library_lock_entries_from_locks, upgrade_skills, upsert_lock_entries, SkillLockRepairPlan,
+    SkillLockRepairResult, SkillUpdateCheck, SkillUpgradeResult, SkillsCli, SkillsCliOutput,
+    SystemSkillsCli, LIBRARY_LOCK_ENTRIES_FILE,
 };
 pub use hotkey::{
     activation_focus_skills, hotkey_is_recorded, read_hotkey, set_hotkey, FocusExistingSkills,

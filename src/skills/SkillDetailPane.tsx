@@ -27,8 +27,6 @@ type Props = {
   onOverwrite: () => void;
   onAdopt: () => void;
   onUpgrade?: () => void;
-  cliWarnings: string[];
-  cliMessage: string | null;
   libraryRow?: LibrarySkillRow | null;
   agents?: AgentScan[];
   duplicateMark?: string;
@@ -147,20 +145,6 @@ function SkillDetailBody(props: Props) {
           hideTitle={selectedSkill.skill.name}
         />
       )}
-
-      {props.cliWarnings.length > 0 || props.cliMessage ? (
-        <div className="skill-detail-block">
-          <h3 className="skills-subheading">CLI 输出</h3>
-          {props.cliWarnings.length > 0 ? (
-            <ul className="cli-warnings">
-              {props.cliWarnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          ) : null}
-          {props.cliMessage ? <pre className="cli-output">{props.cliMessage}</pre> : null}
-        </div>
-      ) : null}
     </div>
   );
 }
