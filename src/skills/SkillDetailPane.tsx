@@ -32,6 +32,8 @@ type Props = {
   libraryRow?: LibrarySkillRow | null;
   agents?: AgentScan[];
   duplicateMark?: string;
+  showDiff?: boolean;
+  onToggleDiff?: () => void;
 };
 
 export default function SkillDetailPane(props: Props) {
@@ -47,7 +49,8 @@ function SkillDetailBody(props: Props) {
   const source = selectedSkill.source;
   const agentView = props.viewMode === "agent";
 
-  const showDiffActions = agentView && source === "modified";
+  const canDiff = agentView && source === "modified";
+  const showDiffActions = canDiff && Boolean(props.showDiff);
   const libraryRow = props.libraryRow ?? null;
   const agents = props.agents ?? [];
 
@@ -95,8 +98,20 @@ function SkillDetailBody(props: Props) {
         </dl>
       ) : null}
 
+      {canDiff ? (
+        <div className="diff-toggle-row">
+          <button
+            type="button"
+            className={props.showDiff ? "btn secondary compact" : "btn ghost compact"}
+            onClick={props.onToggleDiff}
+          >
+            {props.showDiff ? "看原文" : "看差异"}
+          </button>
+        </div>
+      ) : null}
+
       {showDiffActions ? (
-        <div className="skill-detail-block skill-diff-block">
+        <div className="skill-detail-block skill-diff-block compare-layer">
           {props.diffFiles.length > 1 ? (
             <select
               className="status-select diff-file-switch"

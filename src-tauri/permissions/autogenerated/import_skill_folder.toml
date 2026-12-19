@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-skill-folder"
+description = "Enables the import_skill_folder command without any pre-configured scope."
+commands.allow = ["import_skill_folder"]
+
+[[permission]]
+identifier = "deny-import-skill-folder"
+description = "Denies the import_skill_folder command without any pre-configured scope."
+commands.deny = ["import_skill_folder"]

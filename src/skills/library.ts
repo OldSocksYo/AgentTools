@@ -86,8 +86,13 @@ export function unionWritableNotInstalledSlots(
   return Array.from(byPath.values());
 }
 
-/** Aggregate library skills and per-agent status from a normal scan. */
+/** Prefer the backend library inventory; fall back to assembling from Agent scans. */
 export function buildLibraryRows(page: SkillPage): LibrarySkillRow[] {
+  if (Array.isArray(page.librarySkills)) {
+    return page.librarySkills
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
   const byName = new Map<string, LibrarySkillRow>();
 
   for (const agent of page.agents) {

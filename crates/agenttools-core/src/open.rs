@@ -136,6 +136,19 @@ fn scrub_retired_artifacts(library: &Path, config_dir: &Path) {
     let _ = fs::remove_file(config_dir.join("search-index.sqlite"));
 }
 
+/// Rename this machine in the local profile. Expected-install machine lists are not rewritten.
+pub fn set_machine_name(paths: &OpenPaths, machine_name: &str) -> Result<String, OpenError> {
+    let _ = prepare(paths)?;
+    let name = machine_name.trim();
+    if name.is_empty() {
+        return Err(OpenError::ProfileWrite("机器名不能为空".into()));
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    profile.machine_name = name.to_string();
+    save_profile(&paths.config_dir, &profile)?;
+    Ok(profile.machine_name)
+}
+
 /// Idempotent open: ensure config + library dirs, fill missing profile fields.
 pub fn open_app(paths: &OpenPaths) -> Result<OpenedApp, OpenError> {
     let prepared = prepare(paths)?;
@@ -532,6 +545,19 @@ mod tests {
         assert_eq!(children.len(), 1);
         assert_eq!(children[0], "data");
         assert_no_network_or_git_or_counts(Path::new(&first.library_path), program.path());
+    }
+
+    #[test]
+    fn set_machine_name_updates_profile_only() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
+        open_app(&paths).unwrap();
+        let saved = set_machine_name(&paths, "  desk-2  ").unwrap();
+        assert_eq!(saved, "desk-2");
+        let opened = open_app(&paths).unwrap();
+        assert_eq!(opened.machine_name, "desk-2");
+        assert!(set_machine_name(&paths, "   ").is_err());
     }
 
     #[test]

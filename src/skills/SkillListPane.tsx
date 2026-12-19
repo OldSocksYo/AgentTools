@@ -1,7 +1,8 @@
 import { useMemo, useState, type RefObject } from "react";
 import NameSearch from "../ui/NameSearch";
 import PathReveal from "../ui/PathReveal";
-import { matchesNameQuery } from "../ui/nameQuery";
+import { matchesNameQuery, nameQueryMatchReason } from "../ui/nameQuery";
+import { listEmptyCopy, listEmptyKind } from "../ui/listEmpty";
 import RowMoreMenu, {
   RowContextMenu,
   type RowMenuItem,
@@ -10,8 +11,10 @@ import {
   SCOPE_FILTER_OPTIONS,
   skillMatchesScopeFilter,
   sourceStatusChip,
+  useScopeChip,
 } from "./labels";
 import { writableNotInstalledSlots } from "./library";
+import { parseSkillRowKey, skillRowKey } from "./rowKey";
 import type {
   AgentScan,
   DuplicateGroup,
@@ -44,6 +47,11 @@ type LibraryProps = {
   onExpectedRow: (row: LibrarySkillRow) => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
+  onCheckAllUpdates: () => void;
+  onCreateBlank: () => void;
+  onImportFolder: () => void;
+  onImportZip: () => void;
+  onOpenLibrary: () => void;
 };
 
 type AgentProps = {
@@ -56,6 +64,8 @@ type AgentProps = {
   checkedSkills: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onOpenSkill: (skill: SkillEntry, source: string) => void;
+  onInstallSkill: (skill: SkillEntry, source: string) => void;
+  onDiffSkill: (skill: SkillEntry, source: string) => void;
   busy: boolean;
   canTransfer: boolean;
   canImport: boolean;
@@ -66,7 +76,7 @@ type AgentProps = {
   onDeleteNames: (names: string[]) => void;
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
-  onOpenDirectory: (name: string) => void;
+  onOpenDirectory: (name: string, slotPath?: string) => void;
   canOverwrite: boolean;
   canAdopt: boolean;
   onOverwrite: () => void;
@@ -103,6 +113,9 @@ type SharedProps = {
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   /** Skill name → mark text. Agent view: only names installed in the open slots. */
   duplicateMarks: Map<string, string>;
+  loading: boolean;
+  registeredCount: number;
+  onEmptyAction?: () => void;
 };
 
 type Props = SharedProps & (LibraryProps | AgentProps);
@@ -276,7 +289,7 @@ export default function SkillListPane(props: Props) {
                   props.nameQuery,
                 ),
             )
-            .map((row) => row.skill.name),
+            .map((row) => skillRowKey(row.skill.name, row.skill.slotPath)),
         )
       : new Set(visibleLibraryRows.map((row) => row.name));
   const checkedNames = Object.entries(props.checkedSkills)
@@ -301,7 +314,13 @@ export default function SkillListPane(props: Props) {
   );
   const checkedDuplicateNames =
     props.mode === "agent"
-      ? checkedNames.filter((name) => agentDuplicateNames.includes(name))
+      ? [
+          ...new Set(
+            checkedNames
+              .map((key) => parseSkillRowKey(key).name)
+              .filter((name) => agentDuplicateNames.includes(name)),
+          ),
+        ]
       : [];
 
   const todoChips = useMemo(() => {
@@ -466,15 +485,49 @@ export default function SkillListPane(props: Props) {
               ))}
             </select>
             <div className="list-toolbar-trailing">
-              {props.mode === "agent" ? (
-                <button
-                  type="button"
-                  className="btn ghost compact"
-                  disabled={props.busy}
-                  onClick={props.onCheckAllUpdates}
-                >
-                  检查更新
-                </button>
+              <button
+                type="button"
+                className="btn ghost compact"
+                disabled={props.busy}
+                onClick={props.onCheckAllUpdates}
+              >
+                检查更新
+              </button>
+              {props.mode === "library" ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={props.busy}
+                    onClick={props.onCreateBlank}
+                  >
+                    新建
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost compact"
+                    disabled={props.busy}
+                    onClick={props.onImportFolder}
+                  >
+                    导入文件夹
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost compact"
+                    disabled={props.busy}
+                    onClick={props.onImportZip}
+                  >
+                    导入 zip
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost compact"
+                    disabled={props.busy}
+                    onClick={props.onOpenLibrary}
+                  >
+                    打开库目录
+                  </button>
+                </>
               ) : null}
               <RowMoreMenu
                 items={maintenanceItems}
@@ -553,16 +606,34 @@ export default function SkillListPane(props: Props) {
 
       <div className="skills-list-scroll">
         {props.mode === "library" ? (
-          props.rows.length === 0 ? (
-            <p className="empty empty-hero">
-              库里还没有 skill。
-              <span className="empty-sub">
-                从某个 Agent 「收入库」，或把文件夹放进库的 skills/ 目录。
-              </span>
-            </p>
-          ) : visibleLibraryRows.length === 0 ? (
-            <p className="empty">没有匹配的 skill。试试清空搜索或换筛选。</p>
-          ) : (
+          (() => {
+            const emptyKind = listEmptyKind({
+              loading: props.loading,
+              itemCount: props.rows.length,
+              visibleCount: visibleLibraryRows.length,
+              registeredCount: props.registeredCount,
+              kind: "skill-library",
+            });
+            const empty = listEmptyCopy(emptyKind, "skill");
+            if (empty) {
+              return (
+                <div className="empty empty-hero">
+                  <p>{empty.title}</p>
+                  {empty.sub ? <span className="empty-sub">{empty.sub}</span> : null}
+                  {empty.action && props.onEmptyAction ? (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={props.busy}
+                      onClick={props.onEmptyAction}
+                    >
+                      {empty.action}
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }
+            return (
             <LibraryList
               rows={visibleLibraryRows}
               agents={props.agents}
@@ -581,8 +652,13 @@ export default function SkillListPane(props: Props) {
               onSetInstallScope={props.onSetInstallScope}
               onMetaRow={props.onMetaRow}
               onDiffRow={props.onDiffRow}
+              nameQuery={props.nameQuery}
+              duplicateMarks={props.duplicateMarks}
             />
-          )
+            );
+          })()
+        ) : props.loading ? (
+          <p className="empty">读取中…</p>
         ) : props.slot ? (
           <AgentSkillList
             key={props.slot.path}
@@ -595,6 +671,8 @@ export default function SkillListPane(props: Props) {
             onToggleChecked={props.onToggleChecked}
             onToggleAllChecked={props.onToggleAllChecked}
             onOpenSkill={props.onOpenSkill}
+            onInstallSkill={props.onInstallSkill}
+            onDiffSkill={props.onDiffSkill}
             busy={props.busy}
             canTransfer={props.canTransfer}
             onImportNames={props.onImportNames}
@@ -666,8 +744,9 @@ export default function SkillListPane(props: Props) {
                   (name) => props.checkedSkills[name] && visibleNameSet.has(name),
                 ).length &&
               checkedCount ===
-                flatAgentRows.filter((row) => visibleNameSet.has(row.skill.name))
-                  .length,
+                flatAgentRows.filter((row) =>
+                  visibleNameSet.has(skillRowKey(row.skill.name, row.skill.slotPath)),
+                ).length,
             indeterminate: checkedCount > 0,
             onChange: (checked) =>
               props.onToggleAllChecked([...visibleNameSet], checked),
@@ -718,6 +797,8 @@ function LibraryList({
   onSetInstallScope,
   onMetaRow,
   onDiffRow,
+  nameQuery,
+  duplicateMarks,
 }: {
   rows: LibrarySkillRow[];
   agents: AgentScan[];
@@ -736,6 +817,8 @@ function LibraryList({
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
+  nameQuery: string;
+  duplicateMarks: Map<string, string>;
 }) {
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -801,22 +884,25 @@ function LibraryList({
               danger: true,
             },
           ];
-          if (canInstall) {
-            moreItems.unshift({
-              id: "install",
-              label: "安装",
-              onSelect: () => onInstallRow(row),
-              disabled: busy,
-            });
-          }
-          if (canDiff) {
-            moreItems.unshift({
-              id: "diff",
-              label: "差异",
-              onSelect: () => onDiffRow(row),
-              disabled: busy,
-            });
-          }
+          const primaryLabel = canInstall
+            ? "安装"
+            : canDiff
+              ? "查看差异"
+              : row.summarySource === "libraryOnly"
+                ? "设置安装目标"
+                : null;
+          const onPrimary = canInstall
+            ? () => onInstallRow(row)
+            : canDiff
+              ? () => onDiffRow(row)
+              : () => onExpectedRow(row);
+          const scopeChip = useScopeChip(row);
+          const matchReason = nameQueryMatchReason(
+            row.name,
+            row.description ?? "",
+            nameQuery,
+          );
+          const duplicateMark = duplicateMarks.get(row.name);
           return (
             <li
               key={row.name}
@@ -835,6 +921,7 @@ function LibraryList({
                 <input
                   type="checkbox"
                   checked={checkedSkills[row.name] ?? false}
+                  disabled={busy}
                   onChange={(event) =>
                     onToggleChecked(row.name, event.target.checked)
                   }
@@ -846,13 +933,43 @@ function LibraryList({
                 onClick={() => onOpen(row)}
               >
                 <span className="skill-row-main">
-                  <span className="skill-name">{row.name}</span>
+                  <span className="skill-name" title={row.name}>{row.name}</span>
                   <span className={`row-status tone-${statusChip.tone}`}>
+                    <span className="status-dot" aria-hidden />
                     {statusChip.label}
                   </span>
                 </span>
+                {row.description ? (
+                  <span className="skill-desc">{row.description}</span>
+                ) : null}
               </button>
+              {scopeChip || duplicateMark || matchReason ? (
+                <span className="skill-row-chips">
+                  {scopeChip ? (
+                    <span className={`light-chip tone-${scopeChip.tone}`} title={scopeChip.title}>
+                      {scopeChip.label}
+                    </span>
+                  ) : null}
+                  {duplicateMark ? (
+                    <span className="light-chip tone-warn" title={duplicateMark}>{duplicateMark}</span>
+                  ) : null}
+                  {matchReason ? <span className="light-chip">{matchReason}</span> : null}
+                </span>
+              ) : null}
               <div className="row-actions">
+                {primaryLabel ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onPrimary();
+                    }}
+                  >
+                    {primaryLabel}
+                  </button>
+                ) : null}
                 <RowMoreMenu items={moreItems} disabled={busy} />
               </div>
             </li>
@@ -879,6 +996,8 @@ function AgentSkillList({
   onToggleChecked,
   onToggleAllChecked,
   onOpenSkill,
+  onInstallSkill,
+  onDiffSkill,
   busy,
   canTransfer,
   onImportNames,
@@ -906,6 +1025,8 @@ function AgentSkillList({
   onToggleChecked: (name: string, checked: boolean) => void;
   onToggleAllChecked: (names: string[], checked: boolean) => void;
   onOpenSkill: (skill: SkillEntry, source: string) => void;
+  onInstallSkill: (skill: SkillEntry, source: string) => void;
+  onDiffSkill: (skill: SkillEntry, source: string) => void;
   busy: boolean;
   canTransfer: boolean;
   onImportNames: (names: string[]) => void;
@@ -914,7 +1035,7 @@ function AgentSkillList({
   onDeleteNames: (names: string[]) => void;
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
-  onOpenDirectory: (name: string) => void;
+  onOpenDirectory: (name: string, slotPath?: string) => void;
   machineReady: boolean;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   nameQuery: string;
@@ -943,7 +1064,7 @@ function AgentSkillList({
   );
   const selectableNames = rows
     .filter((row) => row.source !== "notInstalled" && (canTransfer || slot.writable))
-    .map((row) => row.skill.name);
+    .map((row) => skillRowKey(row.skill.name, row.skill.slotPath));
   const checkedSelectable = selectableNames.filter((name) => checkedSkills[name]);
   const allChecked =
     selectableNames.length > 0 && checkedSelectable.length === selectableNames.length;
@@ -979,43 +1100,58 @@ function AgentSkillList({
           ) : null}
           <ul className="skill-flat-list">
             {rows.map(({ skill, source }) => {
-              const active = selectedSkill?.skill.name === skill.name;
+              const rowKey = skillRowKey(skill.name, skill.slotPath);
+              const active =
+                selectedSkill?.skill.name === skill.name &&
+                (!skill.slotPath ||
+                  !selectedSkill.slotPath ||
+                  selectedSkill.slotPath === skill.slotPath);
               const canSelect = source !== "notInstalled";
               const showCheck = canSelect && (canTransfer || slot.writable);
               const missingLock = missingLockNames.has(skill.name);
               const statusChip = sourceStatusChip(source);
               const duplicateMark =
                 source === "notInstalled" ? undefined : duplicateMarks.get(skill.name);
+              const matchReason = nameQueryMatchReason(
+                skill.name,
+                skill.description ?? "",
+                nameQuery,
+              );
+              const showScopeChip =
+                skill.scope === "project" || skill.scope === "temp";
               const statusWord = skill.ignored
                 ? "已忽略"
                 : missingLock
                   ? "缺锁"
                   : statusChip.label;
               const moreItems: RowMenuItem[] = [];
-              if (source === "notInstalled" && slot.writable) {
-                moreItems.push({
-                  id: "install",
-                  label: "安装",
-                  onSelect: () => onOpenSkill(skill, source),
-                  disabled: busy,
-                });
-              }
-              if (source === "upgradable") {
-                moreItems.push({
-                  id: "upgrade",
-                  label: "升级",
-                  onSelect: () => onUpgradeNames([skill.name]),
-                  disabled: busy,
-                });
-              }
-              if (source === "modified") {
-                moreItems.push({
-                  id: "diff",
-                  label: "差异",
-                  onSelect: () => onOpenSkill(skill, source),
-                  disabled: busy,
-                });
-              }
+              const primaryLabel =
+                source === "notInstalled" && slot.writable
+                  ? "安装"
+                  : source === "localOnly" && !skill.ignored
+                    ? "保存到技能库"
+                    : source === "modified"
+                      ? "查看差异"
+                      : source === "upgradable"
+                        ? "升级"
+                        : null;
+              const onPrimary = () => {
+                if (source === "notInstalled") {
+                  onInstallSkill(skill, source);
+                  return;
+                }
+                if (source === "localOnly") {
+                  onImportNames([rowKey]);
+                  return;
+                }
+                if (source === "modified") {
+                  onDiffSkill(skill, source);
+                  return;
+                }
+                if (source === "upgradable") {
+                  onUpgradeNames([skill.name]);
+                }
+              };
               if (duplicateMark) {
                 moreItems.push({
                   id: "dedupe",
@@ -1028,7 +1164,7 @@ function AgentSkillList({
                 moreItems.push({
                   id: "reveal",
                   label: "打开目录",
-                  onSelect: () => onOpenDirectory(skill.name),
+                  onSelect: () => onOpenDirectory(skill.name, skill.slotPath),
                   disabled: busy,
                 });
               }
@@ -1043,8 +1179,8 @@ function AgentSkillList({
               if (source === "localOnly" && !skill.ignored) {
                 moreItems.push({
                   id: "import",
-                  label: "收入库",
-                  onSelect: () => onImportNames([skill.name]),
+                  label: "保存到技能库",
+                  onSelect: () => onImportNames([rowKey]),
                   disabled: busy,
                 });
               }
@@ -1076,13 +1212,13 @@ function AgentSkillList({
                   {
                     id: "migrate",
                     label: "迁移",
-                    onSelect: () => onMigrateNames([skill.name]),
+                    onSelect: () => onMigrateNames([rowKey]),
                     disabled: busy,
                   },
                   {
                     id: "copy",
                     label: "复制",
-                    onSelect: () => onCopyNames([skill.name]),
+                    onSelect: () => onCopyNames([rowKey]),
                     disabled: busy,
                   },
                 );
@@ -1091,16 +1227,16 @@ function AgentSkillList({
                 moreItems.push({
                   id: "delete",
                   label: "删除",
-                  onSelect: () => onDeleteNames([skill.name]),
+                  onSelect: () => onDeleteNames([rowKey]),
                   disabled: busy,
                   danger: true,
                 });
               }
               return (
                 <li
-                  key={`${source}-${skill.name}`}
+                  key={`${source}-${skill.name}-${skill.slotPath ?? ""}`}
                   className="skill-flat-row"
-                  data-row-name={skill.name}
+                  data-row-name={rowKey}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setContextMenu({
@@ -1114,9 +1250,10 @@ function AgentSkillList({
                     <label className="skill-check">
                       <input
                         type="checkbox"
-                        checked={checkedSkills[skill.name] ?? false}
+                        checked={checkedSkills[rowKey] ?? false}
+                        disabled={busy}
                         onChange={(event) =>
-                          onToggleChecked(skill.name, event.target.checked)
+                          onToggleChecked(rowKey, event.target.checked)
                         }
                       />
                     </label>
@@ -1129,13 +1266,50 @@ function AgentSkillList({
                     onClick={() => onOpenSkill(skill, source)}
                   >
                     <span className="skill-row-main">
-                      <span className="skill-name">{skill.name}</span>
+                      <span className="skill-name" title={skill.name}>{skill.name}</span>
                       <span className={`row-status tone-${statusChip.tone}`}>
+                        <span className="status-dot" aria-hidden />
                         {statusWord}
                       </span>
+                      {source === "localOnly" ? (
+                        <span className="light-chip tone-local">只在本机</span>
+                      ) : null}
                     </span>
+                    {skill.description ? (
+                      <span className="skill-desc">{skill.description}</span>
+                    ) : null}
                   </button>
+                  {showScopeChip ||
+                  duplicateMark ||
+                  matchReason ? (
+                    <span className="skill-row-chips">
+                      {showScopeChip ? (
+                        <span className="light-chip">
+                          {skill.scope === "project" ? "项目" : "临时"}
+                        </span>
+                      ) : null}
+                      {duplicateMark ? (
+                        <span className="light-chip tone-warn" title={duplicateMark}>{duplicateMark}</span>
+                      ) : null}
+                      {matchReason ? (
+                        <span className="light-chip">{matchReason}</span>
+                      ) : null}
+                    </span>
+                  ) : null}
                   <div className="row-actions">
+                    {primaryLabel ? (
+                      <button
+                        type="button"
+                        className="btn secondary compact"
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onPrimary();
+                        }}
+                      >
+                        {primaryLabel}
+                      </button>
+                    ) : null}
                     <RowMoreMenu items={moreItems} disabled={busy} />
                   </div>
                 </li>

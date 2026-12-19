@@ -38,7 +38,7 @@ export default function ImportBatchDialog({
   return (
     <CheckboxPickDialog
       titleId="import-batch-title"
-      title="批量收入库"
+      title="保存到技能库"
       lead={
         <>
           将 {skillNames.length} 个「未入库」skill 写入技能库，并勾选安装目标 Agent（当前
@@ -59,7 +59,7 @@ export default function ImportBatchDialog({
           machineReady={machineName.trim().length > 0}
         />
       }
-      confirmLabel="收入库"
+      confirmLabel="保存到技能库"
       busyLabel="处理中…"
       requireSelection
     />

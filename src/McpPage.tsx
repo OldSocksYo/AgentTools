@@ -12,11 +12,22 @@ import McpLibraryInstallDialog from "./mcp/McpLibraryInstallDialog";
 import McpListPane from "./mcp/McpListPane";
 import McpSidebar from "./mcp/McpSidebar";
 import McpTransferTargetDialog from "./mcp/McpTransferTargetDialog";
+import McpInbox, { collectMcpInboxRows, mcpInboxItems } from "./mcp/McpInbox";
+import InboxBar from "./skills/InboxBar";
+import ConfirmActionDialog from "./ui/ConfirmActionDialog";
+import CheckboxPickDialog from "./ui/CheckboxPickDialog";
+import { remainingCopyTargetIds } from "./mcp/copyTargets";
+import {
+  libraryInstallSecretsError,
+  partitionLibraryInstallRows,
+} from "./mcp/libraryInstall";
 import { sourceLabel } from "./mcp/labels";
 import { matchesNameQuery } from "./ui/nameQuery";
 import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
 import BatchSyncDialog from "./ui/BatchSyncDialog";
 import RowMoreMenu from "./ui/RowMoreMenu";
+import useDrawerDismiss from "./ui/useDrawerDismiss";
+import useDrawerMotion from "./ui/useDrawerMotion";
 import useEscape from "./ui/useEscape";
 import useListKeys from "./ui/useListKeys";
 import type {
@@ -67,13 +78,29 @@ export default function McpPage({
   focusSearchNonce = 0,
   scanEpoch = 0,
   machineName = "",
+  active = true,
+  libraryPath = "",
+  onOpenSettings,
+  onInboxCount,
+  focusHit = null,
+  focusHitNonce = 0,
 }: {
-  onError: (message: string | null) => void;
+  onError: (message: string | null, tone?: "error" | "warn" | "info") => void;
   onProgress?: (label: string | null) => void;
   focusSearchNonce?: number;
   /** Increments when the catalog changes. 0 waits for the first open. */
   scanEpoch?: number;
   machineName?: string;
+  active?: boolean;
+  libraryPath?: string;
+  onOpenSettings?: () => void;
+  onInboxCount?: (count: number) => void;
+  focusHit?: {
+    name: string;
+    where: string;
+    clientId?: string;
+  } | null;
+  focusHitNonce?: number;
 }) {
   const [page, setPage] = useState<McpPageData | null>(null);
   const [view, setView] = useState<McpSidebarView>("library");
@@ -94,8 +121,9 @@ export default function McpPage({
   const [pendingBatchSync, setPendingBatchSync] = useState<
     "overwrite" | "adopt" | null
   >(null);
-  const [pendingLibraryInstall, setPendingLibraryInstall] =
-    useState<McpLibraryRow | null>(null);
+  const [pendingLibraryInstall, setPendingLibraryInstall] = useState<
+    McpLibraryRow[] | null
+  >(null);
   const [pendingLibraryExpected, setPendingLibraryExpected] =
     useState<McpLibraryRow | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<PendingMcpTransfer | null>(null);
@@ -103,7 +131,30 @@ export default function McpPage({
   const [pendingLibraryDelete, setPendingLibraryDelete] =
     useState<PendingLibraryMcpDelete | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const pendingOpenRef = useRef<{ clientId: string; name: string } | null>(null);
+  const pendingOpenRef = useRef<{
+    clientId: string;
+    name: string;
+    showDiff?: boolean;
+  } | null>(null);
+  const pendingInboxActionRef = useRef<{
+    source: string;
+    name: string;
+    clientId: string;
+    secretsMissing: boolean;
+  } | null>(null);
+  const appliedFocusNonceRef = useRef(0);
+  const pendingLibraryOpenRef = useRef<string | null>(null);
+  const [copyDiffName, setCopyDiffName] = useState<string | null>(null);
+  const [copyDiffSides, setCopyDiffSides] = useState<McpDiffSides | null>(null);
+  const [pendingSingleSync, setPendingSingleSync] = useState<"overwrite" | "adopt" | null>(
+    null,
+  );
+  const [crossInbox, setCrossInbox] = useState<McpStatusFilter | null>(null);
+  const [diffPreview, setDiffPreview] = useState(false);
+  const [pendingFill, setPendingFill] = useState<
+    { serverName: string; clientId: string; label: string }[] | null
+  >(null);
+  const [pendingReveal, setPendingReveal] = useState<string | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
   const nameQueryRef = useRef(nameQuery);
@@ -120,7 +171,6 @@ export default function McpPage({
         return result;
       }
       setPage(result);
-      onError(null);
       return result;
     },
     [onError],
@@ -185,10 +235,69 @@ export default function McpPage({
     };
   }, [onError, scanEpoch]);
 
+  useEffect(() => {
+    onInboxCount?.(
+      mcpInboxItems(page).reduce((sum, item) => sum + item.count, 0),
+    );
+  }, [onInboxCount, page]);
+
+  useEffect(() => {
+    if (!focusHit || focusHitNonce <= 0 || !page) {
+      return;
+    }
+    if (appliedFocusNonceRef.current === focusHitNonce) {
+      return;
+    }
+    appliedFocusNonceRef.current = focusHitNonce;
+    setNameQuery(focusHit.name);
+    setCrossInbox(null);
+    if (!focusHit.clientId) {
+      const row = page.libraryServers.find((item) => item.name === focusHit.name);
+      if (view === "library") {
+        if (row) {
+          openLibraryRow(row);
+        }
+        return;
+      }
+      pendingLibraryOpenRef.current = focusHit.name;
+      setView("library");
+      return;
+    }
+    pendingOpenRef.current = { clientId: focusHit.clientId, name: focusHit.name };
+    setView({ clientId: focusHit.clientId });
+  }, [focusHit, focusHitNonce, page]);
+
   const selectedClient =
     view === "library"
       ? null
       : (page?.clients.find((client) => client.id === view.clientId) ?? null);
+
+  useEffect(() => {
+    if (!pendingTransfer || !selectedClient || !copyDiffName) {
+      setCopyDiffSides(null);
+      return;
+    }
+    let cancelled = false;
+    void invoke<McpDiffSides>("read_mcp_copy_diff", {
+      sourceClientId: selectedClient.id,
+      targetClientId: pendingTransfer.targetClientId,
+      serverName: copyDiffName,
+    })
+      .then((sides) => {
+        if (!cancelled) {
+          setCopyDiffSides(sides);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setCopyDiffSides(null);
+          onError(e instanceof Error ? e.message : String(e));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingTransfer, selectedClient, copyDiffName, onError]);
 
   useEffect(() => {
     const pending = pendingOpenRef.current;
@@ -202,11 +311,29 @@ export default function McpPage({
     setDiff(null);
     setStatusFilter("all");
     setLibraryRow(null);
+    const pendingLibrary = pendingLibraryOpenRef.current;
+    pendingLibraryOpenRef.current = null;
+    if (pendingLibrary && view === "library") {
+      const row = pageRef.current?.libraryServers.find(
+        (item) => item.name === pendingLibrary,
+      );
+      if (row) {
+        openLibraryRow(row);
+      }
+      return;
+    }
     if (pending) {
       const current = pageRef.current;
-      setSelected(
-        current ? findEntry(current, pending.clientId, pending.name) : null,
-      );
+      const found = current ? findEntry(current, pending.clientId, pending.name) : null;
+      setSelected(found);
+      if (pending.showDiff || found?.source === "modified") {
+        setDiffPreview(true);
+      }
+      const inboxAction = pendingInboxActionRef.current;
+      pendingInboxActionRef.current = null;
+      if (inboxAction?.source === "localOnly" && !inboxAction.secretsMissing) {
+        setPendingImportNames([inboxAction.name]);
+      }
       return;
     }
     setSelected(null);
@@ -260,7 +387,6 @@ export default function McpPage({
     }
     try {
       await action();
-      onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -280,7 +406,9 @@ export default function McpPage({
   }
 
   function openLibraryRow(row: McpLibraryRow) {
+    cancelDrawerClose();
     setLibraryRow(row);
+    setDiffPreview(false);
     setSelected({
       entry: {
         name: row.name,
@@ -288,18 +416,98 @@ export default function McpPage({
         expectedAgents: row.expectedAgents,
         expectedMachines: row.expectedMachines,
         maskedDefinition: row.maskedDefinition,
+        secretsMissing: row.secretsMissing,
       },
       source: row.summarySource,
     });
   }
 
   function openEntry(entry: McpEntry, source: string) {
+    cancelDrawerClose();
     setLibraryRow(null);
+    setDiffPreview(source === "modified");
     setSelected({
       entry,
       source,
       clientId: selectedClient?.id,
     });
+  }
+
+  function toggleLibraryRow(row: McpLibraryRow) {
+    if (selected?.entry.name === row.name) {
+      closeDrawer();
+      return;
+    }
+    openLibraryRow(row);
+  }
+
+  function toggleEntry(entry: McpEntry, source: string) {
+    if (selected?.entry.name === entry.name && selected.source === source) {
+      closeDrawer();
+      return;
+    }
+    openEntry(entry, source);
+  }
+
+  async function overwriteSelectedMcp() {
+    if (!selectedClient || !selected) {
+      return;
+    }
+    if (pendingSingleSync !== "overwrite") {
+      setPendingSingleSync("overwrite");
+      return;
+    }
+    await runBusy(async () => {
+      await invoke("overwrite_mcp_from_library", {
+        clientId: selectedClient.id,
+        serverName: selected.entry.name,
+      });
+      const next = await refresh(nameQuery);
+      setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+      setPendingSingleSync(null);
+    }, "正在用 MCP 库替换这台电脑上的副本…");
+  }
+
+  async function adoptSelectedMcp() {
+    if (!selectedClient || !selected) {
+      return;
+    }
+    if (pendingSingleSync !== "adopt") {
+      setPendingSingleSync("adopt");
+      return;
+    }
+    await runBusy(async () => {
+      await invoke("adopt_mcp_from_client", {
+        clientId: selectedClient.id,
+        serverName: selected.entry.name,
+      });
+      const next = await refresh(nameQuery);
+      setSelected(findEntry(next, selectedClient.id, selected.entry.name));
+      setPendingSingleSync(null);
+    }, "正在写回 MCP 库…");
+  }
+
+  async function installSelectedMcp(
+    entry = selected?.entry,
+    client = selectedClient,
+  ) {
+    if (!client || !entry) {
+      return;
+    }
+    if (entry.secretsMissing) {
+      onError("先在详情里填写本机密钥，才能安装");
+      return;
+    }
+    await runBusy(async () => {
+      await invoke("install_mcp", {
+        clientId: client.id,
+        serverName: entry.name,
+      });
+      const next = await refresh(nameQuery);
+      setSelected(findEntry(next, client.id, entry.name));
+      setPendingReveal(client.configPath);
+      onError(`已把「${entry.name}」安装到 ${client.displayName}`, "info");
+    }, `正在安装「${entry.name}」…`);
   }
 
   const filteredVisibleNames = useMemo(() => {
@@ -434,11 +642,13 @@ export default function McpPage({
             targetLabel: target.client.displayName,
             serverNames,
             needsConfirm: result.needsConfirm,
-            remainingTargetIds:
-              mode === "migrate"
-                ? targets.slice(i + 1).map((t) => t.client.id)
-                : [],
+            remainingTargetIds: remainingCopyTargetIds(
+              targets.map((t) => t.client.id),
+              target.client.id,
+            ),
           });
+          setCopyDiffName(result.needsConfirm[0] ?? null);
+          setCopyDiffSides(null);
           return;
         }
       }
@@ -591,11 +801,17 @@ export default function McpPage({
     });
   }
 
-  function closeDrawer() {
+  const finishCloseDrawer = useCallback(() => {
     setSelected(null);
     setLibraryRow(null);
     setDiff(null);
-  }
+  }, []);
+  const {
+    entered: drawerEntered,
+    exiting: drawerExiting,
+    startClose: closeDrawer,
+    cancelClose: cancelDrawerClose,
+  } = useDrawerMotion(selected !== null && !crossInbox, finishCloseDrawer);
 
   const drawerOpen = selected !== null;
   const detailContextLabel =
@@ -612,16 +828,19 @@ export default function McpPage({
       pendingBatchSync ||
       pendingTransfer ||
       pendingDelete ||
-      pendingLibraryDelete,
+      pendingLibraryDelete ||
+      pendingSingleSync ||
+      pendingFill ||
+      pendingReveal,
   );
 
   useEffect(() => {
-    if (focusSearchNonce <= 0) {
+    if (focusSearchNonce <= 0 || !active) {
       return;
     }
     nameFilterRef.current?.focus();
     nameFilterRef.current?.select();
-  }, [focusSearchNonce]);
+  }, [active, focusSearchNonce]);
 
   useEscape(dialogOpen && !busy, () => {
     setPendingTargetPick(null);
@@ -632,11 +851,15 @@ export default function McpPage({
     setPendingTransfer(null);
     setPendingDelete(null);
     setPendingLibraryDelete(null);
+    setPendingSingleSync(null);
+    setPendingFill(null);
+    setPendingReveal(null);
   });
   useEscape(drawerOpen && !dialogOpen, closeDrawer);
+  useDrawerDismiss(drawerOpen && !dialogOpen && !crossInbox, closeDrawer);
 
   useListKeys({
-    enabled: !dialogOpen,
+    enabled: active && !dialogOpen && !crossInbox,
     names: [],
     selectedName: selected?.entry.name ?? null,
     onSelect: (name) => {
@@ -679,7 +902,18 @@ export default function McpPage({
     },
     onSelectAll: () => {
       if (view === "library") {
-        const names = (page?.libraryServers ?? []).map((row) => row.name);
+        const names = (page?.libraryServers ?? [])
+          .filter((row) => matchesNameQuery(row.name, "", nameQuery))
+          .filter((row) => {
+            if (statusFilter === "all") {
+              return true;
+            }
+            if (statusFilter === "secretsMissing") {
+              return Boolean(row.secretsMissing);
+            }
+            return row.summarySource === statusFilter;
+          })
+          .map((row) => row.name);
         setChecked((prev) => {
           const next = { ...prev };
           for (const name of names) {
@@ -731,6 +965,31 @@ export default function McpPage({
           serverNames: pendingTransfer.needsConfirm,
           targetClientId: pendingTransfer.targetClientId,
         });
+        const remaining = pendingTransfer.remainingTargetIds;
+        for (let i = 0; i < remaining.length; i++) {
+          const targetId = remaining[i];
+          const result = await invoke<CopyMcpResult>("copy_mcp", {
+            sourceClientId: selectedClient.id,
+            serverNames: pendingTransfer.serverNames,
+            targetClientId: targetId,
+          });
+          if (result.needsConfirm.length > 0) {
+            const label =
+              page?.clients.find((c) => c.id === targetId)?.displayName ?? targetId;
+            setPendingTransfer({
+              mode: "copy",
+              targetClientId: targetId,
+              targetLabel: label,
+              serverNames: pendingTransfer.serverNames,
+              needsConfirm: result.needsConfirm,
+              remainingTargetIds: remaining.slice(i + 1),
+            });
+            setCopyDiffName(result.needsConfirm[0] ?? null);
+            setCopyDiffSides(null);
+            await refresh(nameQuery);
+            return;
+          }
+        }
         setPendingTransfer(null);
         setChecked({});
         await refresh(nameQuery);
@@ -764,6 +1023,8 @@ export default function McpPage({
             needsConfirm: result.needsConfirm,
             remainingTargetIds: remaining.slice(i + 1),
           });
+          setCopyDiffName(result.needsConfirm[0] ?? null);
+          setCopyDiffSides(null);
           await refresh(nameQuery);
           return;
         }
@@ -780,16 +1041,125 @@ export default function McpPage({
     });
   }
 
+  const mcpInbox = mcpInboxItems(page);
+  const mcpFillCount = mcpInbox.find((item) => item.id === "notInstalled")?.count ?? 0;
+
   return (
+    <>
+    <InboxBar
+      items={mcpInbox}
+      active={crossInbox ?? statusFilter}
+      fillCount={mcpFillCount}
+      busy={busy}
+      onPick={(id) => setCrossInbox(id as McpStatusFilter)}
+      onFill={() => {
+        const targets: { serverName: string; clientId: string; label: string }[] = [];
+        for (const row of page?.libraryServers ?? []) {
+          if (row.secretsMissing) {
+            continue;
+          }
+          for (const client of page?.clients ?? []) {
+            if (!client.writable) {
+              continue;
+            }
+            if (row.clientStatuses[client.id] !== "notInstalled") {
+              continue;
+            }
+            const agentsOk =
+              row.expectedAgents.length === 0 ||
+              row.expectedAgents.includes(client.id);
+            const machinesOk =
+              row.expectedMachines.length === 0 ||
+              row.expectedMachines.includes(machineName);
+            if (!agentsOk || !machinesOk) {
+              continue;
+            }
+            targets.push({
+              serverName: row.name,
+              clientId: client.id,
+              label: `${row.name} → ${client.displayName}`,
+            });
+          }
+        }
+        if (targets.length === 0) {
+          onError("没有可以安装的 MCP，或缺密钥尚未填写");
+          return;
+        }
+        setPendingFill(targets);
+      }}
+      inboxOpen={crossInbox !== null}
+      onOpenInbox={() => {
+        if (crossInbox) {
+          setCrossInbox(null);
+          return;
+        }
+        closeDrawer();
+        setCrossInbox("all");
+      }}
+    />
     <div
       className={[
         "skills-page",
-        drawerOpen ? "with-detail" : "",
+        drawerOpen && !crossInbox ? "with-detail" : "",
+        drawerEntered ? "drawer-entered" : "",
+        drawerExiting ? "drawer-exiting" : "",
+        drawerOpen && diffPreview && !crossInbox ? "with-compare" : "",
         sidebarOpen ? "sidebar-open" : "",
+        crossInbox ? "inbox-open" : "",
       ]
         .filter(Boolean)
         .join(" ")}
     >
+      {crossInbox ? (
+        <div className="cross-inbox-panel">
+          <div className="cross-inbox-head">
+            <h2>这台电脑的待办</h2>
+            <button type="button" className="btn secondary compact" onClick={() => setCrossInbox(null)}>
+              返回列表
+            </button>
+          </div>
+          <McpInbox
+            rows={collectMcpInboxRows(page, crossInbox)}
+            busy={busy}
+            onOpen={(row) => {
+              pendingOpenRef.current = { clientId: row.clientId, name: row.name };
+              setView({ clientId: row.clientId });
+              setCrossInbox(null);
+            }}
+            onPrimary={(row) => {
+              pendingOpenRef.current = {
+                clientId: row.clientId,
+                name: row.name,
+                showDiff: row.source === "modified",
+              };
+              pendingInboxActionRef.current = {
+                source: row.source,
+                name: row.name,
+                clientId: row.clientId,
+                secretsMissing: row.secretsMissing,
+              };
+              setView({ clientId: row.clientId });
+              setCrossInbox(null);
+              if (row.secretsMissing) {
+                pendingInboxActionRef.current = null;
+                return;
+              }
+              if (row.source === "notInstalled") {
+                pendingInboxActionRef.current = null;
+                void runBusy(async () => {
+                  await invoke("install_mcp", {
+                    clientId: row.clientId,
+                    serverName: row.name,
+                  });
+                  await refresh(nameQuery);
+                  onError(`已把「${row.name}」安装到 ${row.clientName}`, "info");
+                }, `正在安装「${row.name}」…`);
+              }
+            }}
+          />
+        </div>
+      ) : (
+      <>
       <McpSidebar
         page={page}
         view={view}
@@ -799,12 +1169,14 @@ export default function McpPage({
             (row) => row.summarySource === "notInstalled",
           ).length
         }
+        loading={page === null}
         busy={busy}
         onSelectLibrary={() => setView("library")}
         onSelectClient={(client: McpClientScan) =>
           setView({ clientId: client.id })
         }
         onRegisterOffer={(offer) => void registerOffer(offer)}
+        onAddClient={() => onOpenSettings?.()}
       />
       {view === "library" ? (
         <McpListPane
@@ -812,7 +1184,7 @@ export default function McpPage({
           rows={page?.libraryServers ?? []}
           clients={page?.clients ?? []}
           selectedName={selected?.entry.name ?? null}
-          onOpen={openLibraryRow}
+          onOpen={toggleLibraryRow}
           busy={busy}
           checked={checked}
           onToggleChecked={(name, on) =>
@@ -828,7 +1200,18 @@ export default function McpPage({
             })
           }
           onInstallRow={(row) => {
-            setPendingLibraryInstall(row);
+            setPendingLibraryInstall([row]);
+            onError(null);
+          }}
+          onInstallNames={(names) => {
+            const rows = (page?.libraryServers ?? []).filter((row) =>
+              names.includes(row.name),
+            );
+            if (rows.length === 0) {
+              onError("没有可以安装的 MCP");
+              return;
+            }
+            setPendingLibraryInstall(rows);
             onError(null);
           }}
           onDeleteNames={(names) => void beginLibraryDelete(names)}
@@ -857,6 +1240,22 @@ export default function McpPage({
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          loading={page === null}
+          registeredCount={page?.clients.length ?? 0}
+          onEmptyAction={() => {
+            if ((page?.clients.length ?? 0) === 0) {
+              onOpenSettings?.();
+            }
+          }}
+          onOpenLibrary={() => {
+            if (!libraryPath) {
+              onError("还没有库路径");
+              return;
+            }
+            void invoke("reveal_path", { path: libraryPath }).catch((e) =>
+              onError(e instanceof Error ? e.message : String(e)),
+            );
+          }}
         />
       ) : (
         <McpListPane
@@ -868,7 +1267,11 @@ export default function McpPage({
           onToggleChecked={(name, on) =>
             setChecked((prev) => ({ ...prev, [name]: on }))
           }
-          onOpenEntry={openEntry}
+          onOpenEntry={toggleEntry}
+          onInstallEntry={(entry) => {
+            openEntry(entry, "notInstalled");
+            void installSelectedMcp(entry, selectedClient);
+          }}
           busy={busy}
           canTransfer={otherTargets.length > 0}
           canImport={checkedLocalOnly.length > 0}
@@ -913,24 +1316,131 @@ export default function McpPage({
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          loading={page === null}
+          registeredCount={page?.clients.length ?? 0}
         />
       )}
+      </>
+      )}
+
+      {pendingFill ? (
+        <CheckboxPickDialog
+          titleId="mcp-fill-title"
+          title="补齐这台电脑"
+          lead="将把 MCP 库里的定义安装到勾选的客户端。缺密钥的项不会出现。确认前不会写入。"
+          items={pendingFill.map((row) => ({
+            id: `${row.serverName}\0${row.clientId}`,
+            label: row.label,
+          }))}
+          emptyText="没有可以安装的目标。"
+          resetKey={pendingFill.map((row) => row.label).join("\0")}
+          defaultSelectedIds={pendingFill.map(
+            (row) => `${row.serverName}\0${row.clientId}`,
+          )}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) {
+              setPendingFill(null);
+            }
+          }}
+          onConfirm={(ids) => {
+            const picked = new Set(ids);
+            const targets = pendingFill.filter((row) =>
+              picked.has(`${row.serverName}\0${row.clientId}`),
+            );
+            void runBusy(async () => {
+              for (const target of targets) {
+                await invoke("install_mcp", {
+                  clientId: target.clientId,
+                  serverName: target.serverName,
+                });
+              }
+              setPendingFill(null);
+              await refresh(nameQuery);
+              onError("已安装到勾选的客户端", "info");
+            }, "正在补齐 MCP…");
+          }}
+          confirmLabel="安装到勾选目标"
+          busyLabel="安装中…"
+          requireSelection
+        />
+      ) : null}
+
+      {pendingSingleSync ? (
+        <ConfirmActionDialog
+          titleId="mcp-single-sync-title"
+          title={
+            pendingSingleSync === "overwrite"
+              ? "用 MCP 库的版本替换这台电脑上的副本"
+              : "用这台电脑上的副本替换 MCP 库"
+          }
+          lead={
+            pendingSingleSync === "overwrite"
+              ? `将改写「${selected?.entry.name ?? ""}」在这个客户端上的配置。`
+              : `将改写 MCP 库里「${selected?.entry.name ?? ""}」的定义。`
+          }
+          stays={
+            pendingSingleSync === "overwrite"
+              ? "MCP 库里的定义保持不变。密钥仍只留在本机凭据。"
+              : "这个客户端上的配置保持不变。密钥不会写入库。"
+          }
+          busy={busy}
+          confirmLabel={
+            pendingSingleSync === "overwrite"
+              ? "替换这台电脑上的副本"
+              : "写回 MCP 库"
+          }
+          onCancel={() => {
+            if (!busy) {
+              setPendingSingleSync(null);
+            }
+          }}
+          onConfirm={() =>
+            pendingSingleSync === "overwrite"
+              ? void overwriteSelectedMcp()
+              : void adoptSelectedMcp()
+          }
+        />
+      ) : null}
+
+      {pendingReveal ? (
+        <ConfirmActionDialog
+          titleId="mcp-reveal-title"
+          title="已改配置"
+          lead="可以打开这个客户端的配置文件所在目录。"
+          stays="配置已经写入磁盘。"
+          busy={busy}
+          confirmLabel="打开目录"
+          onCancel={() => setPendingReveal(null)}
+          onConfirm={() => {
+            const path = pendingReveal;
+            setPendingReveal(null);
+            void invoke("reveal_path", { path }).catch((e) =>
+              onError(e instanceof Error ? e.message : String(e)),
+            );
+          }}
+        />
+      ) : null}
 
       {pendingBatchSync ? (
         <BatchSyncDialog
           titleId="mcp-batch-sync-title"
           title={
             pendingBatchSync === "overwrite"
-              ? `用库覆盖 · ${checkedModified.length} 个`
-              : `写回库 · ${checkedModified.length} 个`
+              ? `用 MCP 库的版本替换这台电脑上的副本 · ${checkedModified.length} 个`
+              : `写回 MCP 库 · ${checkedModified.length} 个`
           }
           lead={
             pendingBatchSync === "overwrite"
-              ? "覆盖会改这个客户端的配置，库不动。"
-              : "写回库会改库里的定义，这个客户端不动。"
+              ? "将改写这个客户端上的配置，MCP 库里的定义保持不变。"
+              : "将改写 MCP 库里的定义，这个客户端上的配置保持不变。密钥不会写入库。"
           }
           busy={busy}
-          confirmLabel={pendingBatchSync === "overwrite" ? "用库覆盖" : "写回库"}
+          confirmLabel={
+            pendingBatchSync === "overwrite"
+              ? "替换这台电脑上的副本"
+              : "写回 MCP 库"
+          }
           onCancel={() => {
             if (!busy) {
               setPendingBatchSync(null);
@@ -958,7 +1468,7 @@ export default function McpPage({
 
       {pendingLibraryInstall ? (
         <McpLibraryInstallDialog
-          row={pendingLibraryInstall}
+          rows={pendingLibraryInstall}
           clients={page?.clients ?? []}
           busy={busy}
           onCancel={() => {
@@ -967,21 +1477,50 @@ export default function McpPage({
             }
           }}
           onConfirm={(clientIds) => {
-            const serverName = pendingLibraryInstall.name;
+            const rows = pendingLibraryInstall;
+            const { installable, blocked } = partitionLibraryInstallRows(rows);
+            if (installable.length === 0) {
+              onError(
+                libraryInstallSecretsError(blocked.map((row) => row.name)),
+              );
+              return;
+            }
             void runBusy(async () => {
-              await invoke("install_mcp_many", {
-                serverName,
-                clientIds,
-              });
+              let installed = 0;
+              for (const row of installable) {
+                const applicable = clientIds.filter(
+                  (id) => row.clientStatuses[id] === "notInstalled",
+                );
+                if (applicable.length === 0) {
+                  continue;
+                }
+                await invoke("install_mcp_many", {
+                  serverName: row.name,
+                  clientIds: applicable,
+                });
+                installed += 1;
+              }
+              if (installed === 0) {
+                throw new Error("这些 MCP 在所选客户端里都已经装过，或不适用");
+              }
               setPendingLibraryInstall(null);
+              setChecked({});
               const next = await refresh(nameQuery);
-              if (selected?.entry.name === serverName) {
-                const row = next.libraryServers.find((r) => r.name === serverName);
+              if (selected && rows.some((row) => row.name === selected.entry.name)) {
+                const row = next.libraryServers.find(
+                  (item) => item.name === selected.entry.name,
+                );
                 if (row) {
                   openLibraryRow(row);
                 }
               }
-            }, `正在安装「${serverName}」…`);
+              if (blocked.length > 0) {
+                onError(
+                  `已安装可装的 MCP。${libraryInstallSecretsError(blocked.map((row) => row.name))}`,
+                  "warn",
+                );
+              }
+            }, installable.length === 1 ? `正在安装「${installable[0]?.name ?? ""}」…` : `正在安装 ${installable.length} 个 MCP…`);
           }}
         />
       ) : null}
@@ -1078,16 +1617,24 @@ export default function McpPage({
         <McpTransferOverwriteDialog
           pending={pendingTransfer}
           busy={busy}
+          copyDiffName={copyDiffName}
+          onSelectCopyDiffName={(name) => {
+            setCopyDiffName(name);
+            setCopyDiffSides(null);
+          }}
+          copyDiffSides={copyDiffSides}
           onConfirm={() => void confirmMcpTransferOverwrite()}
           onCancel={() => {
             if (!busy) {
               setPendingTransfer(null);
+              setCopyDiffName(null);
+              setCopyDiffSides(null);
             }
           }}
         />
       ) : null}
 
-      {drawerOpen ? (
+      {drawerOpen && !crossInbox ? (
         <button
           type="button"
           className="inspector-overlay-scrim"
@@ -1095,7 +1642,7 @@ export default function McpPage({
           onClick={closeDrawer}
         />
       ) : null}
-      {drawerOpen && selected ? (
+      {drawerOpen && selected && !crossInbox ? (
         <aside
           className="skills-detail-column"
           role="complementary"
@@ -1121,9 +1668,14 @@ export default function McpPage({
                   <button
                     type="button"
                     className="btn primary compact"
-                    disabled={busy}
+                    disabled={busy || Boolean(libraryRow.secretsMissing)}
+                    title={
+                      libraryRow.secretsMissing
+                        ? "先填写本机密钥才能安装"
+                        : undefined
+                    }
                     onClick={() => {
-                      setPendingLibraryInstall(libraryRow);
+                      setPendingLibraryInstall([libraryRow]);
                       onError(null);
                     }}
                   >
@@ -1136,22 +1688,13 @@ export default function McpPage({
                   <button
                     type="button"
                     className="btn primary compact"
-                    disabled={busy}
-                    onClick={() =>
-                      void runBusy(async () => {
-                        if (!selectedClient || !selected) {
-                          return;
-                        }
-                        await invoke("install_mcp", {
-                          clientId: selectedClient.id,
-                          serverName: selected.entry.name,
-                        });
-                        const next = await refresh(nameQuery);
-                        setSelected(
-                          findEntry(next, selectedClient.id, selected.entry.name),
-                        );
-                      })
+                    disabled={busy || Boolean(selected.entry.secretsMissing)}
+                    title={
+                      selected.entry.secretsMissing
+                        ? "先填写本机密钥才能安装"
+                        : undefined
                     }
+                    onClick={() => void installSelectedMcp()}
                   >
                     安装
                   </button>
@@ -1163,7 +1706,7 @@ export default function McpPage({
                     disabled={busy}
                     onClick={() => openImportNames([selected.entry.name])}
                   >
-                    收入库
+                    保存到 MCP 库
                   </button>
                 ) : null}
                 {view !== "library" && selected.source === "modified" ? (
@@ -1172,23 +1715,9 @@ export default function McpPage({
                     className="btn primary compact"
                     disabled={busy || !selectedClient?.writable}
                     title="改这个客户端的配置，库不动"
-                    onClick={() =>
-                      void runBusy(async () => {
-                        if (!selectedClient) {
-                          return;
-                        }
-                        await invoke("overwrite_mcp_from_library", {
-                          clientId: selectedClient.id,
-                          serverName: selected.entry.name,
-                        });
-                        const next = await refresh(nameQuery);
-                        setSelected(
-                          findEntry(next, selectedClient.id, selected.entry.name),
-                        );
-                      })
-                    }
+                    onClick={() => void overwriteSelectedMcp()}
                   >
-                    用库覆盖
+                    用 MCP 库替换
                   </button>
                 ) : null}
                 {view !== "library" && selected.source === "modified" ? (
@@ -1196,26 +1725,9 @@ export default function McpPage({
                     items={[
                       {
                         id: "adopt",
-                        label: "写回库",
+                        label: "写回 MCP 库",
                         disabled: busy,
-                        onSelect: () =>
-                          void runBusy(async () => {
-                            if (!selectedClient) {
-                              return;
-                            }
-                            await invoke("adopt_mcp_from_client", {
-                              clientId: selectedClient.id,
-                              serverName: selected.entry.name,
-                            });
-                            const next = await refresh(nameQuery);
-                            setSelected(
-                              findEntry(
-                                next,
-                                selectedClient.id,
-                                selected.entry.name,
-                              ),
-                            );
-                          }),
+                        onSelect: () => void adoptSelectedMcp(),
                       },
                     ]}
                     disabled={busy}
@@ -1235,9 +1747,32 @@ export default function McpPage({
             clients={page?.clients ?? []}
             busy={busy}
             diff={diff}
+            showDiff={diffPreview}
+            onToggleDiff={() => setDiffPreview((open) => !open)}
+            onSecretsSaved={() => {
+              void refresh(nameQuery).then((next) => {
+                if (!next || !selected) {
+                  return;
+                }
+                if (view === "library") {
+                  const row = next.libraryServers.find(
+                    (item) => item.name === selected.entry.name,
+                  );
+                  if (row) {
+                    openLibraryRow(row);
+                  }
+                  return;
+                }
+                if (selected.clientId) {
+                  setSelected(findEntry(next, selected.clientId, selected.entry.name));
+                }
+              });
+            }}
+            onError={(message) => onError(message)}
           />
         </aside>
       ) : null}
     </div>
+    </>
   );
 }

@@ -19,6 +19,9 @@ export function sourceLabel(source: string): string {
   if (source === "modified") {
     return "有改动";
   }
+  if (source === "libraryOnly") {
+    return "仅在库中";
+  }
   return source;
 }
 
@@ -37,6 +40,8 @@ export function sourceTone(source: string): string {
       return "ext";
     case "upgradable":
       return "upgrade";
+    case "libraryOnly":
+      return "neutral";
     default:
       return "neutral";
   }

@@ -246,6 +246,11 @@ export function DedupeConfirmDialog({
         <p className="modal-lead">
           共 {pending.groups.length} 个重复。每一行选保留哪边，其它可写副本会删掉。
         </p>
+        {pending.skippedCount ? (
+          <p className="hint">
+            所选里有 {pending.skippedCount} 项不是重复，这次只处理重复项。
+          </p>
+        ) : null}
 
         <div className="dedupe-fill-bar">
           <span className="hint">一键填满：</span>

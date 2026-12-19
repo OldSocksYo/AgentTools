@@ -38,7 +38,7 @@ export default function McpImportBatchDialog({
   return (
     <CheckboxPickDialog
       titleId="mcp-import-batch-title"
-      title="批量收入库"
+      title="保存到 MCP 库"
       lead={
         <>
           收入库会把 {serverNames.length}{" "}
@@ -59,7 +59,7 @@ export default function McpImportBatchDialog({
           machineReady={machineName.trim().length > 0}
         />
       }
-      confirmLabel="收入库"
+      confirmLabel="保存到 MCP 库"
       busyLabel="处理中…"
       requireSelection
     />

@@ -624,6 +624,50 @@ pub fn set_mcp_expected_install(
     write_library_body(&library, &server_name, &body)
 }
 
+/// Secret key paths listed on the library body. Never returns stored values.
+pub fn list_mcp_secret_keys(paths: &OpenPaths, server_name: &str) -> Result<Vec<String>, OpenError> {
+    let server_name = validate_server_name(server_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    let body = load_library_body(&library, &server_name)?
+        .ok_or_else(|| OpenError::Mcp(format!("库里没有 MCP「{server_name}」")))?;
+    Ok(body.secret_keys)
+}
+
+/// Write secrets into the OS credential store. Library JSON is not modified.
+pub fn set_mcp_secrets(
+    paths: &OpenPaths,
+    credentials: &mut dyn CredentialStore,
+    server_name: &str,
+    secrets: &BTreeMap<String, String>,
+) -> Result<(), OpenError> {
+    let server_name = validate_server_name(server_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    let body = load_library_body(&library, &server_name)?
+        .ok_or_else(|| OpenError::Mcp(format!("库里没有 MCP「{server_name}」")))?;
+    let before = fs::read_to_string(library_server_path(&library, &server_name))?;
+    for (key, value) in secrets {
+        if !body.secret_keys.iter().any(|listed| listed == key) {
+            return Err(OpenError::Mcp(format!(
+                "MCP「{server_name}」没有密钥项「{key}」"
+            )));
+        }
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        credentials
+            .set_password(&mcp_secret_account_key(&server_name, key), value)
+            .map_err(OpenError::Mcp)?;
+    }
+    let after = fs::read_to_string(library_server_path(&library, &server_name))?;
+    if before != after {
+        return Err(OpenError::Mcp("写入密钥时库文件被改动，已中止".into()));
+    }
+    Ok(())
+}
+
 /// Install library body into a registered client config, merging secrets from the store.
 pub fn install_mcp(
     paths: &OpenPaths,
@@ -1101,6 +1145,38 @@ pub fn read_mcp_diff(
     Ok(McpDiffSides {
         library_text: mask_definition_json(&body.definition, &body.secret_keys),
         client_text: mask_definition_json(&client_def, &body.secret_keys),
+    })
+}
+
+/// Masked source vs target client definition texts for copy/migrate overwrite.
+pub fn read_mcp_copy_diff(
+    paths: &OpenPaths,
+    source_client_id: &str,
+    target_client_id: &str,
+    server_name: &str,
+) -> Result<McpDiffSides, OpenError> {
+    let server_name = validate_server_name(server_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let source = find_client(&profile, source_client_id)?;
+    let target = find_client(&profile, target_client_id)?;
+    let source_servers = read_client_servers(&source.config_path, &source.format)?;
+    let target_servers = read_client_servers(&target.config_path, &target.format)?;
+    let source_def = source_servers
+        .get(&server_name)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let target_def = target_servers
+        .get(&server_name)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let library = PathBuf::from(&profile.library_path);
+    let secret_keys = load_library_body(&library, &server_name)?
+        .map(|body| body.secret_keys)
+        .unwrap_or_default();
+
+    Ok(McpDiffSides {
+        library_text: mask_definition_json(&source_def, &secret_keys),
+        client_text: mask_definition_json(&target_def, &secret_keys),
     })
 }
 
@@ -1866,7 +1942,7 @@ fn pick_summary(sources: Vec<&str>) -> String {
     sources
         .first()
         .map(|s| (*s).to_string())
-        .unwrap_or_else(|| "consistent".to_string())
+        .unwrap_or_else(|| "libraryOnly".to_string())
 }
 
 fn unique_stamp() -> u128 {
@@ -2765,6 +2841,49 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
     }
 
     #[test]
+    fn set_mcp_secrets_writes_store_and_leaves_library_unchanged() {
+        let (_c, _p, paths, home, appdata) = setup();
+        let profile = load_profile(&paths.config_dir).unwrap();
+        let library = PathBuf::from(&profile.library_path);
+        write_library_body(
+            &library,
+            "demo",
+            &McpServerBody {
+                definition: json!({"command": "echo", "env": {"API_KEY": ""}}),
+                secret_keys: vec!["env.API_KEY".into()],
+                expected_agents: vec![],
+                expected_machines: vec![],
+            },
+        )
+        .unwrap();
+        let before = fs::read_to_string(library.join("mcp").join("demo.json")).unwrap();
+        let mut creds = MemoryCredentials::new();
+        let mut secrets = BTreeMap::new();
+        secrets.insert("env.API_KEY".into(), "filled-secret".into());
+        set_mcp_secrets(&paths, &mut creds, "demo", &secrets).unwrap();
+        let after = fs::read_to_string(library.join("mcp").join("demo.json")).unwrap();
+        assert_eq!(before, after);
+        assert!(!after.contains("filled-secret"));
+        assert_eq!(
+            creds
+                .get_password(&mcp_secret_account_key("demo", "env.API_KEY"))
+                .unwrap()
+                .as_deref(),
+            Some("filled-secret")
+        );
+        let keys = list_mcp_secret_keys(&paths, "demo").unwrap();
+        assert_eq!(keys, vec!["env.API_KEY".to_string()]);
+        let scanned =
+            scan_mcp_with_credentials(&paths, &home, &appdata, "", Some(&creds)).unwrap();
+        let row = scanned
+            .library_servers
+            .iter()
+            .find(|s| s.name == "demo")
+            .unwrap();
+        assert!(!row.secrets_missing);
+    }
+
+    #[test]
     fn import_current_machine_and_ignore_local_server() {
         let (_c, _p, paths, home, appdata) = setup();
         let cursor_cfg = home.join(".cursor").join("mcp.json");
@@ -2814,5 +2933,50 @@ env = { API_TOKEN = "secret-tok", DEBUG = "1" }
             .unwrap();
         assert!(local.servers.iter().any(|server| server.name == "local" && server.ignored));
         assert!(!local.servers.iter().any(|server| server.name == "shared"));
+    }
+
+    #[test]
+    fn copy_diff_masks_secrets_and_shows_both_clients() {
+        let (_c, _p, paths, home, _appdata) = setup();
+        let cursor_cfg = home.join(".cursor").join("mcp.json");
+        let claude_cfg = home.join(".claude.json");
+        write_mcp_json(
+            &cursor_cfg,
+            r#"{ "svc": { "command": "npx", "env": { "API_TOKEN": "from-source" } } }"#,
+        );
+        write_mcp_json(
+            &claude_cfg,
+            r#"{ "svc": { "command": "node", "env": { "API_TOKEN": "from-target" } } }"#,
+        );
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                config_path: cursor_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_mcp_client(
+            &paths,
+            McpClientRegistration {
+                id: "claude".into(),
+                display_name: "Claude".into(),
+                config_path: claude_cfg.to_string_lossy().into_owned(),
+                format: "json".into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let sides = read_mcp_copy_diff(&paths, "cursor", "claude", "svc").unwrap();
+        assert!(sides.library_text.contains("npx"));
+        assert!(sides.client_text.contains("node"));
+        assert!(!sides.library_text.contains("from-source"));
+        assert!(!sides.client_text.contains("from-target"));
+        assert!(sides.library_text.contains(MASK));
+        assert!(sides.client_text.contains(MASK));
     }
 }

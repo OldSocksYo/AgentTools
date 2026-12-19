@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test src/ui/listEmpty.test.ts src/ui/conflictPath.test.ts src/ui/drawerMotion.test.ts src/mcp/copyTargets.test.ts src/mcp/inboxRows.test.ts src/mcp/libraryInstall.test.ts src/skills/rowKey.test.ts src/skills/visibleRows.test.ts src/skills/inboxRows.test.ts",
     "preview": "vite preview",
     "tauri": "tauri",
     "package:portable": "powershell -ExecutionPolicy Bypass -File ./scripts/package-portable.ps1"

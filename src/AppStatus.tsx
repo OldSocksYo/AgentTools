@@ -20,7 +20,7 @@ function autoDismissMs(tone: StatusTone): number {
     case "info":
       return 5_000;
     case "warn":
-      return 8_000;
+      return 0;
     case "error":
       return 12_000;
   }
@@ -47,10 +47,14 @@ export default function AppStatus({
       if (scheduled.has(notice.id)) {
         continue;
       }
+      const delay = autoDismissMs(notice.tone);
+      if (delay <= 0) {
+        continue;
+      }
       const timer = window.setTimeout(() => {
         scheduled.delete(notice.id);
         onDismiss(notice.id);
-      }, autoDismissMs(notice.tone));
+      }, delay);
       scheduled.set(notice.id, timer);
     }
   }, [notices, onDismiss]);

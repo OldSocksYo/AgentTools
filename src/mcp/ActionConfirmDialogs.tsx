@@ -1,4 +1,6 @@
+import TextDiffView from "../ui/TextDiffView";
 import type {
+  McpDiffSides,
   PendingLibraryMcpDelete,
   PendingMcpDelete,
   PendingMcpTransfer,
@@ -137,11 +139,17 @@ export function McpDeleteConfirmDialog({
 export function McpTransferOverwriteDialog({
   pending,
   busy,
+  copyDiffName,
+  onSelectCopyDiffName,
+  copyDiffSides,
   onConfirm,
   onCancel,
 }: {
   pending: PendingMcpTransfer;
   busy: boolean;
+  copyDiffName: string | null;
+  onSelectCopyDiffName: (name: string) => void;
+  copyDiffSides: McpDiffSides | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -152,7 +160,7 @@ export function McpTransferOverwriteDialog({
       onClick={busy ? undefined : onCancel}
     >
       <div
-        className="modal-card"
+        className="modal-card modal-card-wide"
         role="dialog"
         aria-modal="true"
         aria-labelledby="mcp-transfer-overwrite-title"
@@ -162,12 +170,35 @@ export function McpTransferOverwriteDialog({
           {pending.mode === "copy" ? "复制需确认覆盖" : "迁移需确认覆盖"}
         </h3>
         <p className="modal-lead">
-          目标「{pending.targetLabel}」上已有同名但内容不同：
-          {pending.needsConfirm.join("、")}
+          目标「{pending.targetLabel}」上已有同名但内容不同。确认前不会改动目标。
         </p>
-        <p className="hint">
-          覆盖会改目标客户端上的同名配置；确认前不会改动目标。
-        </p>
+        <div className="skill-diff-block">
+          <ul className="diff-file-list">
+            {pending.needsConfirm.map((name) => (
+              <li key={name}>
+                <button
+                  type="button"
+                  className={
+                    copyDiffName === name ? "diff-file-row selected" : "diff-file-row"
+                  }
+                  onClick={() => onSelectCopyDiffName(name)}
+                >
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {copyDiffSides ? (
+            <TextDiffView
+              leftLabel="来源"
+              rightLabel="目标"
+              leftText={copyDiffSides.libraryText}
+              rightText={copyDiffSides.clientText}
+            />
+          ) : (
+            <p className="hint">正在读取差异…</p>
+          )}
+        </div>
         <div className="modal-actions">
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>
             取消

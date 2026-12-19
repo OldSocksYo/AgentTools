@@ -101,17 +101,17 @@ export default function SkillBatchBar({
       ) : null}
       {canImport && onImport ? (
         <button type="button" className="btn primary" disabled={busy} onClick={onImport}>
-          收入库
+          保存到技能库
         </button>
       ) : null}
       {canOverwrite && onOverwrite ? (
         <button type="button" className="btn primary" disabled={busy || !writable} onClick={onOverwrite}>
-          用库覆盖
+          用技能库的版本替换
         </button>
       ) : null}
       {canAdopt && onAdopt ? (
         <button type="button" className="btn secondary" disabled={busy} onClick={onAdopt}>
-          写回库
+          写回技能库
         </button>
       ) : null}
       {canUpgrade && onUpgrade ? (

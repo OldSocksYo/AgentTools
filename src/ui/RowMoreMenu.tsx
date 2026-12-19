@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 export type RowMenuItem = {
@@ -20,14 +20,21 @@ function MenuList({
   disabled,
   menuId,
   onPick,
+  style,
 }: {
   items: RowMenuItem[];
   disabled: boolean;
   menuId: string;
   onPick: () => void;
+  style?: { left: number; top: number };
 }) {
   return (
-    <ul className="row-more-menu" role="menu" id={menuId}>
+    <ul
+      className="row-more-menu"
+      role="menu"
+      id={menuId}
+      style={style ? { left: style.left, top: style.top, position: "fixed", right: "auto" } : undefined}
+    >
       {items.map((item) => (
         <li key={item.id} role="none">
           <button
@@ -55,8 +62,23 @@ export default function RowMoreMenu({
   label = "更多操作",
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
+
+  useLayoutEffect(() => {
+    if (!open || !rootRef.current) {
+      return;
+    }
+    const rect = rootRef.current.getBoundingClientRect();
+    const menuHeight = 8 + items.length * 32;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const flip = spaceBelow < menuHeight + 8 && rect.top > menuHeight;
+    const top = flip ? rect.top - menuHeight - 4 : rect.bottom + 4;
+    const left = Math.max(8, rect.right - 168);
+    setPos({ left, top });
+  }, [items.length, open]);
 
   useEffect(() => {
     if (!open) {
@@ -64,7 +86,9 @@ export default function RowMoreMenu({
     }
     function onPointerDown(event: PointerEvent) {
       const root = rootRef.current;
-      if (!root || root.contains(event.target as Node)) {
+      const menu = menuRef.current;
+      const target = event.target as Node;
+      if (root?.contains(target) || menu?.contains(target)) {
         return;
       }
       setOpen(false);
@@ -103,14 +127,20 @@ export default function RowMoreMenu({
       >
         ⋯
       </button>
-      {open ? (
-        <MenuList
-          items={items}
-          disabled={disabled}
-          menuId={menuId}
-          onPick={() => setOpen(false)}
-        />
-      ) : null}
+      {open && pos
+        ? createPortal(
+            <div ref={menuRef} onPointerDown={(event) => event.stopPropagation()}>
+              <MenuList
+                items={items}
+                disabled={disabled}
+                menuId={menuId}
+                onPick={() => setOpen(false)}
+                style={pos}
+              />
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -152,12 +182,15 @@ export function RowContextMenu({
     return null;
   }
 
+  const flip = point.y + items.length * 32 + 16 > window.innerHeight;
+  const top = flip ? Math.max(8, point.y - items.length * 32 - 8) : point.y;
+
   return createPortal(
     <ul
       className="row-context-menu"
       role="menu"
       id={menuId}
-      style={{ left: point.x, top: point.y }}
+      style={{ left: point.x, top }}
       onPointerDown={(event) => event.stopPropagation()}
     >
       {items.map((item) => (

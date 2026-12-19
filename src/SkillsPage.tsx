@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
-import { pickSkillLockFile } from "./pickPath";
+import { pickDirectory, pickSkillLockFile, pickSkillZipFile } from "./pickPath";
 import {
   buildLibraryRows,
   findModifiedSlot,
@@ -9,6 +9,9 @@ import {
   writableNotInstalledSlots,
 } from "./skills/library";
 import InboxBar, { skillInboxItems } from "./skills/InboxBar";
+import CrossInbox, { collectSkillInboxRows } from "./skills/CrossInbox";
+import FillMachineDialog, { type FillTarget } from "./skills/FillMachineDialog";
+import ConfirmActionDialog from "./ui/ConfirmActionDialog";
 import SkillDetailPane from "./skills/SkillDetailPane";
 import SkillListPane, { duplicateMarkText } from "./skills/SkillListPane";
 import SkillSidebar from "./skills/SkillSidebar";
@@ -22,9 +25,20 @@ import {
 } from "./skills/ActionConfirmDialogs";
 import { sourceLabel } from "./skills/labels";
 import { formatInvokeError } from "./formatError";
-import { matchesNameQuery } from "./ui/nameQuery";
+import {
+  installTargetForClickedRow,
+  libraryInstallReveal,
+  parseSkillRowKey,
+  sameOpenSkillRow,
+  skillFolderPath,
+  skillInstallTarget,
+  skillRowKey,
+} from "./skills/rowKey";
+import { agentSkillVisible, libraryRowVisible } from "./skills/visibleRows";
 import BatchSyncDialog from "./ui/BatchSyncDialog";
 import RowMoreMenu, { type RowMenuItem } from "./ui/RowMoreMenu";
+import useDrawerDismiss from "./ui/useDrawerDismiss";
+import useDrawerMotion from "./ui/useDrawerMotion";
 import useEscape from "./ui/useEscape";
 import useListKeys from "./ui/useListKeys";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
@@ -72,78 +86,17 @@ type PendingTargetPick = {
   skillNames: string[];
 };
 
-function agentSlotWithSource(
-  page: SkillPage | null,
-  source: string,
-): { agent: AgentScan; slotPath: string } | null {
-  for (const agent of page?.agents ?? []) {
-    for (const slot of agent.slots) {
-      for (const group of slot.groups) {
-        if (group.source === source && group.skills.length > 0) {
-          return { agent, slotPath: slot.path };
-        }
-      }
-    }
+function shortSlotPath(path: string): string {
+  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (parts.length <= 2) {
+    return path;
   }
-  return null;
+  return `…/${parts.slice(-2).join("/")}`;
 }
 
 function firstWritableSlot(agent: AgentScan): string | null {
   const writable = agent.slots.find((slot) => slot.writable);
   return writable?.path ?? null;
-}
-
-// shortcut: 同名只留更需要处理的那一份，另一份要切到具体目录才看得到。
-const SLOT_SOURCE_RANK: Record<string, number> = {
-  modified: 0,
-  localOnly: 1,
-  upgradable: 2,
-  external: 3,
-  consistent: 4,
-  notInstalled: 5,
-};
-
-function mergeAgentSlots(slots: SlotScan[]): {
-  groups: SkillGroup[];
-  slotByName: Map<string, string>;
-} {
-  const chosen = new Map<
-    string,
-    { skill: SkillEntry; source: string; path: string; writable: boolean; rank: number }
-  >();
-  for (const slot of slots) {
-    for (const group of slot.groups) {
-      const rank = SLOT_SOURCE_RANK[group.source] ?? 9;
-      for (const skill of group.skills) {
-        const prev = chosen.get(skill.name);
-        if (
-          !prev ||
-          rank < prev.rank ||
-          (rank === prev.rank && slot.writable && !prev.writable)
-        ) {
-          chosen.set(skill.name, {
-            skill,
-            source: group.source,
-            path: slot.path,
-            writable: slot.writable,
-            rank,
-          });
-        }
-      }
-    }
-  }
-  const groups: SkillGroup[] = [];
-  const slotByName = new Map<string, string>();
-  for (const [name, row] of chosen) {
-    slotByName.set(name, row.path);
-    let group = groups.find((item) => item.source === row.source);
-    if (!group) {
-      group = { source: row.source, skills: [] };
-      groups.push(group);
-    }
-    group.skills.push(row.skill);
-  }
-  return { groups, slotByName };
 }
 
 function findSkill(
@@ -172,6 +125,12 @@ export default function SkillsPage({
   focusSearchNonce = 0,
   scanEpoch = 0,
   machineName = "",
+  active = true,
+  libraryPath = "",
+  onOpenSettings,
+  onInboxCount,
+  focusHit = null,
+  focusHitNonce = 0,
 }: {
   onError: (message: string | null, tone?: "error" | "warn" | "info") => void;
   onProgress?: (label: string | null) => void;
@@ -179,6 +138,17 @@ export default function SkillsPage({
   /** Increments after open and after the library folder changes. 0 waits for open. */
   scanEpoch?: number;
   machineName?: string;
+  active?: boolean;
+  libraryPath?: string;
+  onOpenSettings?: () => void;
+  onInboxCount?: (count: number) => void;
+  focusHit?: {
+    name: string;
+    where: string;
+    agentId?: string;
+    slotPath?: string;
+  } | null;
+  focusHitNonce?: number;
 }) {
   const [page, setPage] = useState<SkillPage | null>(null);
   const [view, setView] = useState<SidebarView>("library");
@@ -223,6 +193,17 @@ export default function SkillsPage({
     useState<PendingUpgradeAdopt | null>(null);
   const [pendingLockRepair, setPendingLockRepair] =
     useState<PendingLockRepair | null>(null);
+  const [pendingFill, setPendingFill] = useState<string[] | null>(null);
+  const [pendingSingleSync, setPendingSingleSync] = useState<
+    "overwrite" | "adopt" | null
+  >(null);
+  const [crossInbox, setCrossInbox] = useState<StatusFilter | null>(null);
+  const [pendingCreateName, setPendingCreateName] = useState<string | null>(null);
+  const [diffPreview, setDiffPreview] = useState(false);
+  const [pendingReveal, setPendingReveal] = useState<{
+    path: string;
+    lead: string;
+  } | null>(null);
   const [lockRepairBusyMode, setLockRepairBusyMode] = useState<"merge" | "cli" | null>(
     null,
   );
@@ -236,10 +217,19 @@ export default function SkillsPage({
   const [copyDiffFiles, setCopyDiffFiles] = useState<string[]>([]);
   const [copyDiffPath, setCopyDiffPath] = useState<string | null>(null);
   const [copyDiffSides, setCopyDiffSides] = useState<SkillDiffSides | null>(null);
+  const appliedFocusNonceRef = useRef(0);
+  const pendingLibraryOpenRef = useRef<string | null>(null);
   const pendingOpenRef = useRef<{
     agentId: string;
     slotPath: string;
     name: string;
+    showDiff?: boolean;
+  } | null>(null);
+  const pendingInboxActionRef = useRef<{
+    source: string;
+    name: string;
+    slotPath: string;
+    agentId: string;
   } | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -263,7 +253,6 @@ export default function SkillsPage({
         return result;
       }
       setPage(result);
-      onError(null);
       return result;
     },
     [onError, upgradableNames],
@@ -341,12 +330,52 @@ export default function SkillsPage({
   }, [onError, refreshDuplicates, scanEpoch]);
 
   useEffect(() => {
-    if (focusSearchNonce <= 0) {
+    if (focusSearchNonce <= 0 || !active) {
       return;
     }
     nameFilterRef.current?.focus();
     nameFilterRef.current?.select();
-  }, [focusSearchNonce]);
+  }, [active, focusSearchNonce]);
+
+  useEffect(() => {
+    onInboxCount?.(
+      skillInboxItems(page).reduce((sum, item) => sum + item.count, 0),
+    );
+  }, [onInboxCount, page]);
+
+  useEffect(() => {
+    if (!focusHit || focusHitNonce <= 0 || !page) {
+      return;
+    }
+    if (appliedFocusNonceRef.current === focusHitNonce) {
+      return;
+    }
+    appliedFocusNonceRef.current = focusHitNonce;
+    setNameQuery(focusHit.name);
+    setCrossInbox(null);
+    if (!focusHit.agentId) {
+      const row = buildLibraryRows(page).find((item) => item.name === focusHit.name);
+      if (view === "library") {
+        if (row) {
+          openLibrarySkill(row);
+        }
+        return;
+      }
+      pendingLibraryOpenRef.current = focusHit.name;
+      setView("library");
+      return;
+    }
+    const agent = page.agents.find((item) => item.id === focusHit.agentId);
+    if (!agent) {
+      return;
+    }
+    pendingOpenRef.current = {
+      agentId: focusHit.agentId,
+      slotPath: focusHit.slotPath ?? agent.slots[0]?.path ?? "",
+      name: focusHit.name,
+    };
+    selectAgent(agent, focusHit.slotPath ?? agent.slots[0]?.path ?? null);
+  }, [focusHit, focusHitNonce, page]);
 
   const selectedAgent =
     view === "library"
@@ -398,32 +427,65 @@ export default function SkillsPage({
     if (slots.length <= 1) {
       const slot = slots[0];
       const slotByName = new Map<string, string>();
+      const groups: SkillGroup[] = [];
       if (slot) {
         for (const group of slot.groups) {
-          for (const skill of group.skills) {
+          const skills = group.skills.map((skill) => {
+            slotByName.set(skill.name, slot.path);
+            return { ...skill, slotPath: slot.path };
+          });
+          groups.push({ source: group.source, skills });
+        }
+      }
+      return { groups, slotByName };
+    }
+    const groups: SkillGroup[] = [];
+    const slotByName = new Map<string, string>();
+    const nameCount = new Map<string, number>();
+    for (const slot of slots) {
+      for (const group of slot.groups) {
+        for (const skill of group.skills) {
+          nameCount.set(skill.name, (nameCount.get(skill.name) ?? 0) + 1);
+        }
+      }
+    }
+    for (const slot of slots) {
+      for (const group of slot.groups) {
+        for (const skill of group.skills) {
+          const collide = (nameCount.get(skill.name) ?? 0) > 1;
+          const display = {
+            ...skill,
+            slotPath: slot.path,
+            description: [skill.description, shortSlotPath(slot.path)]
+              .filter(Boolean)
+              .join(" · "),
+          };
+          let bucket = groups.find((item) => item.source === group.source);
+          if (!bucket) {
+            bucket = { source: group.source, skills: [] };
+            groups.push(bucket);
+          }
+          bucket.skills.push(display);
+          if (!collide && (!slotByName.has(skill.name) || slot.writable)) {
             slotByName.set(skill.name, slot.path);
           }
         }
       }
-      return { groups: slot?.groups ?? [], slotByName };
     }
-    return mergeAgentSlots(slots);
+    return { groups, slotByName };
   }, [selectedAgent, view]);
 
   function pathFor(name: string): string | null {
     return listed.slotByName.get(name) ?? null;
   }
 
-  async function revealSkillDirectory(name: string) {
-    const slotPath = pathFor(name);
+  async function revealSkillDirectory(name: string, slotPathArg?: string) {
+    const slotPath = slotPathArg ?? pathFor(name);
     if (!slotPath) {
       onError("没有可打开的目录");
       return;
     }
-    const sep = slotPath.includes("\\") ? "\\" : "/";
-    const dir = slotPath.endsWith("\\") || slotPath.endsWith("/")
-      ? `${slotPath}${name}`
-      : `${slotPath}${sep}${name}`;
+    const dir = skillFolderPath(slotPath, name);
     try {
       await invoke("reveal_path", { path: dir });
       onError(null);
@@ -432,10 +494,15 @@ export default function SkillsPage({
     }
   }
 
-  function sharedSlotPath(names: string[]): string | null {
+  function namesFromKeys(keys: string[]): string[] {
+    return [...new Set(keys.map((key) => parseSkillRowKey(key).name))];
+  }
+
+  function sharedSlotPath(keys: string[]): string | null {
     const paths = new Set<string>();
-    for (const name of names) {
-      const path = pathFor(name);
+    for (const key of keys) {
+      const parsed = parseSkillRowKey(key);
+      const path = parsed.slotPath ?? pathFor(parsed.name);
       if (path) {
         paths.add(path);
       }
@@ -500,6 +567,18 @@ export default function SkillsPage({
     setPendingLibraryMeta(null);
     setPendingLibraryInstallNames(null);
     setPendingLibraryExpected(null);
+    const pendingLibrary = pendingLibraryOpenRef.current;
+    pendingLibraryOpenRef.current = null;
+    if (pendingLibrary && view === "library") {
+      const current = pageRef.current;
+      const row = current
+        ? buildLibraryRows(current).find((item) => item.name === pendingLibrary)
+        : null;
+      if (row) {
+        openLibrarySkill(row);
+      }
+      return;
+    }
     if (pending) {
       const current = pageRef.current;
       setSelectedSkill(
@@ -507,6 +586,18 @@ export default function SkillsPage({
           ? findSkill(current, pending.agentId, pending.slotPath, pending.name)
           : null,
       );
+      if (pending.showDiff) {
+        setDiffPreview(true);
+      }
+      const inboxAction = pendingInboxActionRef.current;
+      pendingInboxActionRef.current = null;
+      if (inboxAction) {
+        if (inboxAction.source === "localOnly") {
+          setPendingImportNames([skillRowKey(inboxAction.name, inboxAction.slotPath)]);
+        } else if (inboxAction.source === "upgradable") {
+          void runUpgrade([inboxAction.name]);
+        }
+      }
       return;
     }
     setSelectedSkill(null);
@@ -525,7 +616,11 @@ export default function SkillsPage({
 
   useEffect(() => {
     const sourceSlot = copyDiffSkill
-      ? (listed.slotByName.get(copyDiffSkill) ?? null)
+      ? (pendingTransfer?.skillNames
+          .map((key) => parseSkillRowKey(key))
+          .find((item) => item.name === copyDiffSkill)?.slotPath ??
+        listed.slotByName.get(copyDiffSkill) ??
+        null)
       : null;
     if (!pendingTransfer || !copyDiffSkill || !sourceSlot) {
       setCopyDiffFiles([]);
@@ -660,23 +755,41 @@ export default function SkillsPage({
   );
 
   function openSkill(skill: SkillEntry, source: string) {
+    cancelDrawerClose();
     setSelectedSkill({
       skill,
       source,
       agentId: selectedAgent?.id,
-      slotPath: pathFor(skill.name) ?? selectedSlot?.path,
+      slotPath: skill.slotPath ?? pathFor(skill.name) ?? selectedSlot?.path,
     });
     setSelectedDiffPath(null);
     setDiffSides(null);
   }
 
   function openLibrarySkill(row: LibrarySkillRow) {
+    cancelDrawerClose();
     setSelectedSkill({
       skill: libraryEntryAsSkill(row),
       source: row.summarySource,
     });
     setSelectedDiffPath(null);
     setDiffSides(null);
+  }
+
+  function toggleLibrarySkill(row: LibrarySkillRow) {
+    if (sameOpenSkillRow(selectedSkill?.skill ?? null, row)) {
+      closeDrawer();
+      return;
+    }
+    openLibrarySkill(row);
+  }
+
+  function toggleSkill(skill: SkillEntry, source: string) {
+    if (sameOpenSkillRow(selectedSkill?.skill ?? null, skill)) {
+      closeDrawer();
+      return;
+    }
+    openSkill(skill, source);
   }
 
   async function openDiffFile(relativePath: string) {
@@ -710,12 +823,18 @@ export default function SkillsPage({
     });
   }
 
-  function closeDrawer() {
+  const finishCloseDrawer = useCallback(() => {
     setSelectedSkill(null);
     setSelectedDiffPath(null);
     setDiffSides(null);
     setDiffFiles([]);
-  }
+  }, []);
+  const {
+    entered: drawerEntered,
+    exiting: drawerExiting,
+    startClose: closeDrawer,
+    cancelClose: cancelDrawerClose,
+  } = useDrawerMotion(selectedSkill !== null && !crossInbox, finishCloseDrawer);
 
   function applyFilter(query: string) {
     setNameQuery(query);
@@ -827,31 +946,42 @@ export default function SkillsPage({
     }
   }
 
-  async function installSelected(slotPath?: string, agentId?: string) {
-    const path = slotPath ?? selectedSkill?.slotPath ?? selectedSlot?.path;
-    const aid = agentId ?? selectedAgent?.id;
-    if (!selectedSkill || !path || !beginBusy()) {
+  async function installSkillAt(
+    skillName: string,
+    slotPath: string,
+    agentId?: string,
+  ) {
+    if (!beginBusy(`正在安装「${skillName}」…`)) {
       return;
     }
     try {
       await invoke("install_skill", {
-        slotPath: path,
-        skillName: selectedSkill.skill.name,
+        slotPath,
+        skillName,
       });
       const result = await refresh(nameQuery);
       if (view === "library") {
         const rows = buildLibraryRows(result);
-        const row = rows.find((r) => r.name === selectedSkill.skill.name) ?? null;
+        const row = rows.find((r) => r.name === skillName) ?? null;
         if (row) {
           openLibrarySkill(row);
         }
-      } else if (aid) {
-        const refreshed = findSkill(result, aid, path, selectedSkill.skill.name);
+      } else if (agentId ?? selectedAgent?.id) {
+        const refreshed = findSkill(
+          result,
+          agentId ?? selectedAgent?.id ?? "",
+          slotPath,
+          skillName,
+        );
         if (refreshed) {
           setSelectedSkill(refreshed);
         }
       }
-      onError(null);
+      setPendingReveal({
+        path: skillFolderPath(slotPath, skillName),
+        lead: "可以打开刚才安装的技能目录。",
+      });
+      onError(`已把「${skillName}」安装到当前目录`, "info");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -859,9 +989,48 @@ export default function SkillsPage({
     }
   }
 
+  async function installSelected(slotPath?: string, agentId?: string) {
+    const target = selectedSkill
+      ? skillInstallTarget(
+          {
+            name: selectedSkill.skill.name,
+            slotPath: slotPath ?? selectedSkill.slotPath,
+          },
+          selectedSlot?.path ?? null,
+        )
+      : null;
+    if (!target) {
+      return;
+    }
+    await installSkillAt(target.skillName, target.slotPath, agentId);
+  }
+
+  async function installClickedSkill(skill: SkillEntry) {
+    const target = installTargetForClickedRow(
+      skill,
+      selectedSkill
+        ? { name: selectedSkill.skill.name, slotPath: selectedSkill.slotPath }
+        : null,
+      selectedSlot?.path ?? pathFor(skill.name),
+    );
+    if (!target) {
+      onError("没有可安装的目录");
+      return;
+    }
+    openSkill(skill, "notInstalled");
+    await installSkillAt(target.skillName, target.slotPath, selectedAgent?.id);
+  }
+
   async function overwriteSelected() {
     const slotPath = selectedSkill?.slotPath ?? null;
-    if (!selectedSkill || !slotPath || !beginBusy()) {
+    if (!selectedSkill || !slotPath) {
+      return;
+    }
+    if (pendingSingleSync !== "overwrite") {
+      setPendingSingleSync("overwrite");
+      return;
+    }
+    if (!beginBusy()) {
       return;
     }
     try {
@@ -879,7 +1048,7 @@ export default function SkillsPage({
       if (refreshed) {
         setSelectedSkill(refreshed);
       }
-      onError(null);
+      setPendingSingleSync(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -889,7 +1058,14 @@ export default function SkillsPage({
 
   async function adoptSelected() {
     const slotPath = selectedSkill?.slotPath ?? null;
-    if (!selectedSkill || !slotPath || !beginBusy()) {
+    if (!selectedSkill || !slotPath) {
+      return;
+    }
+    if (pendingSingleSync !== "adopt") {
+      setPendingSingleSync("adopt");
+      return;
+    }
+    if (!beginBusy()) {
       return;
     }
     try {
@@ -907,7 +1083,7 @@ export default function SkillsPage({
       if (refreshed) {
         setSelectedSkill(refreshed);
       }
-      onError(null);
+      setPendingSingleSync(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -946,39 +1122,26 @@ export default function SkillsPage({
     for (const group of listed.groups) {
       for (const skill of group.skills) {
         if (
-          !matchesNameQuery(skill.name, skill.description ?? "", nameQuery)
+          !agentSkillVisible(
+            skill,
+            group.source,
+            nameQuery,
+            statusFilter,
+            scopeFilter,
+            agentDuplicateMarks,
+          )
         ) {
           continue;
         }
-        const ignored = Boolean(skill.ignored);
-        if (statusFilter === "ignored") {
-          if (ignored) {
-            names.add(skill.name);
-          }
-        } else if (statusFilter === "all") {
-          names.add(skill.name);
-        } else if (statusFilter === "duplicate") {
-          if (
-            group.source !== "notInstalled" &&
-            agentDuplicateMarks.has(skill.name)
-          ) {
-            names.add(skill.name);
-          }
-        } else if (statusFilter === "localOnly") {
-          if (group.source === "localOnly" && !ignored) {
-            names.add(skill.name);
-          }
-        } else if (group.source === statusFilter) {
-          names.add(skill.name);
-        }
+        names.add(skillRowKey(skill.name, skill.slotPath));
       }
     }
     return names;
-  }, [agentDuplicateMarks, listed, statusFilter, nameQuery]);
+  }, [agentDuplicateMarks, listed, statusFilter, scopeFilter, nameQuery]);
 
-  const checkedNames = Object.entries(checkedSkills)
-    .filter(([name, checked]) => checked && filteredVisibleNames.has(name))
-    .map(([name]) => name);
+  const checkedKeys = Object.entries(checkedSkills)
+    .filter(([key, checked]) => checked && filteredVisibleNames.has(key))
+    .map(([key]) => key);
 
   function toggleChecked(name: string, checked: boolean) {
     setCheckedSkills((prev) => ({ ...prev, [name]: checked }));
@@ -1022,7 +1185,7 @@ export default function SkillsPage({
     try {
       const preview = await invoke<DeleteSkillsPreview>("preview_delete_slot_skills", {
         slotPath,
-        skillNames,
+        skillNames: namesFromKeys(skillNames),
       });
       setPendingDelete({
         skillNames,
@@ -1050,8 +1213,8 @@ export default function SkillsPage({
       endBusy();
       return;
     }
-    const singleName =
-      pendingDelete.skillNames.length === 1 ? pendingDelete.skillNames[0] : null;
+    const deleteNames = namesFromKeys(pendingDelete.skillNames);
+    const singleName = deleteNames.length === 1 ? deleteNames[0] : null;
     const alsoDeleteLibrary =
       pendingDelete.alsoDeleteLibrary &&
       singleName !== null &&
@@ -1059,7 +1222,7 @@ export default function SkillsPage({
     try {
       await invoke("delete_slot_skills", {
         slotPath,
-        skillNames: pendingDelete.skillNames,
+        skillNames: deleteNames,
         alsoDeleteLibrary,
       });
       setPendingDelete(null);
@@ -1067,7 +1230,11 @@ export default function SkillsPage({
       setSelectedSkill(null);
       await refresh(nameQuery);
       await refreshDuplicates();
-      onError(null);
+      setPendingReveal({
+        path: slotPath,
+        lead: "可以打开刚才改动的技能目录。",
+      });
+      onError("已从这台电脑上的目录删除", "info");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1119,7 +1286,12 @@ export default function SkillsPage({
   }
 
   async function openCopyDiffFile(relativePath: string) {
-    const sourceSlot = copyDiffSkill ? pathFor(copyDiffSkill) : null;
+    const sourceSlot = copyDiffSkill
+      ? (pendingTransfer?.skillNames
+          .map((key) => parseSkillRowKey(key))
+          .find((item) => item.name === copyDiffSkill)?.slotPath ??
+        pathFor(copyDiffSkill))
+      : null;
     if (!pendingTransfer || !copyDiffSkill || !sourceSlot) {
       return;
     }
@@ -1164,7 +1336,7 @@ export default function SkillsPage({
         const target = targets[i];
         const result = await invoke<CopySkillsResult>("copy_skills", {
           sourceSlot,
-          skillNames,
+          skillNames: namesFromKeys(skillNames),
           targetSlot: target.slotPath,
         });
         if (result.needsConfirm.length > 0) {
@@ -1189,7 +1361,7 @@ export default function SkillsPage({
       if (mode === "migrate") {
         await invoke("delete_slot_skills", {
           slotPath: sourceSlot,
-          skillNames,
+          skillNames: namesFromKeys(skillNames),
           alsoDeleteLibrary: false,
         });
       }
@@ -1217,7 +1389,7 @@ export default function SkillsPage({
     try {
       const overwriteNames =
         pendingTransfer.mode === "migrate"
-          ? pendingTransfer.skillNames
+          ? namesFromKeys(pendingTransfer.skillNames)
           : pendingTransfer.needsConfirm;
       await invoke("copy_skills_overwrite", {
         sourceSlot,
@@ -1230,7 +1402,7 @@ export default function SkillsPage({
         const target = remaining[i];
         const result = await invoke<CopySkillsResult>("copy_skills", {
           sourceSlot,
-          skillNames: pendingTransfer.skillNames,
+          skillNames: namesFromKeys(pendingTransfer.skillNames),
           targetSlot: target.slotPath,
         });
         if (result.needsConfirm.length > 0) {
@@ -1253,7 +1425,7 @@ export default function SkillsPage({
       if (pendingTransfer.mode === "migrate") {
         await invoke("delete_slot_skills", {
           slotPath: sourceSlot,
-          skillNames: pendingTransfer.skillNames,
+          skillNames: namesFromKeys(pendingTransfer.skillNames),
           alsoDeleteLibrary: false,
         });
       }
@@ -1298,7 +1470,7 @@ export default function SkillsPage({
     }
     try {
       const agents = page?.agents ?? [];
-      let installed = 0;
+      const installed: { skillName: string; slotPath: string }[] = [];
       for (const skillName of skillNames) {
         const applicable = writableNotInstalledSlots(agents, skillName)
           .map((candidate) => candidate.slotPath)
@@ -1310,9 +1482,11 @@ export default function SkillsPage({
           skillName,
           slotPaths: applicable,
         });
-        installed += 1;
+        for (const slotPath of applicable) {
+          installed.push({ skillName, slotPath });
+        }
       }
-      if (installed === 0) {
+      if (installed.length === 0) {
         throw new Error("这些 skill 在所选 Agent 里都已经装过，或不适用");
       }
       setPendingLibraryInstallNames(null);
@@ -1330,6 +1504,7 @@ export default function SkillsPage({
           openLibrarySkill(next);
         }
       }
+      setPendingReveal(libraryInstallReveal(installed));
       onError(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -1356,18 +1531,25 @@ export default function SkillsPage({
     setView({ agentId: hit.agent.id, slotPath: hit.slotPath });
   }
 
-  function sourceOfChecked(name: string): string | null {
+  function sourceOfChecked(key: string): string | null {
+    const parsed = parseSkillRowKey(key);
     for (const group of listed.groups) {
-      if (group.skills.some((s) => s.name === name)) {
+      if (
+        group.skills.some(
+          (s) =>
+            s.name === parsed.name &&
+            (!parsed.slotPath || !s.slotPath || s.slotPath === parsed.slotPath),
+        )
+      ) {
         return group.source;
       }
     }
     return null;
   }
 
-  const checkedUpgradable = checkedNames.filter(
-    (name) => sourceOfChecked(name) === "upgradable",
-  );
+  const checkedUpgradable = checkedKeys
+    .filter((key) => sourceOfChecked(key) === "upgradable")
+    .map((key) => parseSkillRowKey(key).name);
   const slotUpgradableNames = useMemo(() => {
     const names: string[] = [];
     for (const group of listed.groups) {
@@ -1386,26 +1568,35 @@ export default function SkillsPage({
     [selectedLockRepair?.skillNames],
   );
   const canRepairLock = missingLockNames.size > 0;
-  const checkedDuplicates = checkedNames.filter((name) =>
-    agentDuplicateMarks.has(name),
-  );
-  const checkedLocalOnly = checkedNames.filter((name) => {
-    if (sourceOfChecked(name) !== "localOnly") {
+  const checkedDuplicates = [
+    ...new Set(
+      checkedKeys
+        .map((key) => parseSkillRowKey(key).name)
+        .filter((name) => agentDuplicateMarks.has(name)),
+    ),
+  ];
+  const checkedLocalOnly = checkedKeys.filter((key) => {
+    if (sourceOfChecked(key) !== "localOnly") {
       return false;
     }
+    const parsed = parseSkillRowKey(key);
     for (const group of listed.groups) {
-      const skill = group.skills.find((item) => item.name === name);
+      const skill = group.skills.find(
+        (item) =>
+          item.name === parsed.name &&
+          (!parsed.slotPath || item.slotPath === parsed.slotPath),
+      );
       if (skill) {
         return !skill.ignored;
       }
     }
     return false;
   });
-  const checkedModified = checkedNames.filter(
-    (name) => sourceOfChecked(name) === "modified",
+  const checkedModified = checkedKeys.filter(
+    (key) => sourceOfChecked(key) === "modified",
   );
   const allCheckedModified =
-    checkedNames.length > 0 && checkedModified.length === checkedNames.length;
+    checkedKeys.length > 0 && checkedModified.length === checkedKeys.length;
 
   function openImportNames(skillNames: string[]) {
     if (skillNames.length === 0) {
@@ -1479,12 +1670,14 @@ export default function SkillsPage({
 
   async function confirmImportBatch(agentIds: string[], machines: string[]) {
     const slotPath = pendingImportNames ? sharedSlotPath(pendingImportNames) : null;
-    if (
-      !slotPath ||
-      !pendingImportNames ||
-      pendingImportNames.length === 0 ||
-      !beginBusy(`正在收入库（${pendingImportNames.length} 个）…`)
-    ) {
+    if (!pendingImportNames || pendingImportNames.length === 0) {
+      return;
+    }
+    if (!slotPath) {
+      onError("没有可收入库的目录");
+      return;
+    }
+    if (!beginBusy(`正在收入库（${pendingImportNames.length} 个）…`)) {
       return;
     }
     if (agentIds.length === 0) {
@@ -1495,7 +1688,7 @@ export default function SkillsPage({
     try {
       await invoke("import_skills", {
         slotPath,
-        skillNames: pendingImportNames,
+        skillNames: namesFromKeys(pendingImportNames),
         agentIds,
         machines,
       });
@@ -1560,7 +1753,13 @@ export default function SkillsPage({
         skillNames: names,
         keepChoices,
       });
-      setPendingDedupe({ skillNames: names, groups, keepBySkill, preview });
+      setPendingDedupe({
+        skillNames: names,
+        groups,
+        keepBySkill,
+        preview,
+        skippedCount: targets.filter((name) => !names.includes(name)).length,
+      });
       setPendingDelete(null);
       setPendingTransfer(null);
       setPendingLockRepair(null);
@@ -1862,33 +2061,68 @@ export default function SkillsPage({
   const fillCount = inboxItems.find((item) => item.id === "notInstalled")?.count ?? 0;
 
   function openInbox(id: StatusFilter) {
-    const next = statusFilter === id ? "all" : id;
-    if (next === "all") {
-      setStatusFilter("all");
+    setCrossInbox(id);
+  }
+
+  async function openLibraryDir() {
+    if (!libraryPath) {
+      onError("还没有库路径");
       return;
     }
-    const inLibrary = libraryRows.some((row) => row.summarySource === id);
-    if (inLibrary) {
-      if (view !== "library") {
-        inboxFilterRef.current = next;
-        setView("library");
-        return;
-      }
-      setStatusFilter(next);
+    try {
+      await invoke("reveal_path", { path: libraryPath });
+    } catch (e) {
+      onError(formatInvokeError(e));
+    }
+  }
+
+  async function importSkillFolder() {
+    const path = await pickDirectory("选择要收入库的 skill 文件夹");
+    if (!path || !beginBusy("正在收入库…")) {
       return;
     }
-    const hit = agentSlotWithSource(page, id);
-    if (
-      hit &&
-      (view === "library" ||
-        view.agentId !== hit.agent.id ||
-        view.slotPath !== hit.slotPath)
-    ) {
-      inboxFilterRef.current = next;
-      selectAgent(hit.agent, hit.slotPath);
+    try {
+      const name = await invoke<string>("import_skill_folder", { sourceDir: path });
+      await refresh(nameQuery);
+      onError(`已把「${name}」保存到技能库`, "info");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function importSkillZip() {
+    const path = await pickSkillZipFile("选择 skill zip");
+    if (!path || !beginBusy("正在导入 zip…")) {
       return;
     }
-    setStatusFilter(next);
+    try {
+      const name = await invoke<string>("import_skill_zip", { zipPath: path });
+      await refresh(nameQuery);
+      onError(`已把「${name}」保存到技能库`, "info");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function confirmCreateBlank() {
+    const name = (pendingCreateName ?? "").trim();
+    if (!name || !beginBusy("正在新建…")) {
+      return;
+    }
+    try {
+      await invoke("create_blank_skill", { skillName: name });
+      setPendingCreateName(null);
+      await refresh(nameQuery);
+      onError(`已在技能库新建「${name}」`, "info");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy();
+    }
   }
 
   async function fillThisMachine() {
@@ -1913,34 +2147,45 @@ export default function SkillsPage({
       onError("没有可以安装的 Agent");
       return;
     }
+    setPendingFill(skillNames);
+  }
+
+  async function confirmFillThisMachine(targets: FillTarget[]) {
+    if (targets.length === 0) {
+      return;
+    }
+    const bySkill = new Map<string, string[]>();
+    for (const target of targets) {
+      const list = bySkill.get(target.skillName) ?? [];
+      list.push(target.slotPath);
+      bySkill.set(target.skillName, list);
+    }
     const busyLabel =
-      skillNames.length === 1
-        ? `正在安装「${skillNames[0]}」…`
-        : `正在补齐 ${skillNames.length} 个 skill…`;
+      bySkill.size === 1
+        ? `正在安装「${[...bySkill.keys()][0]}」…`
+        : `正在补齐 ${bySkill.size} 个 skill…`;
     if (!beginBusy(busyLabel)) {
       return;
     }
     try {
-      let installed = 0;
-      for (const skillName of skillNames) {
-        const applicable = writableNotInstalledSlots(agents, skillName).map(
-          (candidate) => candidate.slotPath,
-        );
-        if (applicable.length === 0) {
-          continue;
-        }
+      for (const [skillName, slotPaths] of bySkill) {
         await invoke("install_skill_to_slots", {
           skillName,
-          slotPaths: applicable,
+          slotPaths,
         });
-        installed += 1;
       }
-      if (installed === 0) {
-        throw new Error("这些 skill 在所选 Agent 里都已经装过，或不适用");
-      }
+      setPendingFill(null);
       setCheckedSkills({});
       await refresh(nameQuery);
-      onError(null);
+      setPendingReveal(
+        libraryInstallReveal(
+          targets.map((target) => ({
+            skillName: target.skillName,
+            slotPath: target.slotPath,
+          })),
+        ),
+      );
+      onError("已安装到勾选的 Agent", "info");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1971,10 +2216,12 @@ export default function SkillsPage({
     if (!pendingBatchSync || !beginBusy(pendingBatchSync === "overwrite" ? "正在用库覆盖…" : "正在写回库…")) {
       return;
     }
-    const names = checkedNames.filter((name) => sourceOfChecked(name) === "modified");
+    const keys = checkedModified;
     try {
-      for (const name of names) {
-        const slotPath = pathFor(name);
+      for (const key of keys) {
+        const parsed = parseSkillRowKey(key);
+        const slotPath = parsed.slotPath ?? pathFor(parsed.name);
+        const name = parsed.name;
         if (!slotPath) {
           continue;
         }
@@ -2014,7 +2261,11 @@ export default function SkillsPage({
       pendingLibraryDelete ||
       pendingDedupe ||
       pendingUpgradeAdopt ||
-      pendingLockRepair,
+      pendingLockRepair ||
+      pendingFill ||
+      pendingSingleSync ||
+      pendingReveal ||
+      pendingCreateName !== null,
   );
 
   useEscape(dialogOpen && !busy, () => {
@@ -2033,8 +2284,13 @@ export default function SkillsPage({
     setPendingLockRepair(null);
     setLockRepairBusyMode(null);
     setCopyDiffSkill(null);
+    setPendingSingleSync(null);
+    setPendingFill(null);
+    setPendingReveal(null);
+    setPendingCreateName(null);
   });
   useEscape(drawerOpen && !dialogOpen, closeDrawer);
+  useDrawerDismiss(drawerOpen && !dialogOpen && !crossInbox, closeDrawer);
 
   const selectedLibraryRow =
     view === "library" && selectedSkill
@@ -2045,9 +2301,14 @@ export default function SkillsPage({
     writableNotInstalledSlots(page?.agents ?? [], selectedLibraryRow.name).length > 0;
 
   useListKeys({
-    enabled: !dialogOpen,
+    enabled: active && !dialogOpen && !crossInbox,
     names: [],
-    selectedName: selectedSkill?.skill.name ?? null,
+    selectedName:
+      view === "library"
+        ? (selectedSkill?.skill.name ?? null)
+        : selectedSkill
+          ? skillRowKey(selectedSkill.skill.name, selectedSkill.slotPath)
+          : null,
     onSelect: (name) => {
       if (view === "library") {
         const row = libraryRows.find((item) => item.name === name);
@@ -2056,8 +2317,13 @@ export default function SkillsPage({
         }
         return;
       }
+      const parsed = parseSkillRowKey(name);
       for (const group of listed.groups) {
-        const skill = group.skills.find((item) => item.name === name);
+        const skill = group.skills.find(
+          (item) =>
+            item.name === parsed.name &&
+            (!parsed.slotPath || item.slotPath === parsed.slotPath),
+        );
         if (skill) {
           openSkill(skill, group.source);
           return;
@@ -2072,8 +2338,13 @@ export default function SkillsPage({
         }
         return;
       }
+      const parsed = parseSkillRowKey(name);
       for (const group of listed.groups) {
-        const skill = group.skills.find((item) => item.name === name);
+        const skill = group.skills.find(
+          (item) =>
+            item.name === parsed.name &&
+            (!parsed.slotPath || item.slotPath === parsed.slotPath),
+        );
         if (skill) {
           openSkill(skill, group.source);
           return;
@@ -2082,21 +2353,21 @@ export default function SkillsPage({
     },
     onSelectAll: () => {
       if (view === "library") {
-        toggleAllChecked(
-          libraryRows.map((row) => row.name),
-          true,
-        );
+        const names = libraryRows
+          .filter((row) =>
+            libraryRowVisible(
+              row,
+              nameQuery,
+              statusFilter,
+              scopeFilter,
+              libraryDuplicateMarks,
+            ),
+          )
+          .map((row) => row.name);
+        toggleAllChecked(names, true);
         return;
       }
-      const names: string[] = [];
-      for (const group of listed.groups) {
-        for (const skill of group.skills) {
-          if (group.source !== "notInstalled") {
-            names.push(skill.name);
-          }
-        }
-      }
-      toggleAllChecked(names, true);
+      toggleAllChecked([...filteredVisibleNames], true);
     },
   });
 
@@ -2109,21 +2380,85 @@ export default function SkillsPage({
     ) : null}
     <InboxBar
       items={inboxItems}
-      active={statusFilter}
+      active={crossInbox ?? statusFilter}
       fillCount={fillCount}
       busy={busy}
-      onPick={openInbox}
+      onPick={(id) => openInbox(id as StatusFilter)}
       onFill={() => void fillThisMachine()}
+      inboxOpen={crossInbox !== null}
+      onOpenInbox={() => {
+        if (crossInbox) {
+          setCrossInbox(null);
+          return;
+        }
+        closeDrawer();
+        setCrossInbox("all" as StatusFilter);
+      }}
     />
     <div
       className={[
         "skills-page",
-        drawerOpen ? "with-detail" : "",
+        drawerOpen && !crossInbox ? "with-detail" : "",
+        drawerEntered ? "drawer-entered" : "",
+        drawerExiting ? "drawer-exiting" : "",
+        drawerOpen && diffPreview && !crossInbox ? "with-compare" : "",
         sidebarOpen ? "sidebar-open" : "",
+        crossInbox ? "inbox-open" : "",
       ]
         .filter(Boolean)
         .join(" ")}
     >
+      {crossInbox ? (
+        <div className="cross-inbox-panel">
+          <div className="cross-inbox-head">
+            <h2>这台电脑的待办</h2>
+            <button type="button" className="btn secondary compact" onClick={() => setCrossInbox(null)}>
+              返回列表
+            </button>
+          </div>
+          <CrossInbox
+            rows={collectSkillInboxRows(page, crossInbox)}
+            busy={busy}
+            onOpen={(row) => {
+              const agent = page?.agents.find((item) => item.id === row.agentId);
+              if (agent) {
+                pendingOpenRef.current = {
+                  agentId: row.agentId,
+                  slotPath: row.slotPath,
+                  name: row.name,
+                };
+                selectAgent(agent, row.slotPath);
+              }
+              setCrossInbox(null);
+            }}
+            onPrimary={(row) => {
+              const agent = page?.agents.find((item) => item.id === row.agentId);
+              if (!agent) {
+                return;
+              }
+              pendingOpenRef.current = {
+                agentId: row.agentId,
+                slotPath: row.slotPath,
+                name: row.name,
+                showDiff: row.source === "modified",
+              };
+              pendingInboxActionRef.current = {
+                source: row.source,
+                name: row.name,
+                slotPath: row.slotPath,
+                agentId: row.agentId,
+              };
+              selectAgent(agent, row.slotPath);
+              setCrossInbox(null);
+              if (row.source === "notInstalled") {
+                pendingInboxActionRef.current = null;
+                void installSkillAt(row.name, row.slotPath, row.agentId);
+              }
+            }}
+          />
+        </div>
+      ) : (
+      <>
       <SkillSidebar
         page={page}
         view={view}
@@ -2131,10 +2466,12 @@ export default function SkillsPage({
         libraryNotInstalled={
           libraryRows.filter((row) => row.summarySource === "notInstalled").length
         }
+        loading={page === null}
         busy={busy}
         onSelectLibrary={() => setView("library")}
         onSelectAgent={selectAgent}
         onRegisterOffer={(offer) => void registerOffer(offer)}
+        onAddAgent={() => onOpenSettings?.()}
       />
 
       {view === "library" ? (
@@ -2144,7 +2481,7 @@ export default function SkillsPage({
           rows={libraryRows}
           agents={page?.agents ?? []}
           selectedName={selectedSkill?.skill.name ?? null}
-          onOpen={openLibrarySkill}
+          onOpen={toggleLibrarySkill}
           busy={busy}
           checkedSkills={checkedSkills}
           onToggleChecked={toggleChecked}
@@ -2163,6 +2500,11 @@ export default function SkillsPage({
             onError(null);
           }}
           onDiffRow={openLibraryDiff}
+          onCheckAllUpdates={() => void runCheckUpdates()}
+          onCreateBlank={() => setPendingCreateName("")}
+          onImportFolder={() => void importSkillFolder()}
+          onImportZip={() => void importSkillZip()}
+          onOpenLibrary={() => void openLibraryDir()}
           onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
@@ -2176,6 +2518,15 @@ export default function SkillsPage({
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateMarks={libraryDuplicateMarks}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          loading={page === null}
+          registeredCount={page?.agents.length ?? 0}
+          onEmptyAction={() => {
+            if ((page?.agents.length ?? 0) === 0) {
+              onOpenSettings?.();
+              return;
+            }
+            setPendingCreateName("");
+          }}
         />
       ) : (
         <SkillListPane
@@ -2193,7 +2544,14 @@ export default function SkillsPage({
           checkedSkills={checkedSkills}
           onToggleChecked={toggleChecked}
           onToggleAllChecked={toggleAllChecked}
-          onOpenSkill={openSkill}
+          onOpenSkill={toggleSkill}
+          onInstallSkill={(skill) => {
+            void installClickedSkill(skill);
+          }}
+          onDiffSkill={(skill, source) => {
+            openSkill(skill, source);
+            setDiffPreview(true);
+          }}
           busy={busy}
           canTransfer={otherTargets.length > 0}
           canImport={checkedLocalOnly.length > 0}
@@ -2205,7 +2563,7 @@ export default function SkillsPage({
           onDeleteNames={(names) => void beginDelete(names)}
           onIgnoreNames={(names) => void setSkillsIgnored(names, true)}
           onUnignoreNames={(names) => void setSkillsIgnored(names, false)}
-          onOpenDirectory={(name) => void revealSkillDirectory(name)}
+          onOpenDirectory={(name, slotPath) => void revealSkillDirectory(name, slotPath)}
           canOverwrite={allCheckedModified}
           canAdopt={allCheckedModified}
           onOverwrite={() => setPendingBatchSync("overwrite")}
@@ -2221,6 +2579,8 @@ export default function SkillsPage({
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateMarks={agentDuplicateMarks}
+          loading={page === null}
+          registeredCount={page?.agents.length ?? 0}
           onDedupe={(names) => void beginDedupe(names)}
           onCheckAllUpdates={() => void runCheckUpdates()}
           canRepairLock={canRepairLock}
@@ -2241,22 +2601,109 @@ export default function SkillsPage({
           }
         />
       )}
+      </>
+      )}
+
+      {pendingFill ? (
+        <FillMachineDialog
+          skillNames={pendingFill}
+          agents={page?.agents ?? []}
+          libraryRows={libraryRows}
+          machineName={machineName}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) {
+              setPendingFill(null);
+            }
+          }}
+          onConfirm={(targets) => void confirmFillThisMachine(targets)}
+        />
+      ) : null}
+
+      {pendingSingleSync ? (
+        <ConfirmActionDialog
+          titleId="skill-single-sync-title"
+          title={
+            pendingSingleSync === "overwrite"
+              ? "用技能库的版本替换这台电脑上的副本"
+              : "用这台电脑上的副本替换技能库"
+          }
+          lead={
+            pendingSingleSync === "overwrite"
+              ? `将改写「${selectedSkill?.skill.name ?? ""}」在这个 Agent 上的文件。`
+              : `将改写技能库里「${selectedSkill?.skill.name ?? ""}」的正文。`
+          }
+          stays={
+            pendingSingleSync === "overwrite"
+              ? "技能库里的正文保持不变。"
+              : "这个 Agent 上的文件保持不变。"
+          }
+          busy={busy}
+          confirmLabel={pendingSingleSync === "overwrite" ? "替换这台电脑上的副本" : "写回技能库"}
+          onCancel={() => {
+            if (!busy) {
+              setPendingSingleSync(null);
+            }
+          }}
+          onConfirm={() =>
+            pendingSingleSync === "overwrite"
+              ? void overwriteSelected()
+              : void adoptSelected()
+          }
+        />
+      ) : null}
+
+      {pendingCreateName !== null ? (
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-skill-title">
+            <h3 id="create-skill-title" className="modal-title">
+              新建 skill
+            </h3>
+            <p className="modal-lead">会在技能库里新建一份 SKILL.md，不会安装到 Agent。</p>
+            <label className="webdav-field">
+              <span>名称</span>
+              <input
+                value={pendingCreateName}
+                onChange={(event) => setPendingCreateName(event.target.value)}
+                autoFocus
+              />
+            </label>
+            <div className="modal-actions">
+              <button type="button" className="btn secondary" onClick={() => setPendingCreateName(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={busy || !pendingCreateName.trim()}
+                onClick={() => void confirmCreateBlank()}
+              >
+                新建
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {pendingBatchSync ? (
         <BatchSyncDialog
           titleId="skill-batch-sync-title"
           title={
             pendingBatchSync === "overwrite"
-              ? `用库覆盖 · ${checkedModified.length} 个`
-              : `写回库 · ${checkedModified.length} 个`
+              ? `用技能库的版本替换这台电脑上的副本 · ${checkedModified.length} 个`
+              : `写回技能库 · ${checkedModified.length} 个`
           }
           lead={
             pendingBatchSync === "overwrite"
-              ? "覆盖会改这个 Agent 里的文件，库不动。"
-              : "写回库会改库里的正文，这个 Agent 不动。"
+              ? "将改写这个 Agent 上的文件，技能库里的正文保持不变。"
+              : "将改写技能库里的正文，这个 Agent 上的文件保持不变。"
           }
           busy={busy}
-          confirmLabel={pendingBatchSync === "overwrite" ? "用库覆盖" : "写回库"}
+          confirmLabel={
+            pendingBatchSync === "overwrite"
+              ? "替换这台电脑上的副本"
+              : "写回技能库"
+          }
           onCancel={() => {
             if (!busy) {
               setPendingBatchSync(null);
@@ -2268,7 +2715,7 @@ export default function SkillsPage({
 
       {pendingImportNames ? (
         <ImportBatchDialog
-          skillNames={pendingImportNames}
+          skillNames={namesFromKeys(pendingImportNames)}
           agents={page?.agents ?? []}
           defaultAgentId={selectedAgent?.id ?? null}
           machineName={machineName}
@@ -2345,7 +2792,7 @@ export default function SkillsPage({
       {pendingTargetPick ? (
         <TransferTargetDialog
           mode={pendingTargetPick.mode}
-          skillNames={pendingTargetPick.skillNames}
+          skillNames={namesFromKeys(pendingTargetPick.skillNames)}
           targets={otherTargets}
           busy={busy}
           onCancel={() => {
@@ -2365,7 +2812,10 @@ export default function SkillsPage({
 
       {pendingDelete ? (
         <DeleteConfirmDialog
-          pendingDelete={pendingDelete}
+          pendingDelete={{
+            ...pendingDelete,
+            skillNames: namesFromKeys(pendingDelete.skillNames),
+          }}
           busy={busy}
           onConfirm={() => void confirmDelete()}
           onCancel={() => {
@@ -2461,7 +2911,7 @@ export default function SkillsPage({
         />
       ) : null}
 
-      {drawerOpen ? (
+      {drawerOpen && !crossInbox ? (
         <button
           type="button"
           className="inspector-overlay-scrim"
@@ -2469,7 +2919,7 @@ export default function SkillsPage({
           onClick={closeDrawer}
         />
       ) : null}
-      {drawerOpen && selectedSkill ? (
+      {drawerOpen && selectedSkill && !crossInbox ? (
         <aside
           className="skills-detail-column"
           role="complementary"
@@ -2512,9 +2962,16 @@ export default function SkillsPage({
                     type="button"
                     className="btn primary compact"
                     disabled={busy}
-                    onClick={() => openImportNames([selectedSkill.skill.name])}
+                    onClick={() =>
+                      openImportNames([
+                        skillRowKey(
+                          selectedSkill.skill.name,
+                          selectedSkill.slotPath,
+                        ),
+                      ])
+                    }
                   >
-                    收入库
+                    保存到技能库
                   </button>
                 ) : null}
                 {view !== "library" && selectedSkill.source === "modified" ? (
@@ -2525,7 +2982,7 @@ export default function SkillsPage({
                     title={`用库里的正文覆盖${detailContextLabel}，库不动`}
                     onClick={() => void overwriteSelected()}
                   >
-                    用库覆盖
+                    用技能库替换
                   </button>
                 ) : null}
                 {view !== "library" && selectedSkill.source === "upgradable" ? (
@@ -2544,7 +3001,7 @@ export default function SkillsPage({
                       [
                         {
                           id: "adopt",
-                          label: "写回库",
+                          label: "写回技能库",
                           onSelect: () => void adoptSelected(),
                           disabled: busy,
                         },
@@ -2592,8 +3049,29 @@ export default function SkillsPage({
                 ? libraryDuplicateMarks.get(selectedSkill.skill.name)
                 : agentDuplicateMarks.get(selectedSkill.skill.name)
             }
+            showDiff={diffPreview}
+            onToggleDiff={() => setDiffPreview((value) => !value)}
           />
         </aside>
+      ) : null}
+
+      {pendingReveal ? (
+        <ConfirmActionDialog
+          titleId="skill-reveal-title"
+          title="已改目录"
+          lead={pendingReveal.lead}
+          stays="文件已经写入磁盘。"
+          busy={busy}
+          confirmLabel="打开目录"
+          onCancel={() => setPendingReveal(null)}
+          onConfirm={() => {
+            const path = pendingReveal.path;
+            setPendingReveal(null);
+            void invoke("reveal_path", { path }).catch((e) =>
+              onError(formatInvokeError(e)),
+            );
+          }}
+        />
       ) : null}
     </div>
     </>

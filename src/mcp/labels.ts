@@ -13,6 +13,9 @@ export function sourceLabel(source: string): string {
   if (source === "modified") {
     return "有改动";
   }
+  if (source === "libraryOnly") {
+    return "仅在库中";
+  }
   return source;
 }
 

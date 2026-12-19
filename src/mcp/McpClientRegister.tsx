@@ -62,6 +62,12 @@ export default function McpClientRegister({ page, onRegistered, onError }: Props
   }
 
   async function unregister(clientId: string) {
+    const ok = window.confirm(
+      "只停止管理，不删磁盘上的 skill / 配置。确定注销这个客户端？",
+    );
+    if (!ok) {
+      return;
+    }
     await withBusy(async () => {
       try {
         await invoke("unregister_mcp_client", { clientId });

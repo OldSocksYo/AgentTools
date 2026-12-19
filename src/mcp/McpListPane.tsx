@@ -2,6 +2,7 @@ import { useMemo, useState, type RefObject } from "react";
 import NameSearch from "../ui/NameSearch";
 import PathReveal from "../ui/PathReveal";
 import { matchesNameQuery } from "../ui/nameQuery";
+import { listEmptyCopy, listEmptyKind } from "../ui/listEmpty";
 import RowMoreMenu, {
   RowContextMenu,
   type RowMenuItem,
@@ -28,6 +29,7 @@ type LibraryProps = {
   onToggleChecked: (name: string, checked: boolean) => void;
   onToggleAllChecked: (names: string[], checked: boolean) => void;
   onInstallRow: (row: McpLibraryRow) => void;
+  onInstallNames: (names: string[]) => void;
   onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: McpLibraryRow) => void;
   onDiffRow: (row: McpLibraryRow) => void;
@@ -41,6 +43,7 @@ type ClientProps = {
   checked: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onOpenEntry: (entry: McpEntry, source: string) => void;
+  onInstallEntry?: (entry: McpEntry) => void;
   busy: boolean;
   canTransfer: boolean;
   canImport: boolean;
@@ -68,6 +71,10 @@ type SharedProps = {
   onToggleSidebar?: () => void;
   machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
+  loading: boolean;
+  registeredCount: number;
+  onEmptyAction?: () => void;
+  onOpenLibrary?: () => void;
 };
 
 type Props = SharedProps & (LibraryProps | ClientProps);
@@ -146,6 +153,20 @@ export default function McpListPane(props: Props) {
     .filter(([name, on]) => on && visibleNameSet.has(name))
     .map(([name]) => name);
   const checkedCount = checkedNames.length;
+  const libraryInstallableNames =
+    props.mode === "library"
+      ? visibleLibraryRows
+          .filter((row) =>
+            props.clients.some(
+              (client) =>
+                row.clientStatuses[client.id] === "notInstalled" && client.writable,
+            ),
+          )
+          .map((row) => row.name)
+      : [];
+  const checkedLibraryInstallable = checkedNames.filter((name) =>
+    libraryInstallableNames.includes(name),
+  );
 
   const todoChips = useMemo(() => {
     const namedLibraryRows =
@@ -238,6 +259,16 @@ export default function McpListPane(props: Props) {
               placeholder="搜索 server 名"
               label="搜索 server 名"
             />
+            {props.mode === "library" && props.onOpenLibrary ? (
+              <button
+                type="button"
+                className="btn ghost compact"
+                disabled={props.busy}
+                onClick={props.onOpenLibrary}
+              >
+                打开库目录
+              </button>
+            ) : null}
           </div>
           {todoChips.length > 0 ? (
             <div className="todo-chip-row" aria-label="待办筛选">
@@ -270,16 +301,34 @@ export default function McpListPane(props: Props) {
 
       <div className="skills-list-scroll">
         {props.mode === "library" ? (
-          props.rows.length === 0 ? (
-            <p className="empty empty-hero">
-              库里还没有 MCP。
-              <span className="empty-sub">
-                先在设置登记客户端，再从客户端「收入库」。
-              </span>
-            </p>
-          ) : visibleLibraryRows.length === 0 ? (
-            <p className="empty">没有匹配的 MCP。试试清空搜索或换筛选。</p>
-          ) : (
+          (() => {
+            const emptyKind = listEmptyKind({
+              loading: props.loading,
+              itemCount: props.rows.length,
+              visibleCount: visibleLibraryRows.length,
+              registeredCount: props.registeredCount,
+              kind: "mcp-library",
+            });
+            const empty = listEmptyCopy(emptyKind, "mcp");
+            if (empty) {
+              return (
+                <div className="empty empty-hero">
+                  <p>{empty.title}</p>
+                  {empty.sub ? <span className="empty-sub">{empty.sub}</span> : null}
+                  {empty.action && props.onEmptyAction ? (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      onClick={props.onEmptyAction}
+                    >
+                      {empty.action}
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }
+            return (
+              <>
             <LibraryMcpList
               rows={visibleLibraryRows}
               clients={props.clients}
@@ -296,7 +345,11 @@ export default function McpListPane(props: Props) {
               onSetInstallScope={props.onSetInstallScope}
               onDiffRow={props.onDiffRow}
             />
-          )
+              </>
+            );
+          })()
+        ) : props.loading ? (
+          <p className="empty">读取中…</p>
         ) : !props.client ? (
           <p className="empty">在左侧选择客户端，或先到顶栏设置登记</p>
         ) : (
@@ -309,6 +362,7 @@ export default function McpListPane(props: Props) {
             checked={props.checked}
             onToggleChecked={props.onToggleChecked}
             onOpenEntry={props.onOpenEntry}
+            onInstallEntry={props.onInstallEntry}
             busy={props.busy}
             canTransfer={props.canTransfer}
             onToggleAllChecked={props.onToggleAllChecked}
@@ -329,6 +383,8 @@ export default function McpListPane(props: Props) {
         <McpBatchBar
           checkedCount={checkedCount}
           busy={props.busy}
+          canInstall={checkedLibraryInstallable.length > 0}
+          onInstall={() => props.onInstallNames(checkedLibraryInstallable)}
           canDeleteLibrary={checkedCount > 0}
           onDeleteLibrary={() => props.onDeleteNames(checkedNames)}
           selectAll={{
@@ -499,6 +555,7 @@ function LibraryMcpList({
                 <input
                   type="checkbox"
                   checked={Boolean(checked[row.name])}
+                  disabled={busy}
                   onChange={(event) =>
                     onToggleChecked(row.name, event.target.checked)
                   }
@@ -512,11 +569,50 @@ function LibraryMcpList({
                 <span className="skill-row-main">
                   <span className="skill-name">{row.name}</span>
                   <span className={`row-status tone-${statusChip.tone}`}>
+                    <span className="status-dot" aria-hidden />
                     {statusWord}
                   </span>
                 </span>
               </button>
               <div className="row-actions">
+                {canInstall ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy || Boolean(row.secretsMissing)}
+                    title={row.secretsMissing ? "先填写本机密钥才能安装" : undefined}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onInstallRow(row);
+                    }}
+                  >
+                    安装
+                  </button>
+                ) : canDiff ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onDiffRow(row);
+                    }}
+                  >
+                    查看差异
+                  </button>
+                ) : row.summarySource === "libraryOnly" ? (
+                  <button
+                    type="button"
+                    className="btn secondary compact"
+                    disabled={busy}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onExpectedRow(row);
+                    }}
+                  >
+                    设置安装目标
+                  </button>
+                ) : null}
                 <RowMoreMenu items={moreItems} disabled={busy} />
               </div>
             </li>
@@ -541,6 +637,7 @@ function ClientServerList({
   checked,
   onToggleChecked,
   onOpenEntry,
+  onInstallEntry,
   busy,
   canTransfer,
   onToggleAllChecked,
@@ -561,6 +658,7 @@ function ClientServerList({
   checked: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
   onOpenEntry: (entry: McpEntry, source: string) => void;
+  onInstallEntry?: (entry: McpEntry) => void;
   busy: boolean;
   canTransfer: boolean;
   onToggleAllChecked: (names: string[], checked: boolean) => void;
@@ -635,30 +733,14 @@ function ClientServerList({
             ? "缺密钥"
             : statusChip.label;
         const moreItems: RowMenuItem[] = [];
-        if (source === "notInstalled" && client.writable) {
-          moreItems.push({
-            id: "install",
-            label: "安装",
-            onSelect: () => onOpenEntry(entry, source),
-            disabled: busy,
-          });
-        }
-        if (source === "localOnly" && !entry.ignored) {
-          moreItems.push({
-            id: "import",
-            label: "收入库",
-            onSelect: () => onImportNames([entry.name]),
-            disabled: busy,
-          });
-        }
-        if (source === "modified") {
-          moreItems.push({
-            id: "diff",
-            label: "差异",
-            onSelect: () => onOpenEntry(entry, source),
-            disabled: busy,
-          });
-        }
+        const primaryLabel =
+          source === "notInstalled" && client.writable
+            ? "安装"
+            : source === "localOnly" && !entry.ignored
+              ? "保存到 MCP 库"
+              : source === "modified"
+                ? "查看差异"
+                : null;
         if (canTransfer) {
           moreItems.push(
             {
@@ -726,6 +808,7 @@ function ClientServerList({
                 <input
                   type="checkbox"
                   checked={Boolean(checked[entry.name])}
+                  disabled={busy}
                   onChange={(event) =>
                     onToggleChecked(entry.name, event.target.checked)
                   }
@@ -742,11 +825,44 @@ function ClientServerList({
               <span className="skill-row-main">
                 <span className="skill-name">{entry.name}</span>
                 <span className={`row-status tone-${statusChip.tone}`}>
+                  <span className="status-dot" aria-hidden />
                   {statusWord}
                 </span>
               </span>
             </button>
             <div className="row-actions">
+              {primaryLabel ? (
+                <button
+                  type="button"
+                  className="btn secondary compact"
+                  disabled={
+                    busy || (source === "notInstalled" && Boolean(entry.secretsMissing))
+                  }
+                  title={
+                    source === "notInstalled" && entry.secretsMissing
+                      ? "先填写本机密钥才能安装"
+                      : undefined
+                  }
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (source === "notInstalled") {
+                      if (onInstallEntry) {
+                        onInstallEntry(entry);
+                        return;
+                      }
+                      onOpenEntry(entry, source);
+                      return;
+                    }
+                    if (source === "modified") {
+                      onOpenEntry(entry, source);
+                      return;
+                    }
+                    onImportNames([entry.name]);
+                  }}
+                >
+                  {primaryLabel}
+                </button>
+              ) : null}
               <RowMoreMenu items={moreItems} disabled={busy} />
             </div>
           </li>

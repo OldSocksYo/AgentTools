@@ -2,6 +2,7 @@ mod credentials;
 mod git_backend;
 mod portable;
 mod webdav_backend;
+mod window_state;
 
 use agenttools_core::{
     activation_focus_skills, adopt_from_slot as core_adopt_from_slot,
@@ -20,6 +21,8 @@ use agenttools_core::{
     import_mcp_many as core_import_mcp_many,
     import_all_local_skills as core_import_all_local_skills,
     import_skills as core_import_skills,
+    import_skill_folder as core_import_skill_folder,
+    create_blank_skill as core_create_blank_skill,
     preview_import_all_local_skills as core_preview_import_all_local_skills,
     install_mcp as core_install_mcp, install_mcp_many as core_install_mcp_many,
     install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
@@ -30,6 +33,7 @@ use agenttools_core::{
     open_app as core_open_app,
     seed_existing_agent_presets as core_seed_existing_agent_presets,
     set_library_path as core_set_library_path,
+    set_machine_name as core_set_machine_name,
     overwrite_from_library as core_overwrite_from_library,
     overwrite_mcp_from_library as core_overwrite_mcp_from_library,
     preview_dedupe_cleanup as core_preview_dedupe_cleanup,
@@ -37,7 +41,8 @@ use agenttools_core::{
     preview_delete_mcp as core_preview_delete_mcp,
     preview_delete_mcp_from_library as core_preview_delete_mcp_from_library,
     preview_delete_slot_skills as core_preview_delete_slot_skills,
-    read_hotkey as core_read_hotkey, read_mcp_diff as core_read_mcp_diff,
+    read_hotkey as core_read_hotkey, read_mcp_copy_diff as core_read_mcp_copy_diff,
+    read_mcp_diff as core_read_mcp_diff,
     read_skill_copy_diff_file as core_read_skill_copy_diff_file,
     read_skill_diff_file as core_read_skill_diff_file,
     read_skill_preview as core_read_skill_preview,
@@ -53,6 +58,9 @@ use agenttools_core::{
     unregister_mcp_client as core_unregister_mcp_client,
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
     scan_mcp_with_credentials as core_scan_mcp_with_credentials,
+    list_mcp_secret_keys as core_list_mcp_secret_keys,
+    set_mcp_secrets as core_set_mcp_secrets,
+    list_library_conflict_paths as core_list_library_conflict_paths,
     scan_skills as core_scan_skills,
     set_expected_install as core_set_expected_install,
     set_skill_dir_templates as core_set_skill_dir_templates,
@@ -74,8 +82,9 @@ use agenttools_core::{
     SkillLockRepairResult, SkillPage,
     SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
     SyncMode,
-    SyncSettingsView, SystemSkillsCli, WebDavTier,
+    SyncSettingsView, SystemSkillsCli, WebDavTier, GitBackend,
 };
+use std::collections::BTreeMap;
 use credentials::SystemCredentials;
 use git_backend::SystemGit;
 use std::path::{Path, PathBuf};
@@ -226,6 +235,170 @@ fn open_app(state: State<'_, AppSyncState>) -> Result<OpenedApp, String> {
 #[tauri::command]
 fn set_library_path(path: String) -> Result<OpenedLibraryPlace, String> {
     core_set_library_path(&open_paths()?, &path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_machine_name(machine_name: String) -> Result<String, String> {
+    core_set_machine_name(&open_paths()?, &machine_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_skill_folder(
+    state: State<'_, AppSyncState>,
+    source_dir: String,
+) -> Result<String, String> {
+    let name = core_import_skill_folder(&open_paths()?, &source_dir).map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(name)
+}
+
+#[tauri::command]
+fn create_blank_skill(
+    state: State<'_, AppSyncState>,
+    skill_name: String,
+) -> Result<String, String> {
+    let name = core_create_blank_skill(&open_paths()?, &skill_name).map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(name)
+}
+
+#[tauri::command]
+fn import_skill_zip(
+    state: State<'_, AppSyncState>,
+    zip_path: String,
+) -> Result<String, String> {
+    let zip = PathBuf::from(zip_path.trim());
+    if !zip.is_file() {
+        return Err("找不到 zip 文件".into());
+    }
+    let stamp = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dest = std::env::temp_dir().join(format!("agenttools-skill-zip-{stamp}"));
+    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                    zip.display().to_string().replace('\'', "''"),
+                    dest.display().to_string().replace('\'', "''")
+                ),
+            ])
+            .status()
+            .map_err(|e| format!("无法解压 zip：{e}"))?;
+        if !status.success() {
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err("解压 zip 失败".into());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err("当前版本只在 Windows 上导入 zip".into());
+    }
+    let source = find_skill_root(&dest).ok_or_else(|| {
+        let _ = std::fs::remove_dir_all(&dest);
+        "zip 里没有带 SKILL.md 的 skill 文件夹".to_string()
+    })?;
+    let result = core_import_skill_folder(&open_paths()?, &source.to_string_lossy());
+    let _ = std::fs::remove_dir_all(&dest);
+    let name = result.map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(name)
+}
+
+fn find_skill_root(dir: &Path) -> Option<PathBuf> {
+    if dir.join("SKILL.md").is_file() {
+        return Some(dir.to_path_buf());
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.join("SKILL.md").is_file() {
+            found.push(path);
+        }
+    }
+    if found.len() == 1 {
+        found.into_iter().next()
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn list_mcp_secret_keys(server_name: String) -> Result<Vec<String>, String> {
+    core_list_mcp_secret_keys(&open_paths()?, &server_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_mcp_secrets(server_name: String, secrets: BTreeMap<String, String>) -> Result<(), String> {
+    let mut creds = SystemCredentials::new();
+    core_set_mcp_secrets(&open_paths()?, &mut creds, &server_name, &secrets)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn resolve_conflict_reveal_path(library: &Path, raw: &Path) -> PathBuf {
+    if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        library.join(raw)
+    }
+}
+
+#[tauri::command]
+fn list_sync_conflicts() -> Result<Vec<String>, String> {
+    let paths = open_paths()?;
+    let library = core_library_path(&paths).map_err(|e| e.to_string())?;
+    let mut files = core_list_library_conflict_paths(&library).map_err(|e| e.to_string())?;
+    let git = SystemGit::new();
+    if git.has_conflicts(&library).unwrap_or(false) {
+        if let Ok(conflict_paths) = git.conflict_paths(&library) {
+            for path in conflict_paths {
+                let text = resolve_conflict_reveal_path(&library, &path)
+                    .to_string_lossy()
+                    .into_owned();
+                if !files.iter().any(|item| item == &text) {
+                    files.push(text);
+                }
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[tauri::command]
+fn update_tray_status(app: AppHandle, pending: u32, sync_status: String) -> Result<(), String> {
+    let tooltip = if pending > 0 {
+        format!("AgentTools · 待办 {pending} · {sync_status}")
+    } else {
+        format!("AgentTools · {sync_status}")
+    };
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_tooltip(Some(&tooltip)).map_err(|e| e.to_string())?;
+        let pending_label = if pending > 0 {
+            format!("待办 {pending}")
+        } else {
+            "没有待办".to_string()
+        };
+        let pending_item = MenuItem::with_id(&app, "pending", pending_label, false, None::<&str>)
+            .map_err(|e| e.to_string())?;
+        let show_item =
+            MenuItem::with_id(&app, "show", "打开", true, None::<&str>).map_err(|e| e.to_string())?;
+        let quit_item =
+            MenuItem::with_id(&app, "quit", "退出", true, None::<&str>).map_err(|e| e.to_string())?;
+        let menu = Menu::with_items(&app, &[&pending_item, &show_item, &quit_item])
+            .map_err(|e| e.to_string())?;
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -810,6 +983,21 @@ fn read_mcp_diff(client_id: String, server_name: String) -> Result<McpDiffSides,
 }
 
 #[tauri::command]
+fn read_mcp_copy_diff(
+    source_client_id: String,
+    target_client_id: String,
+    server_name: String,
+) -> Result<McpDiffSides, String> {
+    core_read_mcp_copy_diff(
+        &open_paths()?,
+        &source_client_id,
+        &target_client_id,
+        &server_name,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn preview_delete_mcp(
     client_id: String,
     server_names: Vec<String>,
@@ -1059,12 +1247,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
-    let mut builder = TrayIconBuilder::new()
+    let mut builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .tooltip("AgentTools")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => focus_existing_skills(app),
             "quit" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    window_state::persist(&window);
+                }
                 app.exit(0);
             }
             _ => {}
@@ -1109,6 +1300,10 @@ pub fn run() {
             idle: Mutex::new(SyncIdleState::default()),
         })
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                window_state::restore(&window);
+            }
+            window_state::enable_persist();
             setup_tray(app.handle())?;
             // Register only when the profile already has a non-empty hotkey.
             if let Ok(paths) = open_paths() {
@@ -1125,15 +1320,36 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                // Hide to tray; only the tray 「退出」 ends the process.
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::Resized(_)
+                | WindowEvent::Moved(_)
+                | WindowEvent::ScaleFactorChanged { .. } => {
+                    if let Some(webview) = window.get_webview_window(window.label()) {
+                        window_state::persist_soon(&webview);
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    // Hide to tray; only the tray 「退出」 ends the process.
+                    if let Some(webview) = window.get_webview_window(window.label()) {
+                        window_state::persist(&webview);
+                    }
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
             open_app,
             set_library_path,
+            set_machine_name,
+            import_skill_folder,
+            import_skill_zip,
+            create_blank_skill,
+            list_mcp_secret_keys,
+            set_mcp_secrets,
+            list_sync_conflicts,
+            update_tray_status,
             register_agent,
             unregister_agent,
             remove_agent_slot,
@@ -1187,6 +1403,7 @@ pub fn run() {
             copy_mcp,
             copy_mcp_overwrite,
             read_mcp_diff,
+            read_mcp_copy_diff,
             preview_delete_mcp,
             delete_mcp_from_client,
             preview_delete_mcp_from_library,
@@ -1202,4 +1419,18 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running AgentTools");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_conflict_reveal_path;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn git_conflict_relative_path_resolves_against_library() {
+        let library = PathBuf::from("D:\\lib");
+        let resolved = resolve_conflict_reveal_path(&library, Path::new("skills/clash/SKILL.md"));
+        assert_eq!(resolved, library.join("skills/clash/SKILL.md"));
+        assert!(resolved.is_absolute() || resolved.starts_with(&library));
+    }
 }

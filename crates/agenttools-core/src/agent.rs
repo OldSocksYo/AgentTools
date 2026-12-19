@@ -1,6 +1,6 @@
 //! Register Agents on this machine and read-only scan their skill slots.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -91,9 +91,31 @@ pub struct AgentRegistration {
 pub struct SkillPage {
     pub agents: Vec<AgentScan>,
     pub preset_offers: Vec<PresetOffer>,
+    /// Library inventory. Present even when no Agent is registered.
+    #[serde(default)]
+    pub library_skills: Vec<LibrarySkillRow>,
     /// Set when a personal skill directory template is illegal. Empty matches stay `None`.
     #[serde(default)]
     pub skill_dir_error: Option<String>,
+}
+
+/// One library skill and how it sits on each registered Agent.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySkillRow {
+    pub name: String,
+    pub description: String,
+    pub expected_agents: Vec<String>,
+    pub expected_machines: Vec<String>,
+    pub also_read_collision: bool,
+    pub scope: String,
+    pub scope_project: String,
+    pub scope_note: String,
+    pub scope_expires: String,
+    /// agentId → source (`consistent` / `notInstalled` / …)
+    pub agent_statuses: BTreeMap<String, String>,
+    /// Highest-priority status across agents, or `libraryOnly` when none apply.
+    pub summary_source: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -849,11 +871,140 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
         });
     }
 
+    let library_skills = build_library_skill_rows(
+        library,
+        &library_names,
+        &expected,
+        &skill_meta,
+        &agents,
+        &names_by_agent,
+        &profile.machine_name,
+        &query,
+    );
+
     Ok(SkillPage {
         agents,
         preset_offers: preset_offers(home),
+        library_skills,
         skill_dir_error,
     })
+}
+
+fn pick_library_summary(sources: &[String]) -> String {
+    const ORDER: &[&str] = &[
+        "upgradable",
+        "modified",
+        "notInstalled",
+        "localOnly",
+        "external",
+        "consistent",
+    ];
+    for key in ORDER {
+        if sources.iter().any(|s| s == key) {
+            return (*key).to_string();
+        }
+    }
+    "libraryOnly".to_string()
+}
+
+fn agent_status_for_library_skill(agent: &AgentScan, name: &str) -> Option<String> {
+    const ORDER: &[&str] = &[
+        "upgradable",
+        "modified",
+        "notInstalled",
+        "localOnly",
+        "external",
+        "consistent",
+    ];
+    let mut sources = Vec::new();
+    for slot in &agent.slots {
+        for group in &slot.groups {
+            if group.skills.iter().any(|skill| skill.name == name) {
+                sources.push(group.source.clone());
+            }
+        }
+    }
+    if sources.is_empty() {
+        return None;
+    }
+    for key in ORDER {
+        if sources.iter().any(|s| s == key) {
+            return Some((*key).to_string());
+        }
+    }
+    sources.into_iter().next()
+}
+
+fn build_library_skill_rows(
+    library: &Path,
+    library_names: &HashSet<String>,
+    expected: &[crate::skill::ExpectedSkill],
+    skill_meta: &[crate::skill::SkillMeta],
+    agents: &[AgentScan],
+    names_by_agent: &HashMap<String, HashSet<String>>,
+    machine_name: &str,
+    query: &str,
+) -> Vec<LibrarySkillRow> {
+    let mut names: Vec<String> = library_names.iter().cloned().collect();
+    names.sort();
+    let mut rows = Vec::new();
+    for name in names {
+        let description = skill_blurb(&library.join("skills").join(&name));
+        if !query.is_empty()
+            && !name.to_ascii_lowercase().contains(query)
+            && !description.to_ascii_lowercase().contains(query)
+        {
+            continue;
+        }
+        let expected_row = expected.iter().find(|row| row.name == name);
+        let expected_agents = expected_row
+            .map(|row| row.agents.clone())
+            .unwrap_or_default();
+        let expected_machines = expected_row
+            .map(|row| row.machines.clone())
+            .unwrap_or_default();
+        let meta = crate::skill::skill_meta_for(skill_meta, &name);
+        let mut agent_statuses = BTreeMap::new();
+        let mut also_read_collision = false;
+        for agent in agents {
+            if let Some(status) = agent_status_for_library_skill(agent, &name) {
+                agent_statuses.insert(agent.id.clone(), status);
+            } else if let Some(row) = expected_row {
+                if crate::skill::is_expected_on_machine(row, &agent.id, machine_name) {
+                    agent_statuses.insert(agent.id.clone(), "notInstalled".to_string());
+                }
+            }
+            for slot in &agent.slots {
+                for group in &slot.groups {
+                    if group
+                        .skills
+                        .iter()
+                        .any(|skill| skill.name == name && skill.also_read_collision)
+                    {
+                        also_read_collision = true;
+                    }
+                }
+            }
+        }
+        let _ = names_by_agent;
+        let summary_source = pick_library_summary(
+            &agent_statuses.values().cloned().collect::<Vec<_>>(),
+        );
+        rows.push(LibrarySkillRow {
+            name,
+            description,
+            expected_agents,
+            expected_machines,
+            also_read_collision,
+            scope: meta.scope,
+            scope_project: meta.project,
+            scope_note: meta.note,
+            scope_expires: meta.expires,
+            agent_statuses,
+            summary_source,
+        });
+    }
+    rows
 }
 
 /// Registered skill directory for this agent.
@@ -1162,6 +1313,19 @@ pub fn apply_upgradable(page: &mut SkillPage, upgradable_names: &[String]) {
                 });
             }
         }
+    }
+    for row in &mut page.library_skills {
+        if !want.contains(row.name.as_str()) {
+            continue;
+        }
+        for status in row.agent_statuses.values_mut() {
+            if status == "external" || status == "consistent" || status == "modified" {
+                *status = "upgradable".to_string();
+            }
+        }
+        row.summary_source = pick_library_summary(
+            &row.agent_statuses.values().cloned().collect::<Vec<_>>(),
+        );
     }
 }
 
@@ -2351,5 +2515,36 @@ mod tests {
             .map(|row| row.template.as_str())
             .collect();
         assert_eq!(templates, vec![r"{home}\missing\u*\skills"]);
+    }
+
+    #[test]
+    fn scan_lists_library_skills_when_no_agent_is_registered() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills").join("solo")).unwrap();
+        fs::write(
+            library.join("skills").join("solo").join("SKILL.md"),
+            "---\nname: solo\ndescription: Only in the library\n---\n# solo\n",
+        )
+        .unwrap();
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        assert!(page.agents.is_empty());
+        assert_eq!(page.library_skills.len(), 1);
+        assert_eq!(page.library_skills[0].name, "solo");
+        assert_eq!(page.library_skills[0].description, "Only in the library");
+        assert_eq!(page.library_skills[0].summary_source, "libraryOnly");
+        assert!(page.library_skills[0].agent_statuses.is_empty());
     }
 }

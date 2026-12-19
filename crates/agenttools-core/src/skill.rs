@@ -195,6 +195,57 @@ pub fn import_skill(
     Ok(())
 }
 
+/// Copy a skill folder (must contain SKILL.md) into the library. Does not install.
+pub fn import_skill_folder(paths: &OpenPaths, source_dir: &str) -> Result<String, OpenError> {
+    let source = PathBuf::from(source_dir.trim());
+    if !source.join(SKILL_MD).is_file() {
+        return Err(OpenError::Skill(
+            "所选文件夹里没有 SKILL.md，不能收入库".into(),
+        ));
+    }
+    let name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| OpenError::Skill("无法读取 skill 文件夹名".into()))?;
+    let skill_name = validate_skill_name(name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+    let dest = library.join("skills").join(&skill_name);
+    if dest.exists() {
+        return Err(OpenError::Skill(format!(
+            "库里已经有 skill「{skill_name}」"
+        )));
+    }
+    fs::create_dir_all(library.join("skills"))?;
+    copy_dir_all(&source, &dest)?;
+    Ok(skill_name)
+}
+
+/// Create a blank library skill with a starter SKILL.md. Does not install.
+pub fn create_blank_skill(paths: &OpenPaths, skill_name: &str) -> Result<String, OpenError> {
+    let skill_name = validate_skill_name(skill_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+    let dest = library.join("skills").join(&skill_name);
+    if dest.exists() {
+        return Err(OpenError::Skill(format!(
+            "库里已经有 skill「{skill_name}」"
+        )));
+    }
+    fs::create_dir_all(&dest)?;
+    let body = format!(
+        "---\nname: {skill_name}\ndescription: \n---\n\n# {skill_name}\n"
+    );
+    fs::write(dest.join(SKILL_MD), body)?;
+    Ok(skill_name)
+}
+
 /// Import each skill name via [`import_skill`]. Empty `skill_names` is an error;
 /// stops at the first failure.
 pub fn import_skills(
@@ -3631,5 +3682,19 @@ mod tests {
         assert_eq!(ask.source_agent_id, "cursor");
         assert_eq!(ask.present_agent_ids, vec!["cursor".to_string()]);
         assert!(!names.contains(&"from-lock"));
+    }
+
+    #[test]
+    fn create_blank_skill_writes_library_only() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        seed_profile(config.path(), &library, "box");
+        let paths = open_paths_in(config.path(), program.path());
+        let name = create_blank_skill(&paths, "fresh").unwrap();
+        assert_eq!(name, "fresh");
+        assert!(library.join("skills").join("fresh").join("SKILL.md").is_file());
+        let err = create_blank_skill(&paths, "fresh").unwrap_err();
+        assert!(err.to_string().contains("已经有"));
     }
 }

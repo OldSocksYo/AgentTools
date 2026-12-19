@@ -22,15 +22,16 @@ pub use agent::{
     preset_offers, register_agent, remove_agent_dir_template, scan_skills,
     set_skill_dir_templates, skill_dir_template_status, remove_agent_slot,
     seed_existing_agent_presets, unregister_agent, AgentRegistration, AgentScan, DirTemplateScan,
-    PresetOffer, SkillDirTemplateStatus, SkillEntry, SkillGroup, SkillPage, SlotScan,
+    LibrarySkillRow, PresetOffer, SkillDirTemplateStatus, SkillEntry, SkillGroup, SkillPage, SlotScan,
 };
 pub use dedupe::{
     cleanup_duplicates, find_skill_duplicates, preview_dedupe_cleanup, DedupeCleanupPreview,
     DedupeKeepChoice, DedupeRemoval, DuplicateGroup, DuplicateLocation,
 };
 pub use skill::{
-    adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, delete_library_skills,
-    delete_slot_skills, import_all_local_skills, import_skill, import_skills, install_skill,
+    adopt_from_slot, adopt_skills, copy_skills, copy_skills_overwrite, create_blank_skill,
+    delete_library_skills, delete_slot_skills, import_all_local_skills, import_skill,
+    import_skill_folder, import_skills, install_skill,
     install_skill_to_slots, list_skill_copy_diff_files, list_skill_diff_files,
     load_expected_install, load_skill_meta, migrate_skills, overwrite_from_library,
     preview_delete_library_skills, preview_delete_slot_skills, preview_import_all_local_skills,
@@ -54,16 +55,17 @@ pub use mcp::{
     delete_mcp_from_client_with_credentials, delete_mcp_from_library,
     delete_mcp_from_library_with_credentials, import_mcp, import_mcp_many, install_mcp,
     install_mcp_many, mcp_preset_offers, mcp_secret_account_key, migrate_mcp,
-    overwrite_mcp_from_library, preview_delete_mcp, preview_delete_mcp_from_library, read_mcp_diff,
-    register_mcp_client, scan_mcp, scan_mcp_with_credentials, set_mcp_expected_install,
-    set_mcp_ignored,
+    overwrite_mcp_from_library, preview_delete_mcp, preview_delete_mcp_from_library, read_mcp_copy_diff,
+    read_mcp_diff,
+    list_mcp_secret_keys, register_mcp_client, scan_mcp, scan_mcp_with_credentials,
+    set_mcp_expected_install, set_mcp_ignored, set_mcp_secrets,
     unregister_mcp_client, CopyMcpResult,
     DeleteLibraryMcpPreview, DeleteMcpPreview, McpClientRegistration, McpClientScan, McpDiffSides,
     McpEntry, McpGroup, McpPage, McpPresetOffer, McpServerBody,
 };
 pub use open::{
-    catalog_stamp, library_path, library_place, open_app, set_library_path, OpenError, OpenPaths,
-    OpenedApp, OpenedLibraryPlace,
+    catalog_stamp, library_path, library_place, open_app, set_library_path, set_machine_name,
+    OpenError, OpenPaths, OpenedApp, OpenedLibraryPlace,
 };
 pub use profile::{
     IgnoredMcp, IgnoredSkill, MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot,
@@ -80,6 +82,7 @@ pub use sync::{
 };
 pub use webdav::{
     conflict_copy_path, is_conflict_copy_name, library_has_conflict_copies,
+    list_library_conflict_paths,
     percent_decode_path, save_webdav_settings, webdav_credential_key, CredentialStore,
     FakeWebDav, ListPage, MemoryCredentials, RemoteBytes, RemoteEntry, WebDavRemote,
     WebDavRemoteError, LISTING_INCOMPLETE_MSG, WEBDAV_PAGE_SIZE,

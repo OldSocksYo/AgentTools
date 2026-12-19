@@ -528,6 +528,14 @@ pub fn library_has_conflict_copies(library: &Path) -> Result<bool, OpenError> {
     Ok(!list_conflict_copies(library)?.is_empty())
 }
 
+/// Absolute paths of WebDAV conflict copies still sitting in the library.
+pub fn list_library_conflict_paths(library: &Path) -> Result<Vec<String>, OpenError> {
+    Ok(list_conflict_copies(library)?
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect())
+}
+
 fn collect_conflicts(library: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), OpenError> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;

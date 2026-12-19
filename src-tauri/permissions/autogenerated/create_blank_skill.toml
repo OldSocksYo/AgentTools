@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-blank-skill"
+description = "Enables the create_blank_skill command without any pre-configured scope."
+commands.allow = ["create_blank_skill"]
+
+[[permission]]
+identifier = "deny-create-blank-skill"
+description = "Denies the create_blank_skill command without any pre-configured scope."
+commands.deny = ["create_blank_skill"]

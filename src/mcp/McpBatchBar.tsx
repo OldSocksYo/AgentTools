@@ -14,6 +14,8 @@ type Props = {
   onDelete?: () => void;
   canDeleteLibrary?: boolean;
   onDeleteLibrary?: () => void;
+  canInstall?: boolean;
+  onInstall?: () => void;
   selectAll?: {
     checked: boolean;
     indeterminate: boolean;
@@ -37,13 +39,23 @@ export default function McpBatchBar({
   onDelete,
   canDeleteLibrary = false,
   onDeleteLibrary,
+  canInstall = false,
+  onInstall,
   selectAll,
 }: Props) {
   if (checkedCount < 1) {
     return null;
   }
 
-  if (!writable && !canTransfer && !canImport && !canOverwrite && !canAdopt && !canDeleteLibrary) {
+  if (
+    !writable &&
+    !canTransfer &&
+    !canImport &&
+    !canOverwrite &&
+    !canAdopt &&
+    !canDeleteLibrary &&
+    !canInstall
+  ) {
     return null;
   }
 
@@ -65,19 +77,24 @@ export default function McpBatchBar({
         </label>
       ) : null}
       <span className="transfer-count">已选 {checkedCount}</span>
+      {canInstall && onInstall ? (
+        <button type="button" className="btn primary" disabled={busy} onClick={onInstall}>
+          安装
+        </button>
+      ) : null}
       {canImport && onImport ? (
         <button type="button" className="btn primary" disabled={busy} onClick={onImport}>
-          收入库
+          保存到 MCP 库
         </button>
       ) : null}
       {canOverwrite && onOverwrite ? (
         <button type="button" className="btn primary" disabled={busy || !writable} onClick={onOverwrite}>
-          用库覆盖
+          用 MCP 库的版本替换
         </button>
       ) : null}
       {canAdopt && onAdopt ? (
         <button type="button" className="btn secondary" disabled={busy} onClick={onAdopt}>
-          写回库
+          写回 MCP 库
         </button>
       ) : null}
       {canTransfer && onCopy && onMigrate ? (

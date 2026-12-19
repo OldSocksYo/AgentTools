@@ -13,6 +13,8 @@ export type SkillEntry = {
   scopeExpires: string;
   /** Local profile: do not offer this local-only skill for import. */
   ignored?: boolean;
+  /** Present when the Agent 「全部」 view expands the same name across directories. */
+  slotPath?: string;
 };
 
 export type SkillGroup = {
@@ -71,6 +73,7 @@ export type SkillLockRepairResult = {
 export type SkillPage = {
   agents: AgentScan[];
   presetOffers: PresetOffer[];
+  librarySkills?: LibrarySkillRow[];
   skillDirError?: string | null;
 };
 
@@ -211,6 +214,7 @@ export type PendingDedupe = {
   groups: DuplicateGroup[];
   keepBySkill: Record<string, string>;
   preview: DedupeCleanupPreview;
+  skippedCount?: number;
 };
 
 export type PendingUpgradeAdopt = {

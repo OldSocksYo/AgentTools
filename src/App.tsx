@@ -7,6 +7,11 @@ import { formatInvokeError } from "./formatError";
 import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
 import SyncSettings, { type LibraryPlaceInfo, type SyncMode } from "./SyncSettings";
+import type { McpPage as McpPageData } from "./mcp/types";
+import { globalSearchSkillWhere } from "./skills/rowKey";
+import type { SkillPage } from "./skills/types";
+import { resolveConflictRevealPath } from "./ui/conflictPath";
+import useEscape from "./ui/useEscape";
 import {
   applyThemePreference,
   readThemePreference,
@@ -29,6 +34,19 @@ type ManualSyncResult = {
   statusLabel: string;
   message?: string | null;
 };
+
+type GlobalHit = {
+  page: AppPage;
+  name: string;
+  where: string;
+  agentId?: string;
+  slotPath?: string;
+  clientId?: string;
+};
+
+export type PageFocusHit = GlobalHit;
+
+const FIRST_RUN_KEY = "agenttools.firstRunTrayNote";
 
 /** Git needs a non-empty origin. WebDAV also needs an address. Off stays local and has no button. */
 function manualSyncVisible(mode: SyncMode, webdavUrl: string, gitRemoteUrl: string): boolean {
@@ -56,6 +74,14 @@ function syncStatusTone(label: string): "ok" | "warn" | "miss" | "neutral" {
     return "miss";
   }
   return "neutral";
+}
+
+function shortSlotPath(path: string): string {
+  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (parts.length <= 2) {
+    return path;
+  }
+  return `…/${parts.slice(-2).join("/")}`;
 }
 
 function SettingsGlyph() {
@@ -97,6 +123,14 @@ export default function App() {
   const [scanEpoch, setScanEpoch] = useState(0);
   const [watchCatalog, setWatchCatalog] = useState(false);
   const stampRef = useRef<string | null>(null);
+  const [skillInboxCount, setSkillInboxCount] = useState(0);
+  const [mcpInboxCount, setMcpInboxCount] = useState(0);
+  const [conflictFiles, setConflictFiles] = useState<string[] | null>(null);
+  const [globalQuery, setGlobalQuery] = useState("");
+  const [globalHits, setGlobalHits] = useState<GlobalHit[] | null>(null);
+  const [pageFocusHit, setPageFocusHit] = useState<PageFocusHit | null>(null);
+  const [pageFocusNonce, setPageFocusNonce] = useState(0);
+  const [firstRunNote, setFirstRunNote] = useState(false);
 
   const pushNotice = useCallback((message: string, tone: StatusTone) => {
     const id = ++noticeIdRef.current;
@@ -107,7 +141,7 @@ export default function App() {
   const reportError = useCallback(
     (message: string | null, tone: StatusTone = "error") => {
       if (message == null) {
-        setNotices([]);
+        setNotices((prev) => prev.filter((notice) => notice.tone === "warn"));
         return;
       }
       pushNotice(message, tone);
@@ -131,6 +165,19 @@ export default function App() {
     },
     [],
   );
+
+  const openSettings = useCallback(() => {
+    setGlobalHits(null);
+    setGlobalQuery("");
+    setShowSyncSettings(true);
+  }, []);
+
+  const closeGlobalSearch = useCallback(() => {
+    setGlobalHits(null);
+    setGlobalQuery("");
+  }, []);
+
+  useEscape(globalHits !== null && !showSyncSettings, closeGlobalSearch);
 
   useEffect(() => {
     applyThemePreference(themePreference);
@@ -191,6 +238,13 @@ export default function App() {
             },
           ]);
         }
+        try {
+          if (!window.localStorage.getItem(FIRST_RUN_KEY)) {
+            setFirstRunNote(true);
+          }
+        } catch {
+          setFirstRunNote(true);
+        }
       } catch (e) {
         if (!cancelled) {
           const id = ++noticeIdRef.current;
@@ -248,7 +302,7 @@ export default function App() {
     };
   }, [noteStamp, watchCatalog]);
 
-  // Hotkey / second-launch / tray open: shell focuses the window and asks for skills.
+  // Hotkey / second-launch / tray: raise the window and focus the current page search.
   useEffect(() => {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
@@ -257,7 +311,6 @@ export default function App() {
         return;
       }
       setShowSyncSettings(false);
-      setPage("skills");
       setFocusSearchNonce((n) => n + 1);
     }).then((fn) => {
       if (cancelled) {
@@ -302,6 +355,38 @@ export default function App() {
     };
   }, [pushNotice]);
 
+  useEffect(() => {
+    const pending = skillInboxCount + mcpInboxCount;
+    void invoke("update_tray_status", {
+      pending,
+      syncStatus,
+    }).catch(() => {
+      // Tray may be unavailable in tests or before setup.
+    });
+  }, [mcpInboxCount, skillInboxCount, syncStatus]);
+
+  useEffect(() => {
+    if (!syncStatus.includes("冲突")) {
+      setConflictFiles(null);
+      return;
+    }
+    let cancelled = false;
+    void invoke<string[]>("list_sync_conflicts")
+      .then((files) => {
+        if (!cancelled) {
+          setConflictFiles(files);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setConflictFiles([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncStatus, scanEpoch]);
+
   async function syncNow() {
     if (syncing || !manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl)) {
       return;
@@ -313,14 +398,94 @@ export default function App() {
       setSyncStatus(result.statusLabel);
       if (result.message) {
         pushNotice(result.message, "warn");
-      } else {
-        setNotices([]);
       }
     } catch (e) {
       pushNotice(formatInvokeError(e), "error");
     } finally {
       setSyncing(false);
       setProgress(null);
+    }
+  }
+
+  async function runGlobalSearch(query: string) {
+    const needle = query.trim();
+    setGlobalQuery(query);
+    if (!needle) {
+      setGlobalHits(null);
+      return;
+    }
+    try {
+      const [skills, mcp] = await Promise.all([
+        invoke<SkillPage>("scan_skills", { nameQuery: needle }),
+        invoke<McpPageData>("scan_mcp", { nameQuery: needle }),
+      ]);
+      const hits: GlobalHit[] = [];
+      for (const row of skills.librarySkills ?? []) {
+        if (
+          row.name.toLowerCase().includes(needle.toLowerCase()) ||
+          (row.description ?? "").toLowerCase().includes(needle.toLowerCase())
+        ) {
+          hits.push({ page: "skills", name: row.name, where: "技能库" });
+        }
+      }
+      for (const agent of skills.agents) {
+        const nameSlotCount = new Map<string, number>();
+        for (const slot of agent.slots) {
+          const seen = new Set<string>();
+          for (const group of slot.groups) {
+            for (const skill of group.skills) {
+              if (!seen.has(skill.name)) {
+                seen.add(skill.name);
+                nameSlotCount.set(skill.name, (nameSlotCount.get(skill.name) ?? 0) + 1);
+              }
+            }
+          }
+        }
+        for (const slot of agent.slots) {
+          for (const group of slot.groups) {
+            for (const skill of group.skills) {
+              if (
+                skill.name.toLowerCase().includes(needle.toLowerCase()) ||
+                (skill.description ?? "").toLowerCase().includes(needle.toLowerCase())
+              ) {
+                hits.push({
+                  page: "skills",
+                  name: skill.name,
+                  where: globalSearchSkillWhere(
+                    agent.displayName,
+                    nameSlotCount.get(skill.name) ?? 1,
+                    shortSlotPath(slot.path),
+                  ),
+                  agentId: agent.id,
+                  slotPath: slot.path,
+                });
+              }
+            }
+          }
+        }
+      }
+      for (const row of mcp.libraryServers) {
+        if (row.name.toLowerCase().includes(needle.toLowerCase())) {
+          hits.push({ page: "mcp", name: row.name, where: "MCP 库" });
+        }
+      }
+      for (const client of mcp.clients) {
+        for (const group of client.groups) {
+          for (const server of group.servers) {
+            if (server.name.toLowerCase().includes(needle.toLowerCase())) {
+              hits.push({
+                page: "mcp",
+                name: server.name,
+                where: client.displayName,
+                clientId: client.id,
+              });
+            }
+          }
+        }
+      }
+      setGlobalHits(hits.slice(0, 40));
+    } catch (e) {
+      reportError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -341,6 +506,7 @@ export default function App() {
                 void noteStamp();
               }
               setShowSyncSettings(false);
+              closeGlobalSearch();
               setPage("skills");
             }}
           >
@@ -355,12 +521,21 @@ export default function App() {
                 void noteStamp();
               }
               setShowSyncSettings(false);
+              closeGlobalSearch();
               setPage("mcp");
             }}
           >
             MCP
           </button>
         </nav>
+        <label className="global-search">
+          <span className="visually-hidden">全局搜索</span>
+          <input
+            value={globalQuery}
+            placeholder="搜索库、Agent、客户端"
+            onChange={(event) => void runGlobalSearch(event.target.value)}
+          />
+        </label>
         <div className="topbar-sync">
           {manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl) && !syncing ? (
             <button
@@ -379,6 +554,8 @@ export default function App() {
             onClick={() => {
               if (showSyncSettings) {
                 void noteStamp();
+              } else {
+                closeGlobalSearch();
               }
               setShowSyncSettings(true);
             }}
@@ -401,6 +578,8 @@ export default function App() {
             onClick={() => {
               if (showSyncSettings) {
                 void noteStamp();
+              } else {
+                closeGlobalSearch();
               }
               setShowSyncSettings((open) => !open);
             }}
@@ -409,6 +588,113 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {firstRunNote ? (
+        <div className="first-run-note" role="status">
+          <span>关闭窗口会隐藏到托盘，程序仍在运行。可从托盘再次打开。</span>
+          <button
+            type="button"
+            className="btn secondary compact"
+            onClick={() => {
+              try {
+                window.localStorage.setItem(FIRST_RUN_KEY, "1");
+              } catch {
+                // Ignore storage failures; the note can show again.
+              }
+              setFirstRunNote(false);
+            }}
+          >
+            知道了
+          </button>
+        </div>
+      ) : null}
+
+      {conflictFiles ? (
+        <div className="sync-conflict-bar" role="alert">
+          <div>
+            <strong>同步冲突</strong>
+            <p>
+              冲突指这台电脑和远端对同一份库文件各改过。有改动只表示技能库和本机槽位不一致，在工作台处理。
+            </p>
+            {conflictFiles.length === 0 ? (
+              <p>还没有列出冲突文件。处理完后请再同步一次。</p>
+            ) : (
+              <ul>
+                {conflictFiles.map((path) => (
+                  <li key={path}>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      onClick={() =>
+                        void invoke("reveal_path", {
+                          path: resolveConflictRevealPath(
+                            opened?.libraryPath ?? "",
+                            path,
+                          ),
+                        }).catch((e) =>
+                          reportError(e instanceof Error ? e.message : String(e)),
+                        )
+                      }
+                    >
+                      在资源管理器中显示
+                    </button>
+                    <span className="mono-path">{path}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn primary compact"
+            disabled={syncing}
+            onClick={() => void syncNow()}
+          >
+            处理完后重新同步
+          </button>
+        </div>
+      ) : null}
+
+      {globalHits ? (
+        <div className="global-search-panel">
+          <div className="cross-inbox-head">
+            <h2>全局搜索</h2>
+            <button
+              type="button"
+              className="btn secondary compact"
+              onClick={closeGlobalSearch}
+            >
+              关闭
+            </button>
+          </div>
+          {globalHits.length === 0 ? (
+            <p className="empty">没有匹配的 skill 或 MCP。</p>
+          ) : (
+            <ul className="global-hit-list">
+              {globalHits.map((hit, index) => (
+                <li key={`${hit.page}-${hit.where}-${hit.name}-${index}`}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => {
+                      setShowSyncSettings(false);
+                      setPage(hit.page);
+                      setGlobalHits(null);
+                      setPageFocusHit(hit);
+                      setPageFocusNonce((n) => n + 1);
+                    }}
+                  >
+                    {hit.name}
+                    <span className="skill-desc">
+                      {hit.page === "skills" ? "Skill" : "MCP"} · {hit.where}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
 
       <AppStatus
         progress={progress}
@@ -419,7 +705,7 @@ export default function App() {
 
       <main
         className="skills-workspace"
-        hidden={showSyncSettings || page !== "skills"}
+        hidden={showSyncSettings || page !== "skills" || globalHits !== null}
       >
         <SkillsPage
           onError={reportError}
@@ -427,15 +713,27 @@ export default function App() {
           focusSearchNonce={focusSearchNonce}
           scanEpoch={scanEpoch}
           machineName={opened?.machineName ?? ""}
+          active={!showSyncSettings && page === "skills" && globalHits === null}
+          libraryPath={opened?.libraryPath ?? ""}
+          onOpenSettings={openSettings}
+          onInboxCount={setSkillInboxCount}
+          focusHit={page === "skills" ? pageFocusHit : null}
+          focusHitNonce={pageFocusNonce}
         />
       </main>
-      <main className="skills-workspace" hidden={showSyncSettings || page !== "mcp"}>
+      <main className="skills-workspace" hidden={showSyncSettings || page !== "mcp" || globalHits !== null}>
         <McpPage
           onError={reportError}
           onProgress={reportProgress}
           focusSearchNonce={focusSearchNonce}
           scanEpoch={scanEpoch}
           machineName={opened?.machineName ?? ""}
+          active={!showSyncSettings && page === "mcp" && globalHits === null}
+          libraryPath={opened?.libraryPath ?? ""}
+          onOpenSettings={openSettings}
+          onInboxCount={setMcpInboxCount}
+          focusHit={page === "mcp" ? pageFocusHit : null}
+          focusHitNonce={pageFocusNonce}
         />
       </main>
       {showSyncSettings ? (
@@ -444,6 +742,9 @@ export default function App() {
             libraryPath={opened?.libraryPath ?? ""}
             portableLibraryPath={opened?.portableLibraryPath ?? ""}
             machineName={opened?.machineName ?? ""}
+            onMachineName={(name) => {
+              setOpened((prev) => (prev ? { ...prev, machineName: name } : prev));
+            }}
             onStatusChange={onSyncStatusChange}
             onLibraryChange={(place) => {
               setOpened((prev) => (prev ? { ...prev, ...place } : prev));
@@ -461,6 +762,7 @@ export default function App() {
             onClose={() => {
               void noteStamp();
               setShowSyncSettings(false);
+              setFocusSearchNonce((n) => n + 1);
             }}
           />
         </main>

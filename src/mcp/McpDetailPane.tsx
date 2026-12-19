@@ -1,5 +1,6 @@
 import TextDiffView from "../ui/TextDiffView";
 import { sourceLabel } from "./labels";
+import McpSecretFill from "./McpSecretFill";
 import type {
   McpClientScan,
   McpDiffSides,
@@ -15,6 +16,10 @@ type Props = {
   clients?: McpClientScan[];
   busy: boolean;
   diff: McpDiffSides | null;
+  showDiff?: boolean;
+  onToggleDiff?: () => void;
+  onSecretsSaved?: () => void;
+  onError?: (message: string) => void;
 };
 
 export default function McpDetailPane(props: Props) {
@@ -29,8 +34,11 @@ function DetailBody(props: Props) {
   const { selected, libraryRow, viewMode } = props;
   const source = selected.source;
   const clientView = viewMode === "client";
-
-  const showDiffActions = clientView && source === "modified";
+  const canDiff = clientView && source === "modified";
+  const showDiffActions = canDiff && Boolean(props.showDiff);
+  const secretsMissing = Boolean(
+    selected.entry.secretsMissing || libraryRow?.secretsMissing,
+  );
 
   return (
     <div className="skill-detail">
@@ -47,14 +55,35 @@ function DetailBody(props: Props) {
           ))}
         </dl>
       ) : null}
-      {selected.entry.secretsMissing || libraryRow?.secretsMissing ? (
+      {secretsMissing ? (
         <p className="detail-action-hint">
-          定义已经在库里，这台电脑的凭据里还没有对应密钥。密钥不会随库同步。
+          定义已经在库里，这台电脑的凭据里还没有对应密钥。密钥不会随库同步。填写完成前不能安装。
         </p>
       ) : null}
 
+      {libraryRow || selected.entry.inLibrary ? (
+        <McpSecretFill
+          serverName={selected.entry.name}
+          busy={props.busy}
+          onSaved={() => props.onSecretsSaved?.()}
+          onError={(message) => props.onError?.(message)}
+        />
+      ) : null}
+
+      {canDiff ? (
+        <div className="diff-toggle-row">
+          <button
+            type="button"
+            className={props.showDiff ? "btn secondary compact" : "btn ghost compact"}
+            onClick={props.onToggleDiff}
+          >
+            {props.showDiff ? "看原文" : "看差异"}
+          </button>
+        </div>
+      ) : null}
+
       {showDiffActions ? (
-        <div className="skill-detail-block skill-diff-block">
+        <div className="skill-detail-block skill-diff-block compare-layer">
           {props.diff ? (
             <TextDiffView
               leftLabel="库"
@@ -62,7 +91,9 @@ function DetailBody(props: Props) {
               leftText={props.diff.libraryText}
               rightText={props.diff.clientText}
             />
-          ) : null}
+          ) : (
+            <p className="hint">正在读取差异…</p>
+          )}
         </div>
       ) : null}
 

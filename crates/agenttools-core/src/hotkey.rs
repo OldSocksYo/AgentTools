@@ -36,11 +36,12 @@ pub fn set_hotkey(paths: &OpenPaths, hotkey: String) -> Result<String, OpenError
     Ok(profile.hotkey)
 }
 
-/// Decision for hotkey press or second-instance launch: focus existing window, skills page.
+/// Decision for hotkey press or second-instance launch: focus existing window.
+/// The UI keeps the current workspace and only focuses search.
 pub fn activation_focus_skills() -> FocusExistingSkills {
     FocusExistingSkills {
         focus_existing_window: true,
-        page: "skills".to_string(),
+        page: "current".to_string(),
     }
 }
 
@@ -102,6 +103,6 @@ mod tests {
     fn activation_focuses_existing_skills_page() {
         let decision = activation_focus_skills();
         assert!(decision.focus_existing_window);
-        assert_eq!(decision.page, "skills");
+        assert_eq!(decision.page, "current");
     }
 }

@@ -1,7 +1,7 @@
 import type { SkillPage, StatusFilter } from "./types";
 
 export type InboxItem = {
-  id: StatusFilter;
+  id: string;
   label: string;
   count: number;
 };
@@ -42,11 +42,13 @@ export function skillInboxItems(page: SkillPage | null): InboxItem[] {
 
 type Props = {
   items: InboxItem[];
-  active: StatusFilter;
+  active: string;
   fillCount: number;
   busy: boolean;
-  onPick: (id: StatusFilter) => void;
+  onPick: (id: string) => void;
   onFill?: () => void;
+  onOpenInbox?: () => void;
+  inboxOpen?: boolean;
 };
 
 export default function InboxBar(props: Props) {
@@ -67,6 +69,16 @@ export default function InboxBar(props: Props) {
           {item.label} {item.count}
         </button>
       ))}
+      {props.onOpenInbox && props.items.length > 0 ? (
+        <button
+          type="button"
+          className={props.inboxOpen ? "todo-chip current" : "todo-chip"}
+          aria-pressed={Boolean(props.inboxOpen)}
+          onClick={props.onOpenInbox}
+        >
+          全部待办
+        </button>
+      ) : null}
       {props.fillCount > 0 && props.onFill ? (
         <button
           type="button"

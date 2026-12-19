@@ -30,6 +30,7 @@ type Props = {
   libraryPath: string;
   portableLibraryPath: string;
   machineName: string;
+  onMachineName?: (name: string) => void;
   onLibraryChange: (place: LibraryPlaceInfo) => void;
   onListsChanged: () => void;
   onStatusChange: (
@@ -142,6 +143,7 @@ export default function SyncSettings({
   libraryPath,
   portableLibraryPath,
   machineName,
+  onMachineName,
   onLibraryChange,
   onListsChanged,
   onStatusChange,
@@ -168,8 +170,15 @@ export default function SyncSettings({
   const [hotkeySaving, setHotkeySaving] = useState(false);
   const [skillPage, setSkillPage] = useState<SkillPage | null>(null);
   const [mcpPage, setMcpPage] = useState<McpPage | null>(null);
+  const [tab, setTab] = useState<"machine" | "sync" | "agent" | "mcp">("machine");
+  const [machineDraft, setMachineDraft] = useState(machineName);
+  const [machineSaving, setMachineSaving] = useState(false);
   const recordRef = useRef<HTMLButtonElement>(null);
   useEscape(!recording, onClose);
+
+  useEffect(() => {
+    setMachineDraft(machineName);
+  }, [machineName]);
 
   useEffect(() => {
     let cancelled = false;
@@ -310,6 +319,41 @@ export default function SyncSettings({
     }
   }
 
+  async function saveMachineName(event: FormEvent) {
+    event.preventDefault();
+    const next = machineDraft.trim();
+    if (machineSaving || !next || next === machineName) {
+      return;
+    }
+    setMachineSaving(true);
+    try {
+      const saved = await invoke<string>("set_machine_name", { machineName: next });
+      setMachineDraft(saved);
+      onMachineName?.(saved);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMachineSaving(false);
+    }
+  }
+
+  async function clearHotkey() {
+    if (hotkeySaving || !hotkey) {
+      return;
+    }
+    setHotkeySaving(true);
+    try {
+      const saved = await invoke<string>("set_hotkey", { hotkey: "" });
+      setHotkey(saved);
+      onError(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setHotkeySaving(false);
+    }
+  }
+
   async function saveRecordedHotkey(combo: string) {
     if (hotkeySaving) {
       return;
@@ -361,6 +405,27 @@ export default function SyncSettings({
         <p className="empty">读取中…</p>
       ) : (
         <div className="settings-stack">
+          <nav className="settings-tabs" aria-label="设置分页">
+            {(
+              [
+                ["machine", "本机"],
+                ["sync", "同步"],
+                ["agent", "Agent"],
+                ["mcp", "MCP"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={tab === id ? "page-tab current" : "page-tab"}
+                aria-current={tab === id ? "page" : undefined}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          {tab === "machine" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">本机</h3>
             <p className="sync-settings-lead">
@@ -386,10 +451,24 @@ export default function SyncSettings({
                 </select>
               </div>
             </div>
-            <div className="settings-row">
-              <div className="settings-row-label">机器名</div>
-              <div className="settings-row-control">{machineName || "—"}</div>
-            </div>
+            <form className="settings-row" onSubmit={(event) => void saveMachineName(event)}>
+              <div>
+                <div className="settings-row-label">机器名</div>
+                <div className="settings-row-hint">
+                  改名后，期望安装里写着旧机器名的 skill / MCP 可能对不上，需要再看一遍。
+                </div>
+              </div>
+              <div className="settings-row-control library-path-actions">
+                <input
+                  value={machineDraft}
+                  onChange={(event) => setMachineDraft(event.target.value)}
+                  aria-label="机器名"
+                />
+                <button type="submit" className="btn primary" disabled={machineSaving}>
+                  {machineSaving ? "保存中…" : "保存机器名"}
+                </button>
+              </div>
+            </form>
             <div className="settings-row settings-row-path">
               <div className="settings-row-label">库路径</div>
               <div className="settings-row-control library-path-actions">
@@ -425,7 +504,9 @@ export default function SyncSettings({
               </div>
             </div>
           </section>
+          ) : null}
 
+          {tab === "sync" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">同步</h3>
             <p className="sync-settings-lead">同一时刻只能选一种。</p>
@@ -535,7 +616,9 @@ export default function SyncSettings({
               </form>
             ) : null}
           </section>
+          ) : null}
 
+          {tab === "machine" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">全局快捷键</h3>
             <p className="sync-settings-lead">未录制时不抢键。点按钮后按下组合键即可写入。</p>
@@ -560,13 +643,26 @@ export default function SyncSettings({
                 >
                   {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
                 </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={hotkeySaving || !hotkey}
+                  onClick={() => void clearHotkey()}
+                >
+                  清除快捷键
+                </button>
               </div>
             </div>
           </section>
+          ) : null}
 
+          {tab === "agent" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 Agent</h3>
             <p className="sync-settings-lead">工作台只看这里登记的技能目录。</p>
+            <p className="sync-settings-lead">
+              项目级（仓库内）skill 扫描本版不做默认开启，以后如需再做成可选项。
+            </p>
             <AgentRegister
               page={skillPage}
               onRegistered={(result) => {
@@ -576,10 +672,15 @@ export default function SyncSettings({
               onError={onError}
             />
           </section>
+          ) : null}
 
+          {tab === "mcp" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 MCP 客户端</h3>
             <p className="sync-settings-lead">密钥留在本机凭据，不进库。</p>
+            <p className="sync-settings-lead">
+              本版不做 MCP 连通性检查。安装成功只表示配置已写入，不代表 server 已经能连上。
+            </p>
             <McpClientRegister
               page={mcpPage}
               onRegistered={(result) => {
@@ -589,6 +690,7 @@ export default function SyncSettings({
               onError={onError}
             />
           </section>
+          ) : null}
         </div>
       )}
     </section>

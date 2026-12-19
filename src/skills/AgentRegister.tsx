@@ -85,6 +85,12 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
   }
 
   async function unregister(agentId: string) {
+    const ok = window.confirm(
+      "只停止管理，不删磁盘上的 skill / 配置。确定注销这个 Agent？",
+    );
+    if (!ok) {
+      return;
+    }
     await withBusy(async () => {
       try {
         await invoke("unregister_agent", { agentId });
@@ -102,6 +108,12 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
   }
 
   async function removeSlot(agentId: string, slotPath: string) {
+    const ok = window.confirm(
+      "只停止管理，不删磁盘上的 skill / 配置。确定移除这个目录？",
+    );
+    if (!ok) {
+      return;
+    }
     await withBusy(async () => {
       try {
         await invoke("remove_agent_slot", { agentId, slotPath });
