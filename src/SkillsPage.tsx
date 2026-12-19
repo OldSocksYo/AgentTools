@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
-import { pickDirectory, pickSkillLockFile, pickSkillZipFile } from "./pickPath";
+import {
+  pickSaveSkillZip,
+  pickSkillLockFile,
+  pickSkillZipFile,
+} from "./pickPath";
 import {
   buildLibraryRows,
   findModifiedSlot,
@@ -2076,15 +2080,20 @@ export default function SkillsPage({
     }
   }
 
-  async function importSkillFolder() {
-    const path = await pickDirectory("选择要收入库的 skill 文件夹");
-    if (!path || !beginBusy("正在收入库…")) {
+  async function importSkillZip() {
+    const path = await pickSkillZipFile("选择 skill zip");
+    if (!path || !beginBusy("正在导入 zip…")) {
       return;
     }
     try {
-      const name = await invoke<string>("import_skill_folder", { sourceDir: path });
+      const names = await invoke<string[]>("import_skill_zip", { zipPath: path });
       await refresh(nameQuery);
-      onError(`已把「${name}」保存到技能库`, "info");
+      onError(
+        names.length === 1
+          ? `已把「${names[0]}」保存到技能库`
+          : `已把 ${names.length} 个 skill 保存到技能库`,
+        "info",
+      );
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -2092,15 +2101,28 @@ export default function SkillsPage({
     }
   }
 
-  async function importSkillZip() {
-    const path = await pickSkillZipFile("选择 skill zip");
-    if (!path || !beginBusy("正在导入 zip…")) {
+  async function exportSkillZip(skillNames: string[]) {
+    if (skillNames.length === 0) {
+      onError("库里还没有 skill 可导出");
+      return;
+    }
+    const defaultName =
+      skillNames.length === 1 ? `${skillNames[0]}.zip` : "skills.zip";
+    const path = await pickSaveSkillZip("导出 skill zip", defaultName);
+    if (!path || !beginBusy("正在导出 zip…")) {
       return;
     }
     try {
-      const name = await invoke<string>("import_skill_zip", { zipPath: path });
-      await refresh(nameQuery);
-      onError(`已把「${name}」保存到技能库`, "info");
+      const count = await invoke<number>("export_skill_zip", {
+        skillNames,
+        zipPath: path,
+      });
+      onError(
+        count === 1
+          ? `已导出「${skillNames[0]}」`
+          : `已导出 ${count} 个 skill`,
+        "info",
+      );
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -2502,8 +2524,8 @@ export default function SkillsPage({
           onDiffRow={openLibraryDiff}
           onCheckAllUpdates={() => void runCheckUpdates()}
           onCreateBlank={() => setPendingCreateName("")}
-          onImportFolder={() => void importSkillFolder()}
           onImportZip={() => void importSkillZip()}
+          onExportZip={(names) => void exportSkillZip(names)}
           onOpenLibrary={() => void openLibraryDir()}
           onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-skill-zip"
+description = "Enables the export_skill_zip command without any pre-configured scope."
+commands.allow = ["export_skill_zip"]
+
+[[permission]]
+identifier = "deny-export-skill-zip"
+description = "Denies the export_skill_zip command without any pre-configured scope."
+commands.deny = ["export_skill_zip"]

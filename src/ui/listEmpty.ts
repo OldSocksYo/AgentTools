@@ -56,7 +56,7 @@ export function listEmptyCopy(
     return page === "skill"
       ? {
           title: "库里还没有 skill。",
-          sub: "从某个 Agent 保存到技能库，或导入文件夹 / 新建一份。",
+          sub: "从某个 Agent 保存到技能库，或新建一份。",
           action: "新建 skill",
         }
       : {

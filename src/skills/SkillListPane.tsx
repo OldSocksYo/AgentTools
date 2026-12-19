@@ -49,8 +49,8 @@ type LibraryProps = {
   onDiffRow: (row: LibrarySkillRow) => void;
   onCheckAllUpdates: () => void;
   onCreateBlank: () => void;
-  onImportFolder: () => void;
   onImportZip: () => void;
+  onExportZip: (names: string[]) => void;
   onOpenLibrary: () => void;
 };
 
@@ -394,6 +394,20 @@ export default function SkillListPane(props: Props) {
     onSelect: props.onImportAllLocal,
     disabled: props.busy,
   });
+  if (props.mode === "library") {
+    maintenanceItems.push({
+      id: "import-zip",
+      label: "导入 zip",
+      onSelect: props.onImportZip,
+      disabled: props.busy,
+    });
+    maintenanceItems.push({
+      id: "export-zip",
+      label: "导出 zip",
+      onSelect: () => props.onExportZip(props.rows.map((row) => row.name)),
+      disabled: props.busy || props.rows.length === 0,
+    });
+  }
   if (props.mode === "agent") {
     if (agentDuplicateNames.length > 0) {
       maintenanceItems.push({
@@ -502,22 +516,6 @@ export default function SkillListPane(props: Props) {
                     onClick={props.onCreateBlank}
                   >
                     新建
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost compact"
-                    disabled={props.busy}
-                    onClick={props.onImportFolder}
-                  >
-                    导入文件夹
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost compact"
-                    disabled={props.busy}
-                    onClick={props.onImportZip}
-                  >
-                    导入 zip
                   </button>
                   <button
                     type="button"

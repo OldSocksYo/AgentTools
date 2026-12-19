@@ -243,16 +243,6 @@ fn set_machine_name(machine_name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn import_skill_folder(
-    state: State<'_, AppSyncState>,
-    source_dir: String,
-) -> Result<String, String> {
-    let name = core_import_skill_folder(&open_paths()?, &source_dir).map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(name)
-}
-
-#[tauri::command]
 fn create_blank_skill(
     state: State<'_, AppSyncState>,
     skill_name: String,
@@ -266,7 +256,7 @@ fn create_blank_skill(
 fn import_skill_zip(
     state: State<'_, AppSyncState>,
     zip_path: String,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     let zip = PathBuf::from(zip_path.trim());
     if !zip.is_file() {
         return Err("找不到 zip 文件".into());
@@ -285,8 +275,8 @@ fn import_skill_zip(
                 "-Command",
                 &format!(
                     "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                    zip.display().to_string().replace('\'', "''"),
-                    dest.display().to_string().replace('\'', "''")
+                    ps_literal(&zip),
+                    ps_literal(&dest)
                 ),
             ])
             .status()
@@ -301,22 +291,97 @@ fn import_skill_zip(
         let _ = std::fs::remove_dir_all(&dest);
         return Err("当前版本只在 Windows 上导入 zip".into());
     }
-    let source = find_skill_root(&dest).ok_or_else(|| {
+    let sources = find_skill_roots(&dest);
+    if sources.is_empty() {
         let _ = std::fs::remove_dir_all(&dest);
-        "zip 里没有带 SKILL.md 的 skill 文件夹".to_string()
-    })?;
-    let result = core_import_skill_folder(&open_paths()?, &source.to_string_lossy());
+        return Err("zip 里没有带 SKILL.md 的 skill 文件夹".into());
+    }
+    let paths = open_paths()?;
+    let mut names = Vec::with_capacity(sources.len());
+    for source in &sources {
+        match core_import_skill_folder(&paths, &source.to_string_lossy()) {
+            Ok(name) => names.push(name),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dest);
+                return Err(e.to_string());
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(&dest);
-    let name = result.map_err(|e| e.to_string())?;
     mark_library_saved(&state);
-    Ok(name)
+    Ok(names)
 }
 
-fn find_skill_root(dir: &Path) -> Option<PathBuf> {
-    if dir.join("SKILL.md").is_file() {
-        return Some(dir.to_path_buf());
+#[tauri::command]
+fn export_skill_zip(skill_names: Vec<String>, zip_path: String) -> Result<usize, String> {
+    if skill_names.is_empty() {
+        return Err("库里还没有 skill 可导出".into());
     }
-    let entries = std::fs::read_dir(dir).ok()?;
+    let zip = PathBuf::from(zip_path.trim());
+    if zip.as_os_str().is_empty() {
+        return Err("未指定 zip 路径".into());
+    }
+    let library = core_library_path(&open_paths()?).map_err(|e| e.to_string())?;
+    let mut dirs = Vec::with_capacity(skill_names.len());
+    for raw in &skill_names {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err("skill name is required".into());
+        }
+        if name.contains(['/', '\\']) || name == "." || name == ".." {
+            return Err("invalid skill name".into());
+        }
+        let dir = library.join("skills").join(name);
+        if !dir.join("SKILL.md").is_file() {
+            return Err(format!("库里没有 skill「{name}」"));
+        }
+        dirs.push(dir);
+    }
+    if let Some(parent) = zip.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let paths = dirs
+            .iter()
+            .map(|dir| format!("'{}'", ps_literal(dir)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Compress-Archive -LiteralPath {paths} -DestinationPath '{}' -Force",
+                    ps_literal(&zip)
+                ),
+            ])
+            .status()
+            .map_err(|e| format!("无法打包 zip：{e}"))?;
+        if !status.success() {
+            return Err("打包 zip 失败".into());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        return Err("当前版本只在 Windows 上导出 zip".into());
+    }
+    Ok(dirs.len())
+}
+
+fn ps_literal(path: &Path) -> String {
+    path.display().to_string().replace('\'', "''")
+}
+
+fn find_skill_roots(dir: &Path) -> Vec<PathBuf> {
+    if dir.join("SKILL.md").is_file() {
+        return vec![dir.to_path_buf()];
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -324,11 +389,8 @@ fn find_skill_root(dir: &Path) -> Option<PathBuf> {
             found.push(path);
         }
     }
-    if found.len() == 1 {
-        found.into_iter().next()
-    } else {
-        None
-    }
+    found.sort();
+    found
 }
 
 #[tauri::command]
@@ -1343,8 +1405,8 @@ pub fn run() {
             open_app,
             set_library_path,
             set_machine_name,
-            import_skill_folder,
             import_skill_zip,
+            export_skill_zip,
             create_blank_skill,
             list_mcp_secret_keys,
             set_mcp_secrets,
