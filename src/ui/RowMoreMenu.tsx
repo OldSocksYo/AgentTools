@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type RowMenuItem = {
   id: string;
@@ -13,6 +14,40 @@ type Props = {
   disabled?: boolean;
   label?: string;
 };
+
+function MenuList({
+  items,
+  disabled,
+  menuId,
+  onPick,
+}: {
+  items: RowMenuItem[];
+  disabled: boolean;
+  menuId: string;
+  onPick: () => void;
+}) {
+  return (
+    <ul className="row-more-menu" role="menu" id={menuId}>
+      {items.map((item) => (
+        <li key={item.id} role="none">
+          <button
+            type="button"
+            role="menuitem"
+            className={item.danger ? "row-more-item danger" : "row-more-item"}
+            disabled={disabled || item.disabled}
+            onClick={(event) => {
+              event.stopPropagation();
+              onPick();
+              item.onSelect();
+            }}
+          >
+            {item.label}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function RowMoreMenu({
   items,
@@ -69,28 +104,80 @@ export default function RowMoreMenu({
         ⋯
       </button>
       {open ? (
-        <ul className="row-more-menu" role="menu" id={menuId}>
-          {items.map((item) => (
-            <li key={item.id} role="none">
-              <button
-                type="button"
-                role="menuitem"
-                className={
-                  item.danger ? "row-more-item danger" : "row-more-item"
-                }
-                disabled={disabled || item.disabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setOpen(false);
-                  item.onSelect();
-                }}
-              >
-                {item.label}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <MenuList
+          items={items}
+          disabled={disabled}
+          menuId={menuId}
+          onPick={() => setOpen(false)}
+        />
       ) : null}
     </div>
+  );
+}
+
+export function RowContextMenu({
+  items,
+  disabled = false,
+  point,
+  onClose,
+}: {
+  items: RowMenuItem[];
+  disabled?: boolean;
+  point: { x: number; y: number } | null;
+  onClose: () => void;
+}) {
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!point) {
+      return;
+    }
+    function onPointerDown() {
+      onClose();
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [point, onClose]);
+
+  if (!point || items.length === 0) {
+    return null;
+  }
+
+  return createPortal(
+    <ul
+      className="row-context-menu"
+      role="menu"
+      id={menuId}
+      style={{ left: point.x, top: point.y }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {items.map((item) => (
+        <li key={item.id} role="none">
+          <button
+            type="button"
+            role="menuitem"
+            className={item.danger ? "row-more-item danger" : "row-more-item"}
+            disabled={disabled || item.disabled}
+            onClick={(event) => {
+              event.stopPropagation();
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {item.label}
+          </button>
+        </li>
+      ))}
+    </ul>,
+    document.body,
   );
 }

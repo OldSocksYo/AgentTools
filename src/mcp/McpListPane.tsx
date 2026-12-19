@@ -1,15 +1,12 @@
-import { useMemo, type RefObject } from "react";
-import { MachineScopeMark } from "../ui/InstallScopeField";
+import { useMemo, useState, type RefObject } from "react";
 import NameSearch from "../ui/NameSearch";
+import PathReveal from "../ui/PathReveal";
 import { matchesNameQuery } from "../ui/nameQuery";
-import RowMoreMenu, { type RowMenuItem } from "../ui/RowMoreMenu";
-import {
-  expectedScopeChip,
-  primaryActionLabel,
-  sourceLabel,
-  sourceStatusChip,
-  sourceTone,
-} from "./labels";
+import RowMoreMenu, {
+  RowContextMenu,
+  type RowMenuItem,
+} from "../ui/RowMoreMenu";
+import { sourceStatusChip } from "./labels";
 import McpBatchBar from "./McpBatchBar";
 import type {
   McpClientScan,
@@ -67,8 +64,8 @@ type SharedProps = {
   nameFilterRef: RefObject<HTMLInputElement | null>;
   statusFilter: McpStatusFilter;
   onStatusFilter: (filter: McpStatusFilter) => void;
-  onResetFilters: () => void;
   machineReady: boolean;
+  onToggleSidebar?: () => void;
   machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
 };
@@ -94,17 +91,6 @@ function passesFilter(
     return source === "localOnly" && !ignored;
   }
   return source === filter;
-}
-
-function SecretMissingChip() {
-  return (
-    <span
-      className="status-chip tone-warn"
-      title="定义已经在库里，这台电脑的凭据里还没有对应密钥。密钥不会随库同步。"
-    >
-      缺密钥
-    </span>
-  );
 }
 
 function flattenGroups(groups: McpGroup[]): { entry: McpEntry; source: string }[] {
@@ -221,29 +207,34 @@ export default function McpListPane(props: Props) {
       <div className="skills-command">
         <div className="list-toolbar-main">
           <div className="list-context">
+            {props.onToggleSidebar ? (
+              <button
+                type="button"
+                className="btn ghost compact sidebar-toggle"
+                onClick={props.onToggleSidebar}
+              >
+                空间
+              </button>
+            ) : null}
             <h2 className="list-context-title">
               {props.mode === "client" && props.client
                 ? props.client.displayName
                 : "MCP 库"}
             </h2>
             {props.mode === "client" && props.client ? (
-              <div className="list-context-path" title={props.client.configPath}>
-                {props.client.format === "toml" ? "TOML" : "JSON"} ·{" "}
-                {props.client.configPath}
-                {props.client.writable ? "" : " · 只读"}
-              </div>
-            ) : (
-              <div className="list-context-path">
-                库里的 MCP，再安装到各个客户端
-              </div>
-            )}
+              <PathReveal
+                path={props.client.configPath}
+                suffix={`${props.client.format === "toml" ? " · TOML" : " · JSON"}${
+                  props.client.writable ? "" : " · 只读"
+                }`}
+              />
+            ) : null}
           </div>
           <div className="list-toolbar-row">
             <NameSearch
               inputRef={props.nameFilterRef}
               applied={props.nameQuery}
               onApply={props.onNameQuery}
-              onReset={props.onResetFilters}
               placeholder="搜索 server 名"
               label="搜索 server 名"
             />
@@ -274,27 +265,6 @@ export default function McpListPane(props: Props) {
               </div>
             </div>
           ) : null}
-          {props.mode === "library" && props.clients.length > 0 ? (
-            <div className="matrix-legend" aria-label="各客户端状态图例">
-              <span className="matrix-legend-label">各客户端</span>
-              <span className="matrix-legend-item">
-                <span className="matrix-dot tone-ok" aria-hidden />
-                一致
-              </span>
-              <span className="matrix-legend-item">
-                <span className="matrix-dot tone-warn" aria-hidden />
-                有改动
-              </span>
-              <span className="matrix-legend-item">
-                <span className="matrix-dot tone-miss" aria-hidden />
-                未安装
-              </span>
-              <span className="matrix-legend-item">
-                <span className="matrix-dot tone-neutral" aria-hidden />
-                未出现
-              </span>
-            </div>
-          ) : null}
         </div>
       </div>
 
@@ -308,7 +278,7 @@ export default function McpListPane(props: Props) {
               </span>
             </p>
           ) : visibleLibraryRows.length === 0 ? (
-            <p className="empty">没有匹配的 MCP。试试重置或换筛选。</p>
+            <p className="empty">没有匹配的 MCP。试试清空搜索或换筛选。</p>
           ) : (
             <LibraryMcpList
               rows={visibleLibraryRows}
@@ -323,7 +293,6 @@ export default function McpListPane(props: Props) {
               onDeleteNames={props.onDeleteNames}
               onExpectedRow={props.onExpectedRow}
               machineReady={props.machineReady}
-              machineName={props.machineName}
               onSetInstallScope={props.onSetInstallScope}
               onDiffRow={props.onDiffRow}
             />
@@ -350,7 +319,6 @@ export default function McpListPane(props: Props) {
             onIgnoreNames={props.onIgnoreNames}
             onUnignoreNames={props.onUnignoreNames}
             machineReady={props.machineReady}
-            machineName={props.machineName}
             onSetInstallScope={props.onSetInstallScope}
             nameQuery={props.nameQuery}
           />
@@ -363,6 +331,18 @@ export default function McpListPane(props: Props) {
           busy={props.busy}
           canDeleteLibrary={checkedCount > 0}
           onDeleteLibrary={() => props.onDeleteNames(checkedNames)}
+          selectAll={{
+            checked:
+              visibleLibraryRows.length > 0 &&
+              checkedCount === visibleLibraryRows.length,
+            indeterminate:
+              checkedCount > 0 && checkedCount < visibleLibraryRows.length,
+            onChange: (on) =>
+              props.onToggleAllChecked(
+                visibleLibraryRows.map((row) => row.name),
+                on,
+              ),
+          }}
         />
       ) : (
         <McpBatchBar
@@ -379,6 +359,12 @@ export default function McpListPane(props: Props) {
           onOverwrite={props.onOverwrite}
           canAdopt={props.canAdopt}
           onAdopt={props.onAdopt}
+          selectAll={{
+            checked:
+              visibleNameSet.size > 0 && checkedCount === visibleNameSet.size,
+            indeterminate: checkedCount > 0 && checkedCount < visibleNameSet.size,
+            onChange: (on) => props.onToggleAllChecked([...visibleNameSet], on),
+          }}
         />
       )}
     </section>
@@ -398,7 +384,6 @@ function LibraryMcpList({
   onDeleteNames,
   onExpectedRow,
   machineReady,
-  machineName,
   onSetInstallScope,
   onDiffRow,
 }: {
@@ -414,10 +399,14 @@ function LibraryMcpList({
   onDeleteNames: (names: string[]) => void;
   onExpectedRow: (row: McpLibraryRow) => void;
   machineReady: boolean;
-  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onDiffRow: (row: McpLibraryRow) => void;
 }) {
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    items: RowMenuItem[];
+  } | null>(null);
   const selectableNames = rows.map((row) => row.name);
   const checkedSelectable = selectableNames.filter((name) => checked[name]);
   const allChecked =
@@ -456,12 +445,8 @@ function LibraryMcpList({
           const canDiff = clients.some(
             (client) => row.clientStatuses[client.id] === "modified",
           );
-          const scope = expectedScopeChip(
-            row.expectedAgents,
-            (id) => clients.find((client) => client.id === id)?.displayName ?? id,
-          );
           const statusChip = sourceStatusChip(row.summarySource);
-          const primary = canInstall ? "安装" : canDiff ? "差异" : null;
+          const statusWord = row.secretsMissing ? "缺密钥" : statusChip.label;
           const moreItems: RowMenuItem[] = [
             {
               id: "expected",
@@ -480,7 +465,7 @@ function LibraryMcpList({
               danger: true,
             },
           ];
-          if (canInstall && primary !== "安装") {
+          if (canInstall) {
             moreItems.unshift({
               id: "install",
               label: "安装",
@@ -488,7 +473,7 @@ function LibraryMcpList({
               disabled: busy,
             });
           }
-          if (canDiff && primary !== "差异") {
+          if (canDiff) {
             moreItems.unshift({
               id: "diff",
               label: "差异",
@@ -497,7 +482,19 @@ function LibraryMcpList({
             });
           }
           return (
-            <li key={row.name} className="skill-flat-row">
+            <li
+              key={row.name}
+              className="skill-flat-row"
+              data-row-name={row.name}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setContextMenu({
+                  x: event.clientX,
+                  y: event.clientY,
+                  items: moreItems,
+                });
+              }}
+            >
               <label className="skill-check">
                 <input
                   type="checkbox"
@@ -510,72 +507,28 @@ function LibraryMcpList({
               <button
                 type="button"
                 className={selected ? "skill-row-btn selected" : "skill-row-btn"}
-                title={scope?.title || undefined}
                 onClick={() => onOpen(row)}
               >
                 <span className="skill-row-main">
                   <span className="skill-name">{row.name}</span>
-                  {statusChip ? (
-                    <span className={`status-chip tone-${statusChip.tone}`}>
-                      <span className="status-dot" aria-hidden />
-                      {statusChip.label}
-                    </span>
-                  ) : null}
-                  {row.secretsMissing ? <SecretMissingChip /> : null}
-                  <MachineScopeMark
-                    machines={row.expectedMachines}
-                    machineName={machineName}
-                  />
-                </span>
-                <span className="status-matrix" aria-label="各客户端状态">
-                  {clients.map((client) => {
-                    const source = row.clientStatuses[client.id];
-                    if (!source) {
-                      return (
-                        <span
-                          key={client.id}
-                          className="matrix-dot tone-neutral"
-                          title={`${client.displayName}：未出现`}
-                        />
-                      );
-                    }
-                    return (
-                      <span
-                        key={client.id}
-                        className={`matrix-dot tone-${sourceTone(source)}`}
-                        title={`${client.displayName}：${sourceLabel(source)}`}
-                      />
-                    );
-                  })}
+                  <span className={`row-status tone-${statusChip.tone}`}>
+                    {statusWord}
+                  </span>
                 </span>
               </button>
               <div className="row-actions">
-                {primary === "安装" ? (
-                  <button
-                    type="button"
-                    className="btn secondary compact"
-                    disabled={busy}
-                    onClick={() => onInstallRow(row)}
-                  >
-                    安装
-                  </button>
-                ) : null}
-                {primary === "差异" ? (
-                  <button
-                    type="button"
-                    className="btn secondary compact"
-                    disabled={busy}
-                    onClick={() => onDiffRow(row)}
-                  >
-                    差异
-                  </button>
-                ) : null}
                 <RowMoreMenu items={moreItems} disabled={busy} />
               </div>
             </li>
           );
         })}
       </ul>
+      <RowContextMenu
+        items={contextMenu?.items ?? []}
+        disabled={busy}
+        point={contextMenu}
+        onClose={() => setContextMenu(null)}
+      />
     </>
   );
 }
@@ -598,7 +551,6 @@ function ClientServerList({
   onIgnoreNames,
   onUnignoreNames,
   machineReady,
-  machineName,
   onSetInstallScope,
   nameQuery,
 }: {
@@ -619,10 +571,14 @@ function ClientServerList({
   onIgnoreNames: (names: string[]) => void;
   onUnignoreNames: (names: string[]) => void;
   machineReady: boolean;
-  machineName: string;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   nameQuery: string;
 }) {
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    items: RowMenuItem[];
+  } | null>(null);
   const rows = flattenGroups(groups).filter(
     (row) =>
       passesFilter(row.source, filter, row.entry.secretsMissing, Boolean(row.entry.ignored)) &&
@@ -642,7 +598,7 @@ function ClientServerList({
       <p className="empty">
         {groups.every((g) => g.servers.length === 0)
           ? "这个客户端还没有 MCP。"
-          : "没有匹配的 MCP。试试重置或换筛选。"}
+          : "没有匹配的 MCP。试试清空搜索或换筛选。"}
       </p>
     );
   }
@@ -673,8 +629,36 @@ function ClientServerList({
         const canSelect = source !== "notInstalled";
         const showCheck = canSelect && (canTransfer || client.writable);
         const statusChip = sourceStatusChip(source);
-        const primary = primaryActionLabel(source);
+        const statusWord = entry.ignored
+          ? "已忽略"
+          : entry.secretsMissing
+            ? "缺密钥"
+            : statusChip.label;
         const moreItems: RowMenuItem[] = [];
+        if (source === "notInstalled" && client.writable) {
+          moreItems.push({
+            id: "install",
+            label: "安装",
+            onSelect: () => onOpenEntry(entry, source),
+            disabled: busy,
+          });
+        }
+        if (source === "localOnly" && !entry.ignored) {
+          moreItems.push({
+            id: "import",
+            label: "收入库",
+            onSelect: () => onImportNames([entry.name]),
+            disabled: busy,
+          });
+        }
+        if (source === "modified") {
+          moreItems.push({
+            id: "diff",
+            label: "差异",
+            onSelect: () => onOpenEntry(entry, source),
+            disabled: busy,
+          });
+        }
         if (canTransfer) {
           moreItems.push(
             {
@@ -724,7 +708,19 @@ function ClientServerList({
           });
         }
         return (
-          <li key={`${source}-${entry.name}`} className="skill-flat-row">
+          <li
+            key={`${source}-${entry.name}`}
+            className="skill-flat-row"
+            data-row-name={entry.name}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setContextMenu({
+                x: event.clientX,
+                y: event.clientY,
+                items: moreItems,
+              });
+            }}
+          >
             {showCheck ? (
               <label className="skill-check">
                 <input
@@ -745,63 +741,24 @@ function ClientServerList({
             >
               <span className="skill-row-main">
                 <span className="skill-name">{entry.name}</span>
-                {statusChip ? (
-                  <span className={`status-chip tone-${statusChip.tone}`}>
-                    <span className="status-dot" aria-hidden />
-                    {statusChip.label}
-                  </span>
-                ) : null}
-                {entry.ignored ? (
-                  <span className="row-mark" title="已忽略，不计入未入库">
-                    已忽略
-                  </span>
-                ) : null}
-                {entry.inLibrary ? (
-                  <MachineScopeMark
-                    machines={entry.expectedMachines}
-                    machineName={machineName}
-                  />
-                ) : null}
-                {entry.secretsMissing ? <SecretMissingChip /> : null}
+                <span className={`row-status tone-${statusChip.tone}`}>
+                  {statusWord}
+                </span>
               </span>
             </button>
             <div className="row-actions">
-              {primary === "收入库" && !entry.ignored ? (
-                <button
-                  type="button"
-                  className="btn secondary compact"
-                  disabled={busy}
-                  onClick={() => onImportNames([entry.name])}
-                >
-                  收入库
-                </button>
-              ) : null}
-              {primary === "差异" ? (
-                <button
-                  type="button"
-                  className="btn secondary compact"
-                  disabled={busy}
-                  onClick={() => onOpenEntry(entry, source)}
-                >
-                  差异
-                </button>
-              ) : null}
-              {primary === "安装" && client.writable ? (
-                <button
-                  type="button"
-                  className="btn secondary compact"
-                  disabled={busy}
-                  onClick={() => onOpenEntry(entry, source)}
-                >
-                  安装
-                </button>
-              ) : null}
               <RowMoreMenu items={moreItems} disabled={busy} />
             </div>
           </li>
         );
       })}
     </ul>
+      <RowContextMenu
+        items={contextMenu?.items ?? []}
+        disabled={busy}
+        point={contextMenu}
+        onClose={() => setContextMenu(null)}
+      />
     </>
   );
 }

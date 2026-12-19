@@ -5,6 +5,8 @@ import { pickDirectory } from "./pickPath";
 import type { McpPage } from "./mcp/types";
 import AgentRegister from "./skills/AgentRegister";
 import type { SkillPage } from "./skills/types";
+import type { ThemePreference } from "./ui/theme";
+import useEscape from "./ui/useEscape";
 
 export type SyncMode = "off" | "git" | "webdav";
 
@@ -38,6 +40,8 @@ type Props = {
   ) => void;
   onError: (message: string | null) => void;
   onGitRemoteChange: (url: string) => void;
+  themePreference: ThemePreference;
+  onThemePreference: (preference: ThemePreference) => void;
   onClose: () => void;
 };
 
@@ -143,6 +147,8 @@ export default function SyncSettings({
   onStatusChange,
   onError,
   onGitRemoteChange,
+  themePreference,
+  onThemePreference,
   onClose,
 }: Props) {
   const [mode, setMode] = useState<SyncMode>("off");
@@ -163,6 +169,7 @@ export default function SyncSettings({
   const [skillPage, setSkillPage] = useState<SkillPage | null>(null);
   const [mcpPage, setMcpPage] = useState<McpPage | null>(null);
   const recordRef = useRef<HTMLButtonElement>(null);
+  useEscape(!recording, onClose);
 
   useEffect(() => {
     let cancelled = false;
@@ -353,59 +360,75 @@ export default function SyncSettings({
       {loading ? (
         <p className="empty">读取中…</p>
       ) : (
-        <div className="settings-cards">
-          <div className="settings-col">
+        <div className="settings-stack">
           <section className="settings-card">
             <h3 className="settings-section-title">本机</h3>
             <p className="sync-settings-lead">
-              本机档案在 %APPDATA%\AgentTools\（每台电脑各自一份）。库默认在 exe 同级的
-              data\，可随程序文件夹一起用坚果云同步。更换库路径只改本机指向，不移动、不复制文件。
+              本机档案在 %APPDATA%\AgentTools\。更换库路径只改指向，不移动文件。
             </p>
-            <dl className="settings-readonly">
+            <div className="settings-row">
               <div>
-                <dt>机器名</dt>
-                <dd>{machineName || "—"}</dd>
+                <div className="settings-row-label">外观</div>
+                <div className="settings-row-hint">浅色、深色，或跟随系统。</div>
               </div>
-              <div>
-                <dt>库路径</dt>
-                <dd className="settings-path" title={libraryPath}>
+              <div className="settings-row-control">
+                <select
+                  className="status-select"
+                  value={themePreference}
+                  aria-label="外观"
+                  onChange={(event) =>
+                    onThemePreference(event.target.value as ThemePreference)
+                  }
+                >
+                  <option value="light">浅色</option>
+                  <option value="dark">深色</option>
+                  <option value="system">跟随系统</option>
+                </select>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div className="settings-row-label">机器名</div>
+              <div className="settings-row-control">{machineName || "—"}</div>
+            </div>
+            <div className="settings-row settings-row-path">
+              <div className="settings-row-label">库路径</div>
+              <div className="settings-row-control library-path-actions">
+                <div className="settings-path" title={libraryPath}>
                   {libraryPath || "—"}
-                </dd>
+                </div>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  disabled={pathSaving}
+                  onClick={() =>
+                    void pickDirectory("选择库文件夹").then((path) => {
+                      if (path) {
+                        void changeLibrary(path);
+                      }
+                    })
+                  }
+                >
+                  选择文件夹
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={
+                    pathSaving ||
+                    !portableLibraryPath ||
+                    pathsEqual(portableLibraryPath, libraryPath)
+                  }
+                  onClick={() => void changeLibrary(portableLibraryPath)}
+                >
+                  恢复为程序旁边的 data
+                </button>
               </div>
-            </dl>
-            <div className="library-path-actions">
-              <button
-                type="button"
-                className="btn secondary"
-                disabled={pathSaving}
-                onClick={() =>
-                  void pickDirectory("选择库文件夹").then((path) => {
-                    if (path) {
-                      void changeLibrary(path);
-                    }
-                  })
-                }
-              >
-                选择文件夹
-              </button>
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={
-                  pathSaving ||
-                  !portableLibraryPath ||
-                  pathsEqual(portableLibraryPath, libraryPath)
-                }
-                onClick={() => void changeLibrary(portableLibraryPath)}
-              >
-                恢复为程序旁边的 data
-              </button>
             </div>
           </section>
 
           <section className="settings-card">
             <h3 className="settings-section-title">同步</h3>
-            <p className="sync-settings-lead">同一时刻只能选一种。顶栏显示这台机器的状态。</p>
+            <p className="sync-settings-lead">同一时刻只能选一种。</p>
             <fieldset className="sync-mode-list" disabled={saving || webdavSaving || gitRemoteSaving}>
               <legend className="visually-hidden">同步方式</legend>
               {OPTIONS.map((option) => {
@@ -442,8 +465,7 @@ export default function SyncSettings({
                   />
                 </label>
                 <p className="sync-settings-lead">
-                  远端绑在库目录自己的仓库上。库若落在别的仓库里面，保存会被拒绝，也不会改那个仓库。提交身份使用本机
-                  Git 配置（user.name / user.email），此处不设置。
+                  远端绑在库目录自己的仓库上。提交身份用本机 Git 配置。
                 </p>
                 <button type="submit" className="webdav-save" disabled={gitRemoteSaving}>
                   {gitRemoteSaving ? "保存中…" : "保存远端"}
@@ -516,34 +538,35 @@ export default function SyncSettings({
 
           <section className="settings-card">
             <h3 className="settings-section-title">全局快捷键</h3>
-            <p className="sync-settings-lead">
-              未录制时不抢键。点下方按钮后按下组合键即可写入本机档案。
-            </p>
-            <div className="hotkey-record">
-              <p className="hotkey-current" aria-live="polite">
-                {hotkey ? `当前：${hotkey}` : "当前：未设置"}
-              </p>
-              <button
-                ref={recordRef}
-                type="button"
-                className={recording ? "hotkey-record-button recording" : "hotkey-record-button"}
-                disabled={hotkeySaving}
-                onClick={() => {
-                  setRecording(true);
-                  recordRef.current?.focus();
-                }}
-                onKeyDown={onHotkeyKeyDown}
-              >
-                {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
-              </button>
+            <p className="sync-settings-lead">未录制时不抢键。点按钮后按下组合键即可写入。</p>
+            <div className="settings-row">
+              <div>
+                <div className="settings-row-label">当前快捷键</div>
+                <p className="hotkey-current" aria-live="polite">
+                  {hotkey || "未设置"}
+                </p>
+              </div>
+              <div className="settings-row-control">
+                <button
+                  ref={recordRef}
+                  type="button"
+                  className={recording ? "hotkey-record-button recording" : "hotkey-record-button"}
+                  disabled={hotkeySaving}
+                  onClick={() => {
+                    setRecording(true);
+                    recordRef.current?.focus();
+                  }}
+                  onKeyDown={onHotkeyKeyDown}
+                >
+                  {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
+                </button>
+              </div>
             </div>
           </section>
-          </div>
 
-          <div className="settings-col">
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 Agent</h3>
-            <p className="sync-settings-lead">预置或自己填的技能目录；工作台「Agent」页只看这里登记的项。</p>
+            <p className="sync-settings-lead">工作台只看这里登记的技能目录。</p>
             <AgentRegister
               page={skillPage}
               onRegistered={(result) => {
@@ -556,9 +579,7 @@ export default function SyncSettings({
 
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 MCP 客户端</h3>
-            <p className="sync-settings-lead">
-              Grok Build / Claude / Qoder / Codex；密钥留在本机凭据，不进库。
-            </p>
+            <p className="sync-settings-lead">密钥留在本机凭据，不进库。</p>
             <McpClientRegister
               page={mcpPage}
               onRegistered={(result) => {
@@ -568,7 +589,6 @@ export default function SyncSettings({
               onError={onError}
             />
           </section>
-          </div>
         </div>
       )}
     </section>

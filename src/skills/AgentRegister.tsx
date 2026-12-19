@@ -1,6 +1,7 @@
 import { FormEvent, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { pickDirectory } from "../pickPath";
+import useEscape from "../ui/useEscape";
 import {
   emptyCustom,
   type AgentScan,
@@ -43,6 +44,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
   const [busy, setBusy] = useState(false);
   const [matchView, setMatchView] = useState<MatchView | null>(null);
   const busyRef = useRef(false);
+  useEscape(matchView !== null, () => setMatchView(null));
 
   const registeredIds = new Set(page?.agents.map((agent) => agent.id) ?? []);
   const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));

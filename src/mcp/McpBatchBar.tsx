@@ -14,6 +14,11 @@ type Props = {
   onDelete?: () => void;
   canDeleteLibrary?: boolean;
   onDeleteLibrary?: () => void;
+  selectAll?: {
+    checked: boolean;
+    indeterminate: boolean;
+    onChange: (checked: boolean) => void;
+  };
 };
 
 export default function McpBatchBar({
@@ -32,6 +37,7 @@ export default function McpBatchBar({
   onDelete,
   canDeleteLibrary = false,
   onDeleteLibrary,
+  selectAll,
 }: Props) {
   if (checkedCount < 1) {
     return null;
@@ -43,6 +49,21 @@ export default function McpBatchBar({
 
   return (
     <div className="batch-float" role="toolbar" aria-label="批量操作">
+      {selectAll ? (
+        <label className="list-select-all">
+          <input
+            type="checkbox"
+            checked={selectAll.checked}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = selectAll.indeterminate;
+              }
+            }}
+            onChange={(event) => selectAll.onChange(event.target.checked)}
+          />
+          <span>全选</span>
+        </label>
+      ) : null}
       <span className="transfer-count">已选 {checkedCount}</span>
       {canImport && onImport ? (
         <button type="button" className="btn primary" disabled={busy} onClick={onImport}>

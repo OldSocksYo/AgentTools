@@ -7,6 +7,13 @@ import { formatInvokeError } from "./formatError";
 import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
 import SyncSettings, { type LibraryPlaceInfo, type SyncMode } from "./SyncSettings";
+import {
+  applyThemePreference,
+  readThemePreference,
+  subscribeSystemTheme,
+  writeThemePreference,
+  type ThemePreference,
+} from "./ui/theme";
 
 type AppPage = "skills" | "mcp";
 
@@ -84,6 +91,9 @@ export default function App() {
   const [gitRemoteUrl, setGitRemoteUrl] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [focusSearchNonce, setFocusSearchNonce] = useState(0);
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
+    readThemePreference(),
+  );
   const [scanEpoch, setScanEpoch] = useState(0);
   const [watchCatalog, setWatchCatalog] = useState(false);
   const stampRef = useRef<string | null>(null);
@@ -121,6 +131,30 @@ export default function App() {
     },
     [],
   );
+
+  useEffect(() => {
+    applyThemePreference(themePreference);
+    return subscribeSystemTheme(() => {
+      if (themePreference === "system") {
+        applyThemePreference("system");
+      }
+    });
+  }, [themePreference]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey && event.key.toLowerCase() === "f")) {
+        return;
+      }
+      if (showSyncSettings) {
+        return;
+      }
+      event.preventDefault();
+      setFocusSearchNonce((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showSyncSettings]);
 
   useEffect(() => {
     let cancelled = false;
@@ -399,6 +433,7 @@ export default function App() {
         <McpPage
           onError={reportError}
           onProgress={reportProgress}
+          focusSearchNonce={focusSearchNonce}
           scanEpoch={scanEpoch}
           machineName={opened?.machineName ?? ""}
         />
@@ -418,6 +453,11 @@ export default function App() {
             onListsChanged={() => void noteStamp()}
             onError={reportError}
             onGitRemoteChange={setGitRemoteUrl}
+            themePreference={themePreference}
+            onThemePreference={(next) => {
+              writeThemePreference(next);
+              setThemePreference(next);
+            }}
             onClose={() => {
               void noteStamp();
               setShowSyncSettings(false);

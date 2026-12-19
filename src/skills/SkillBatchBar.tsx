@@ -26,6 +26,11 @@ type Props = {
   onDeleteLibrary?: () => void;
   canDedupe?: boolean;
   onDedupe?: () => void;
+  selectAll?: {
+    checked: boolean;
+    indeterminate: boolean;
+    onChange: (checked: boolean) => void;
+  };
 };
 
 export default function SkillBatchBar({
@@ -44,41 +49,51 @@ export default function SkillBatchBar({
   onDelete,
   canUpgrade = false,
   onUpgrade,
-  upgradableCount = 0,
-  onUpgradeAll,
-  onDismissUpgradeAll,
   canInstall = false,
   onInstall,
   canDeleteLibrary = false,
   onDeleteLibrary,
   canDedupe = false,
   onDedupe,
+  selectAll,
 }: Props) {
-  const showUpgradeAll =
-    upgradableCount > 0 && !canUpgrade && typeof onUpgradeAll === "function";
-  const hasSelectionActions =
-    checkedCount >= 1 &&
-    (writable ||
-      canTransfer ||
-      canImport ||
-      canOverwrite ||
-      canAdopt ||
-      canUpgrade ||
-      canInstall ||
-      canDeleteLibrary ||
-      canDedupe);
+  if (checkedCount < 1) {
+    return null;
+  }
 
-  if (!hasSelectionActions && !showUpgradeAll) {
+  const hasSelectionActions =
+    writable ||
+    canTransfer ||
+    canImport ||
+    canOverwrite ||
+    canAdopt ||
+    canUpgrade ||
+    canInstall ||
+    canDeleteLibrary ||
+    canDedupe;
+
+  if (!hasSelectionActions && !selectAll) {
     return null;
   }
 
   return (
     <div className="batch-float" role="toolbar" aria-label="批量操作">
-      {checkedCount >= 1 ? (
-        <span className="transfer-count">已选 {checkedCount}</span>
-      ) : (
-        <span className="transfer-count">发现可升级 {upgradableCount}</span>
-      )}
+      {selectAll ? (
+        <label className="list-select-all">
+          <input
+            type="checkbox"
+            checked={selectAll.checked}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = selectAll.indeterminate;
+              }
+            }}
+            onChange={(event) => selectAll.onChange(event.target.checked)}
+          />
+          <span>全选</span>
+        </label>
+      ) : null}
+      <span className="transfer-count">已选 {checkedCount}</span>
       {canInstall && onInstall ? (
         <button type="button" className="btn primary" disabled={busy} onClick={onInstall}>
           安装
@@ -107,26 +122,6 @@ export default function SkillBatchBar({
       {canDedupe && onDedupe && checkedCount >= 1 ? (
         <button type="button" className="btn secondary" disabled={busy} onClick={onDedupe}>
           去重
-        </button>
-      ) : null}
-      {showUpgradeAll ? (
-        <button
-          type="button"
-          className="btn primary"
-          disabled={busy}
-          onClick={onUpgradeAll}
-        >
-          升级全部可升级 {upgradableCount}
-        </button>
-      ) : null}
-      {showUpgradeAll && checkedCount < 1 && onDismissUpgradeAll ? (
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={busy}
-          onClick={onDismissUpgradeAll}
-        >
-          关闭
         </button>
       ) : null}
       {canTransfer && checkedCount >= 1 && onCopy && onMigrate ? (

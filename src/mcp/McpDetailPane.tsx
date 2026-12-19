@@ -1,5 +1,5 @@
 import TextDiffView from "../ui/TextDiffView";
-import { sourceLabel, sourceTone } from "./labels";
+import { sourceLabel } from "./labels";
 import type {
   McpClientScan,
   McpDiffSides,
@@ -12,11 +12,9 @@ type Props = {
   selected: SelectedMcp;
   libraryRow: McpLibraryRow | null;
   selectedClient: McpClientScan | null;
+  clients?: McpClientScan[];
   busy: boolean;
   diff: McpDiffSides | null;
-  onInstall: () => void;
-  onOverwrite: () => void;
-  onAdopt: () => void;
 };
 
 export default function McpDetailPane(props: Props) {
@@ -31,36 +29,24 @@ function DetailBody(props: Props) {
   const { selected, libraryRow, viewMode } = props;
   const source = selected.source;
   const clientView = viewMode === "client";
-  const canWrite = Boolean(props.selectedClient?.writable);
 
-  const showInstall = clientView && source === "notInstalled";
   const showDiffActions = clientView && source === "modified";
 
   return (
     <div className="skill-detail">
-      {showDiffActions ? null : (
-        <header className="detail-head">
-          <div className="detail-head-main">
-            <h2 className="skills-heading">{selected.entry.name}</h2>
-            <span className={`status-chip tone-${sourceTone(source)}`}>
-              <span className="status-dot" aria-hidden />
-              {sourceLabel(source)}
-            </span>
-          </div>
-          {showInstall ? (
-            <div className="detail-head-actions">
-              <button
-                type="button"
-                className="btn primary compact"
-                disabled={props.busy || !canWrite}
-                onClick={props.onInstall}
-              >
-                安装
-              </button>
+      {viewMode === "library" && libraryRow ? (
+        <dl className="inspector-meta">
+          {Object.entries(libraryRow.clientStatuses).map(([id, status]) => (
+            <div key={id}>
+              <dt>
+                {props.clients?.find((client) => client.id === id)?.displayName ??
+                  id}
+              </dt>
+              <dd>{sourceLabel(status)}</dd>
             </div>
-          ) : null}
-        </header>
-      )}
+          ))}
+        </dl>
+      ) : null}
       {selected.entry.secretsMissing || libraryRow?.secretsMissing ? (
         <p className="detail-action-hint">
           定义已经在库里，这台电脑的凭据里还没有对应密钥。密钥不会随库同步。

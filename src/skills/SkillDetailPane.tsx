@@ -1,12 +1,14 @@
 import TextDiffView from "../ui/TextDiffView";
-import { sourceLabel, sourceTone } from "./labels";
+import { sourceLabel } from "./labels";
 import SkillPreview from "./SkillPreview";
 import type {
+  LibrarySkillRow,
   SelectedSkill,
   SkillDiffSides,
   SkillPreviewData,
   SlotScan,
 } from "./types";
+import type { AgentScan } from "./types";
 
 type Props = {
   viewMode: "library" | "agent";
@@ -27,6 +29,9 @@ type Props = {
   onUpgrade?: () => void;
   cliWarnings: string[];
   cliMessage: string | null;
+  libraryRow?: LibrarySkillRow | null;
+  agents?: AgentScan[];
+  duplicateMark?: string;
 };
 
 export default function SkillDetailPane(props: Props) {
@@ -41,50 +46,54 @@ function SkillDetailBody(props: Props) {
   const { selectedSkill } = props;
   const source = selectedSkill.source;
   const agentView = props.viewMode === "agent";
-  const canWriteSlot = Boolean(props.selectedSlot?.writable);
 
-  const showInstall = agentView && source === "notInstalled" && canWriteSlot;
-  const showUpgrade = agentView && source === "upgradable";
   const showDiffActions = agentView && source === "modified";
+  const libraryRow = props.libraryRow ?? null;
+  const agents = props.agents ?? [];
 
   return (
     <div className="skill-detail">
-      {showDiffActions ? null : (
-        <header className="detail-head">
-          <div className="detail-head-main">
-            <h2 className="skills-heading">{selectedSkill.skill.name}</h2>
-            <span className={`status-chip tone-${sourceTone(source)}`}>
-              <span className="status-dot" aria-hidden />
-              {sourceLabel(source)}
-            </span>
-          </div>
-          {showInstall || showUpgrade ? (
-            <div className="detail-head-actions">
-              {showInstall ? (
-                <button
-                  type="button"
-                  className="btn primary compact"
-                  disabled={props.busy}
-                  onClick={props.onInstall}
-                >
-                  安装到这个 Agent
-                </button>
-              ) : null}
-              {showUpgrade ? (
-                <button
-                  type="button"
-                  className="btn primary compact"
-                  disabled={props.busy}
-                  title="上游有新版本时执行 npx skills update，不会用库覆盖这个 Agent"
-                  onClick={props.onUpgrade}
-                >
-                  升级
-                </button>
-              ) : null}
+      {libraryRow && agents.length > 0 ? (
+        <dl className="inspector-meta">
+          {agents.map((agent) => (
+            <div key={agent.id}>
+              <dt>{agent.displayName}</dt>
+              <dd>
+                {libraryRow.agentStatuses[agent.id]
+                  ? sourceLabel(libraryRow.agentStatuses[agent.id])
+                  : "未出现"}
+              </dd>
+            </div>
+          ))}
+          {props.duplicateMark ? (
+            <div>
+              <dt>重复</dt>
+              <dd>{props.duplicateMark}</dd>
             </div>
           ) : null}
-        </header>
-      )}
+          {libraryRow.alsoReadCollision ? (
+            <div>
+              <dt>冲突</dt>
+              <dd>同名冲突</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : props.duplicateMark || selectedSkill.skill.alsoReadCollision ? (
+        <dl className="inspector-meta">
+          {props.duplicateMark ? (
+            <div>
+              <dt>重复</dt>
+              <dd>{props.duplicateMark}</dd>
+            </div>
+          ) : null}
+          {selectedSkill.skill.alsoReadCollision ? (
+            <div>
+              <dt>冲突</dt>
+              <dd>同名冲突</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
 
       {showDiffActions ? (
         <div className="skill-detail-block skill-diff-block">
@@ -120,6 +129,7 @@ function SkillDetailBody(props: Props) {
           preview={props.preview}
           loading={props.previewLoading}
           error={props.previewError}
+          hideTitle={selectedSkill.skill.name}
         />
       )}
 

@@ -24,6 +24,9 @@ import { sourceLabel } from "./skills/labels";
 import { formatInvokeError } from "./formatError";
 import { matchesNameQuery } from "./ui/nameQuery";
 import BatchSyncDialog from "./ui/BatchSyncDialog";
+import RowMoreMenu, { type RowMenuItem } from "./ui/RowMoreMenu";
+import useEscape from "./ui/useEscape";
+import useListKeys from "./ui/useListKeys";
 import ExpectedInstallDialog from "./skills/ExpectedInstallDialog";
 import ImportAllLocalDialog from "./skills/ImportAllLocalDialog";
 import ImportBatchDialog from "./skills/ImportBatchDialog";
@@ -228,6 +231,7 @@ export default function SkillsPage({
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
   const [cliWarnings, setCliWarnings] = useState<string[]>([]);
   const [cliMessage, setCliMessage] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copyDiffSkill, setCopyDiffSkill] = useState<string | null>(null);
   const [copyDiffFiles, setCopyDiffFiles] = useState<string[]>([]);
   const [copyDiffPath, setCopyDiffPath] = useState<string | null>(null);
@@ -2013,18 +2017,88 @@ export default function SkillsPage({
       pendingLockRepair,
   );
 
-  useEffect(() => {
-    if (!drawerOpen || dialogOpen) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeDrawer();
+  useEscape(dialogOpen && !busy, () => {
+    setPendingTargetPick(null);
+    setPendingImportNames(null);
+    setPendingImportAll(null);
+    setPendingBatchSync(null);
+    setPendingLibraryInstallNames(null);
+    setPendingLibraryExpected(null);
+    setPendingLibraryMeta(null);
+    setPendingTransfer(null);
+    setPendingDelete(null);
+    setPendingLibraryDelete(null);
+    setPendingDedupe(null);
+    setPendingUpgradeAdopt(null);
+    setPendingLockRepair(null);
+    setLockRepairBusyMode(null);
+    setCopyDiffSkill(null);
+  });
+  useEscape(drawerOpen && !dialogOpen, closeDrawer);
+
+  const selectedLibraryRow =
+    view === "library" && selectedSkill
+      ? (libraryRows.find((row) => row.name === selectedSkill.skill.name) ?? null)
+      : null;
+  const libraryInstallable =
+    selectedLibraryRow != null &&
+    writableNotInstalledSlots(page?.agents ?? [], selectedLibraryRow.name).length > 0;
+
+  useListKeys({
+    enabled: !dialogOpen,
+    names: [],
+    selectedName: selectedSkill?.skill.name ?? null,
+    onSelect: (name) => {
+      if (view === "library") {
+        const row = libraryRows.find((item) => item.name === name);
+        if (row) {
+          openLibrarySkill(row);
+        }
+        return;
       }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen, dialogOpen]);
+      for (const group of listed.groups) {
+        const skill = group.skills.find((item) => item.name === name);
+        if (skill) {
+          openSkill(skill, group.source);
+          return;
+        }
+      }
+    },
+    onOpen: (name) => {
+      if (view === "library") {
+        const row = libraryRows.find((item) => item.name === name);
+        if (row) {
+          openLibrarySkill(row);
+        }
+        return;
+      }
+      for (const group of listed.groups) {
+        const skill = group.skills.find((item) => item.name === name);
+        if (skill) {
+          openSkill(skill, group.source);
+          return;
+        }
+      }
+    },
+    onSelectAll: () => {
+      if (view === "library") {
+        toggleAllChecked(
+          libraryRows.map((row) => row.name),
+          true,
+        );
+        return;
+      }
+      const names: string[] = [];
+      for (const group of listed.groups) {
+        for (const skill of group.skills) {
+          if (group.source !== "notInstalled") {
+            names.push(skill.name);
+          }
+        }
+      }
+      toggleAllChecked(names, true);
+    },
+  });
 
   return (
     <>
@@ -2041,7 +2115,15 @@ export default function SkillsPage({
       onPick={openInbox}
       onFill={() => void fillThisMachine()}
     />
-    <div className={drawerOpen ? "skills-page with-detail" : "skills-page"}>
+    <div
+      className={[
+        "skills-page",
+        drawerOpen ? "with-detail" : "",
+        sidebarOpen ? "sidebar-open" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
       <SkillSidebar
         page={page}
         view={view}
@@ -2084,7 +2166,6 @@ export default function SkillsPage({
           onImportAllLocal={() => void beginImportAllLocal()}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
-          onResetFilters={() => setStatusFilter("all")}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
@@ -2094,6 +2175,7 @@ export default function SkillsPage({
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateMarks={libraryDuplicateMarks}
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
         />
       ) : (
         <SkillListPane
@@ -2130,7 +2212,6 @@ export default function SkillsPage({
           onAdopt={() => setPendingBatchSync("adopt")}
           nameQuery={nameQuery}
           onNameQuery={(q) => void applyFilter(q)}
-          onResetFilters={() => setStatusFilter("all")}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
@@ -2150,6 +2231,7 @@ export default function SkillsPage({
           onUpgrade={() => void runUpgrade(checkedUpgradable)}
           upgradableNames={slotUpgradableNames}
           onUpgradeNames={(names) => void runUpgrade(names)}
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
           upgradePromptHidden={upgradePromptHidden}
           onDismissUpgradePrompt={() => setUpgradePromptHidden(true)}
           emptyHint={
@@ -2379,6 +2461,14 @@ export default function SkillsPage({
         />
       ) : null}
 
+      {drawerOpen ? (
+        <button
+          type="button"
+          className="inspector-overlay-scrim"
+          aria-label="关闭详情"
+          onClick={closeDrawer}
+        />
+      ) : null}
       {drawerOpen && selectedSkill ? (
         <aside
           className="skills-detail-column"
@@ -2386,34 +2476,82 @@ export default function SkillsPage({
           aria-label={selectedSkill.skill.name}
         >
           <div className="drawer-header">
-            <p className="drawer-crumb">
-              {detailContextLabel}
-              {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
-            </p>
             <div className="drawer-title-row">
-              <h2 className="drawer-title">{selectedSkill.skill.name}</h2>
+              <div>
+                <h2 className="drawer-title">{selectedSkill.skill.name}</h2>
+                <p className="drawer-status">
+                  {detailContextLabel}
+                  {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
+                </p>
+              </div>
               <div className="drawer-title-actions">
+                {view === "library" && libraryInstallable && selectedLibraryRow ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() => openLibraryInstall([selectedLibraryRow.name])}
+                  >
+                    安装
+                  </button>
+                ) : null}
+                {view !== "library" &&
+                selectedSkill.source === "notInstalled" &&
+                detailSlot?.writable ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() => void installSelected()}
+                  >
+                    安装
+                  </button>
+                ) : null}
+                {view !== "library" && selectedSkill.source === "localOnly" ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() => openImportNames([selectedSkill.skill.name])}
+                  >
+                    收入库
+                  </button>
+                ) : null}
                 {view !== "library" && selectedSkill.source === "modified" ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn primary compact"
-                      disabled={busy || !detailSlot?.writable}
-                      title={`用库里的正文覆盖${detailContextLabel}，库不动`}
-                      onClick={() => void overwriteSelected()}
-                    >
-                      {`用库覆盖${detailContextLabel}`}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn secondary compact"
-                      disabled={busy}
-                      title={`把${detailContextLabel}的正文写回库，${detailContextLabel}不动`}
-                      onClick={() => void adoptSelected()}
-                    >
-                      {`${detailContextLabel} 写回库`}
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy || !detailSlot?.writable}
+                    title={`用库里的正文覆盖${detailContextLabel}，库不动`}
+                    onClick={() => void overwriteSelected()}
+                  >
+                    用库覆盖
+                  </button>
+                ) : null}
+                {view !== "library" && selectedSkill.source === "upgradable" ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() => void runUpgrade([selectedSkill.skill.name])}
+                  >
+                    升级
+                  </button>
+                ) : null}
+                {view !== "library" && selectedSkill.source === "modified" ? (
+                  <RowMoreMenu
+                    items={
+                      [
+                        {
+                          id: "adopt",
+                          label: "写回库",
+                          onSelect: () => void adoptSelected(),
+                          disabled: busy,
+                        },
+                      ] satisfies RowMenuItem[]
+                    }
+                    disabled={busy}
+                  />
                 ) : null}
                 <button
                   type="button"
@@ -2447,6 +2585,13 @@ export default function SkillsPage({
             }}
             cliWarnings={cliWarnings}
             cliMessage={cliMessage}
+            libraryRow={selectedLibraryRow}
+            agents={page?.agents ?? []}
+            duplicateMark={
+              view === "library"
+                ? libraryDuplicateMarks.get(selectedSkill.skill.name)
+                : agentDuplicateMarks.get(selectedSkill.skill.name)
+            }
           />
         </aside>
       ) : null}

@@ -3,17 +3,15 @@ import type { RefObject } from "react";
 type Props = {
   applied: string;
   onApply: (query: string) => void;
-  onReset: () => void;
   placeholder: string;
   label: string;
   inputRef?: RefObject<HTMLInputElement | null>;
 };
 
-/** The visible text is the filter. 重置 clears the query and the type filters. */
+/** Instant filter. Esc clears the query while the field is focused. */
 export default function NameSearch({
   applied,
   onApply,
-  onReset,
   placeholder,
   label,
   inputRef,
@@ -26,27 +24,16 @@ export default function NameSearch({
         value={applied}
         onChange={(event) => onApply(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
+          if (event.key === "Escape" && applied) {
             event.preventDefault();
-            onApply(applied);
+            event.stopPropagation();
+            onApply("");
           }
         }}
         placeholder={placeholder}
         aria-label={label}
+        title="Ctrl+F 聚焦搜索，Esc 清空"
       />
-      <button type="button" className="name-search-go" onClick={() => onApply(applied)}>
-        搜索
-      </button>
-      <button
-        type="button"
-        className="name-search-reset"
-        onClick={() => {
-          onApply("");
-          onReset();
-        }}
-      >
-        重置
-      </button>
     </div>
   );
 }

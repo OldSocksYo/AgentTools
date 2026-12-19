@@ -15,6 +15,7 @@ type Props = {
   preview: SkillPreviewData | null;
   loading: boolean;
   error: string | null;
+  hideTitle?: string;
 };
 
 type ParsedSkillMd = {
@@ -85,7 +86,7 @@ function MarkdownLink({
   );
 }
 
-export default function SkillPreview({ preview, loading, error }: Props) {
+export default function SkillPreview({ preview, loading, error, hideTitle }: Props) {
   const proseRef = useRef<HTMLDivElement | null>(null);
   const lastScrollTop = useRef(0);
   const [metaCollapsed, setMetaCollapsed] = useState(false);
@@ -146,7 +147,13 @@ export default function SkillPreview({ preview, loading, error }: Props) {
   }
 
   const originLabel = preview.origin === "slot" ? "这个 Agent" : "技能库";
-  const hasMeta = Boolean(parsed.title || parsed.description || parsed.meta.length > 0);
+  const previewTitle =
+    parsed.title &&
+    hideTitle &&
+    parsed.title.trim().toLowerCase() === hideTitle.trim().toLowerCase()
+      ? null
+      : parsed.title;
+  const hasMeta = Boolean(previewTitle || parsed.description || parsed.meta.length > 0);
 
   function onProseScroll() {
     const el = proseRef.current;
@@ -199,7 +206,7 @@ export default function SkillPreview({ preview, loading, error }: Props) {
             aria-hidden={metaCollapsed}
           >
             <div className="skill-preview-meta-inner">
-              {parsed.title ? <p className="skill-preview-title">{parsed.title}</p> : null}
+              {previewTitle ? <p className="skill-preview-title">{previewTitle}</p> : null}
               {parsed.description ? (
                 <p className="skill-preview-desc">{parsed.description}</p>
               ) : null}
@@ -227,7 +234,7 @@ export default function SkillPreview({ preview, loading, error }: Props) {
               }
             }}
           >
-            {parsed.title ?? preview.skillName} · 展开信息
+            {previewTitle ?? preview.skillName} · 展开信息
           </button>
         ) : null}
         <div

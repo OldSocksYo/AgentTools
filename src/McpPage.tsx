@@ -16,6 +16,9 @@ import { sourceLabel } from "./mcp/labels";
 import { matchesNameQuery } from "./ui/nameQuery";
 import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
 import BatchSyncDialog from "./ui/BatchSyncDialog";
+import RowMoreMenu from "./ui/RowMoreMenu";
+import useEscape from "./ui/useEscape";
+import useListKeys from "./ui/useListKeys";
 import type {
   CopyMcpResult,
   DeleteLibraryMcpPreview,
@@ -61,11 +64,13 @@ function findEntry(
 export default function McpPage({
   onError,
   onProgress,
+  focusSearchNonce = 0,
   scanEpoch = 0,
   machineName = "",
 }: {
   onError: (message: string | null) => void;
   onProgress?: (label: string | null) => void;
+  focusSearchNonce?: number;
   /** Increments when the catalog changes. 0 waits for the first open. */
   scanEpoch?: number;
   machineName?: string;
@@ -97,6 +102,7 @@ export default function McpPage({
   const [pendingDelete, setPendingDelete] = useState<PendingMcpDelete | null>(null);
   const [pendingLibraryDelete, setPendingLibraryDelete] =
     useState<PendingLibraryMcpDelete | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const pendingOpenRef = useRef<{ clientId: string; name: string } | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -603,23 +609,95 @@ export default function McpPage({
       pendingImportNames ||
       pendingLibraryInstall ||
       pendingLibraryExpected ||
+      pendingBatchSync ||
       pendingTransfer ||
       pendingDelete ||
       pendingLibraryDelete,
   );
 
   useEffect(() => {
-    if (!drawerOpen || dialogOpen) {
+    if (focusSearchNonce <= 0) {
       return;
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeDrawer();
+    nameFilterRef.current?.focus();
+    nameFilterRef.current?.select();
+  }, [focusSearchNonce]);
+
+  useEscape(dialogOpen && !busy, () => {
+    setPendingTargetPick(null);
+    setPendingImportNames(null);
+    setPendingBatchSync(null);
+    setPendingLibraryInstall(null);
+    setPendingLibraryExpected(null);
+    setPendingTransfer(null);
+    setPendingDelete(null);
+    setPendingLibraryDelete(null);
+  });
+  useEscape(drawerOpen && !dialogOpen, closeDrawer);
+
+  useListKeys({
+    enabled: !dialogOpen,
+    names: [],
+    selectedName: selected?.entry.name ?? null,
+    onSelect: (name) => {
+      if (view === "library") {
+        const row = page?.libraryServers.find((item) => item.name === name);
+        if (row) {
+          openLibraryRow(row);
+        }
+        return;
       }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen, dialogOpen]);
+      if (!selectedClient) {
+        return;
+      }
+      for (const group of selectedClient.groups) {
+        const entry = group.servers.find((item) => item.name === name);
+        if (entry) {
+          openEntry(entry, group.source);
+          return;
+        }
+      }
+    },
+    onOpen: (name) => {
+      if (view === "library") {
+        const row = page?.libraryServers.find((item) => item.name === name);
+        if (row) {
+          openLibraryRow(row);
+        }
+        return;
+      }
+      if (!selectedClient) {
+        return;
+      }
+      for (const group of selectedClient.groups) {
+        const entry = group.servers.find((item) => item.name === name);
+        if (entry) {
+          openEntry(entry, group.source);
+          return;
+        }
+      }
+    },
+    onSelectAll: () => {
+      if (view === "library") {
+        const names = (page?.libraryServers ?? []).map((row) => row.name);
+        setChecked((prev) => {
+          const next = { ...prev };
+          for (const name of names) {
+            next[name] = true;
+          }
+          return next;
+        });
+        return;
+      }
+      setChecked((prev) => {
+        const next = { ...prev };
+        for (const name of filteredVisibleNames) {
+          next[name] = true;
+        }
+        return next;
+      });
+    },
+  });
 
   async function confirmMcpDelete() {
     await runBusy(async () => {
@@ -703,7 +781,15 @@ export default function McpPage({
   }
 
   return (
-    <div className={drawerOpen ? "skills-page with-detail" : "skills-page"}>
+    <div
+      className={[
+        "skills-page",
+        drawerOpen ? "with-detail" : "",
+        sidebarOpen ? "sidebar-open" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
       <McpSidebar
         page={page}
         view={view}
@@ -764,13 +850,13 @@ export default function McpPage({
           }}
           nameQuery={nameQuery}
           onNameQuery={setNameQuery}
-          onResetFilters={() => setStatusFilter("all")}
           machineReady={machineName.trim().length > 0}
           machineName={machineName}
           onSetInstallScope={setInstallScope}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
         />
       ) : (
         <McpListPane
@@ -820,13 +906,13 @@ export default function McpPage({
           onAdopt={() => setPendingBatchSync("adopt")}
           nameQuery={nameQuery}
           onNameQuery={setNameQuery}
-          onResetFilters={() => setStatusFilter("all")}
           machineReady={machineName.trim().length > 0}
           machineName={machineName}
           onSetInstallScope={setInstallScope}
           nameFilterRef={nameFilterRef}
           statusFilter={statusFilter}
           onStatusFilter={setStatusFilter}
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
         />
       )}
 
@@ -1001,6 +1087,14 @@ export default function McpPage({
         />
       ) : null}
 
+      {drawerOpen ? (
+        <button
+          type="button"
+          className="inspector-overlay-scrim"
+          aria-label="关闭详情"
+          onClick={closeDrawer}
+        />
+      ) : null}
       {drawerOpen && selected ? (
         <aside
           className="skills-detail-column"
@@ -1008,58 +1102,124 @@ export default function McpPage({
           aria-label={selected.entry.name}
         >
           <div className="drawer-header">
-            <p className="drawer-crumb">
-              {detailContextLabel}
-              {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
-            </p>
             <div className="drawer-title-row">
-              <h2 className="drawer-title">{selected.entry.name}</h2>
+              <div>
+                <h2 className="drawer-title">{selected.entry.name}</h2>
+                <p className="drawer-status">
+                  {detailContextLabel}
+                  {detailStatusLabel ? ` · ${detailStatusLabel}` : ""}
+                </p>
+              </div>
               <div className="drawer-title-actions">
+                {view === "library" &&
+                libraryRow &&
+                (page?.clients ?? []).some(
+                  (client) =>
+                    libraryRow.clientStatuses[client.id] === "notInstalled" &&
+                    client.writable,
+                ) ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() => {
+                      setPendingLibraryInstall(libraryRow);
+                      onError(null);
+                    }}
+                  >
+                    安装
+                  </button>
+                ) : null}
+                {view !== "library" &&
+                selected.source === "notInstalled" &&
+                selectedClient?.writable ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() =>
+                      void runBusy(async () => {
+                        if (!selectedClient || !selected) {
+                          return;
+                        }
+                        await invoke("install_mcp", {
+                          clientId: selectedClient.id,
+                          serverName: selected.entry.name,
+                        });
+                        const next = await refresh(nameQuery);
+                        setSelected(
+                          findEntry(next, selectedClient.id, selected.entry.name),
+                        );
+                      })
+                    }
+                  >
+                    安装
+                  </button>
+                ) : null}
+                {view !== "library" && selected.source === "localOnly" ? (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy}
+                    onClick={() => openImportNames([selected.entry.name])}
+                  >
+                    收入库
+                  </button>
+                ) : null}
                 {view !== "library" && selected.source === "modified" ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn primary compact"
-                      disabled={busy || !selectedClient?.writable}
-                      title="改这个客户端的配置，库不动"
-                      onClick={() =>
-                        void runBusy(async () => {
-                          if (!selectedClient) {
-                            return;
-                          }
-                          await invoke("overwrite_mcp_from_library", {
-                            clientId: selectedClient.id,
-                            serverName: selected.entry.name,
-                          });
-                          const next = await refresh(nameQuery);
-                          setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-                        })
-                      }
-                    >
-                      用库覆盖
-                    </button>
-                    <button
-                      type="button"
-                      className="btn secondary compact"
-                      disabled={busy}
-                      title="改库里的定义，这个客户端不动"
-                      onClick={() =>
-                        void runBusy(async () => {
-                          if (!selectedClient) {
-                            return;
-                          }
-                          await invoke("adopt_mcp_from_client", {
-                            clientId: selectedClient.id,
-                            serverName: selected.entry.name,
-                          });
-                          const next = await refresh(nameQuery);
-                          setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-                        })
-                      }
-                    >
-                      写回库
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    disabled={busy || !selectedClient?.writable}
+                    title="改这个客户端的配置，库不动"
+                    onClick={() =>
+                      void runBusy(async () => {
+                        if (!selectedClient) {
+                          return;
+                        }
+                        await invoke("overwrite_mcp_from_library", {
+                          clientId: selectedClient.id,
+                          serverName: selected.entry.name,
+                        });
+                        const next = await refresh(nameQuery);
+                        setSelected(
+                          findEntry(next, selectedClient.id, selected.entry.name),
+                        );
+                      })
+                    }
+                  >
+                    用库覆盖
+                  </button>
+                ) : null}
+                {view !== "library" && selected.source === "modified" ? (
+                  <RowMoreMenu
+                    items={[
+                      {
+                        id: "adopt",
+                        label: "写回库",
+                        disabled: busy,
+                        onSelect: () =>
+                          void runBusy(async () => {
+                            if (!selectedClient) {
+                              return;
+                            }
+                            await invoke("adopt_mcp_from_client", {
+                              clientId: selectedClient.id,
+                              serverName: selected.entry.name,
+                            });
+                            const next = await refresh(nameQuery);
+                            setSelected(
+                              findEntry(
+                                next,
+                                selectedClient.id,
+                                selected.entry.name,
+                              ),
+                            );
+                          }),
+                      },
+                    ]}
+                    disabled={busy}
+                  />
                 ) : null}
                 <button type="button" className="drawer-close" title="Esc" onClick={closeDrawer}>
                   关闭
@@ -1072,47 +1232,9 @@ export default function McpPage({
             selected={selected}
             libraryRow={libraryRow}
             selectedClient={selectedClient}
+            clients={page?.clients ?? []}
             busy={busy}
             diff={diff}
-            onInstall={() =>
-              void runBusy(async () => {
-                if (!selectedClient || !selected) {
-                  return;
-                }
-                await invoke("install_mcp", {
-                  clientId: selectedClient.id,
-                  serverName: selected.entry.name,
-                });
-                const next = await refresh(nameQuery);
-                setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-              })
-            }
-            onOverwrite={() =>
-              void runBusy(async () => {
-                if (!selectedClient || !selected) {
-                  return;
-                }
-                await invoke("overwrite_mcp_from_library", {
-                  clientId: selectedClient.id,
-                  serverName: selected.entry.name,
-                });
-                const next = await refresh(nameQuery);
-                setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-              })
-            }
-            onAdopt={() =>
-              void runBusy(async () => {
-                if (!selectedClient || !selected) {
-                  return;
-                }
-                await invoke("adopt_mcp_from_client", {
-                  clientId: selectedClient.id,
-                  serverName: selected.entry.name,
-                });
-                const next = await refresh(nameQuery);
-                setSelected(findEntry(next, selectedClient.id, selected.entry.name));
-              })
-            }
           />
         </aside>
       ) : null}

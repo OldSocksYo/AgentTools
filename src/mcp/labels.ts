@@ -58,13 +58,10 @@ export function expectedScopeChip(
   };
 }
 
-/** List-row status chip. Hidden for the default "consistent" state. */
+/** List-row status word. Always shown so status is readable without color. */
 export function sourceStatusChip(
   source: string,
-): { label: string; tone: string } | null {
-  if (source === "consistent") {
-    return null;
-  }
+): { label: string; tone: string } {
   return {
     label: sourceLabel(source),
     tone: sourceTone(source),
