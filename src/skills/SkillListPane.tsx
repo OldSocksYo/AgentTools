@@ -1175,16 +1175,6 @@ function AgentSkillList({
                         收入库
                       </button>
                     ) : null}
-                    {skill.ignored ? (
-                      <button
-                        type="button"
-                        className="btn secondary compact"
-                        disabled={busy}
-                        onClick={() => onUnignoreNames([skill.name])}
-                      >
-                        取消忽略
-                      </button>
-                    ) : null}
                     {primary === "升级" ? (
                       <button
                         type="button"

@@ -776,16 +776,6 @@ function ClientServerList({
                   收入库
                 </button>
               ) : null}
-              {entry.ignored ? (
-                <button
-                  type="button"
-                  className="btn secondary compact"
-                  disabled={busy}
-                  onClick={() => onUnignoreNames([entry.name])}
-                >
-                  取消忽略
-                </button>
-              ) : null}
               {primary === "差异" ? (
                 <button
                   type="button"
