@@ -109,6 +109,7 @@ export default function McpPage({
   const [statusFilter, setStatusFilter] = useState<McpStatusFilter>("all");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const busyEpochRef = useRef(0);
   const scanRequestIdRef = useRef(0);
   const [selected, setSelected] = useState<SelectedMcp | null>(null);
   const [libraryRow, setLibraryRow] = useState<McpLibraryRow | null>(null);
@@ -177,24 +178,39 @@ export default function McpPage({
   );
   refreshRef.current = refresh;
 
-  function beginBusy(label = "处理中…"): boolean {
+  function beginBusy(label = "处理中…"): number | null {
     if (busyRef.current) {
-      return false;
+      return null;
     }
+    const id = ++busyEpochRef.current;
     busyRef.current = true;
     setBusy(true);
     onProgress?.(label);
-    return true;
+    return id;
   }
 
-  function endBusy() {
+  function endBusy(id: number) {
+    if (id !== busyEpochRef.current) {
+      return;
+    }
+    busyRef.current = false;
+    setBusy(false);
+    onProgress?.(null);
+  }
+
+  function cancelBusy() {
+    if (!busyRef.current) {
+      return;
+    }
+    busyEpochRef.current += 1;
     busyRef.current = false;
     setBusy(false);
     onProgress?.(null);
   }
 
   async function registerOffer(offer: McpPresetOffer) {
-    if (!beginBusy("登记中…")) {
+    const busyId = beginBusy("登记中…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -212,7 +228,7 @@ export default function McpPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -382,7 +398,8 @@ export default function McpPage({
   }, [selected, page?.clients, view]);
 
   async function runBusy(action: () => Promise<void>, label = "处理中…") {
-    if (!beginBusy(label)) {
+    const busyId = beginBusy(label);
+    if (busyId == null) {
       return;
     }
     try {
@@ -390,7 +407,7 @@ export default function McpPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -708,13 +725,16 @@ export default function McpPage({
     if (
       !selectedClient ||
       !pendingImportNames ||
-      pendingImportNames.length === 0 ||
-      !beginBusy()
+      pendingImportNames.length === 0
     ) {
       return;
     }
+    const busyId = beginBusy();
+    if (busyId == null) {
+      return;
+    }
     if (clientIds.length === 0) {
-      endBusy();
+      endBusy(busyId);
       onError("请至少勾选一个客户端");
       return;
     }
@@ -734,7 +754,7 @@ export default function McpPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -841,6 +861,12 @@ export default function McpPage({
     nameFilterRef.current?.focus();
     nameFilterRef.current?.select();
   }, [active, focusSearchNonce]);
+
+  useEffect(() => {
+    if (!active) {
+      cancelBusy();
+    }
+  }, [active]);
 
   useEscape(dialogOpen && !busy, () => {
     setPendingTargetPick(null);

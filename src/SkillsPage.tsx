@@ -163,6 +163,7 @@ export default function SkillsPage({
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const busyEpochRef = useRef(0);
   const scanRequestIdRef = useRef(0);
   const [selectedSkill, setSelectedSkill] = useState<SelectedSkill | null>(null);
   const [preview, setPreview] = useState<SkillPreviewData | null>(null);
@@ -263,24 +264,39 @@ export default function SkillsPage({
   );
   refreshRef.current = refresh;
 
-  function beginBusy(label = "处理中…"): boolean {
+  function beginBusy(label = "处理中…"): number | null {
     if (busyRef.current) {
-      return false;
+      return null;
     }
+    const id = ++busyEpochRef.current;
     busyRef.current = true;
     setBusy(true);
     onProgress?.(label);
-    return true;
+    return id;
   }
 
-  function endBusy() {
+  function endBusy(id: number) {
+    if (id !== busyEpochRef.current) {
+      return;
+    }
+    busyRef.current = false;
+    setBusy(false);
+    onProgress?.(null);
+  }
+
+  function cancelBusy() {
+    if (!busyRef.current) {
+      return;
+    }
+    busyEpochRef.current += 1;
     busyRef.current = false;
     setBusy(false);
     onProgress?.(null);
   }
 
   async function registerOffer(offer: PresetOffer) {
-    if (!beginBusy("登记中…")) {
+    const busyId = beginBusy("登记中…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -297,7 +313,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -340,6 +356,14 @@ export default function SkillsPage({
     nameFilterRef.current?.focus();
     nameFilterRef.current?.select();
   }, [active, focusSearchNonce]);
+
+  // Leaving the workspace (e.g. open Settings) must not leave buttons stuck
+  // disabled while a long CLI call such as check updates is still running.
+  useEffect(() => {
+    if (!active) {
+      cancelBusy();
+    }
+  }, [active]);
 
   useEffect(() => {
     onInboxCount?.(
@@ -853,7 +877,8 @@ export default function SkillsPage({
       expires: string;
     },
   ) {
-    if (!beginBusy()) {
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -878,12 +903,13 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function setInstallScope(skillName: string, agentIds: string[], scope: InstallScope) {
-    if (!beginBusy()) {
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -897,7 +923,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -906,7 +932,8 @@ export default function SkillsPage({
     agentIds: string[],
     machinesText: string,
   ) {
-    if (!beginBusy()) {
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     const machines = machinesText
@@ -946,7 +973,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -955,7 +982,8 @@ export default function SkillsPage({
     slotPath: string,
     agentId?: string,
   ) {
-    if (!beginBusy(`正在安装「${skillName}」…`)) {
+    const busyId = beginBusy(`正在安装「${skillName}」…`);
+    if (busyId == null) {
       return;
     }
     try {
@@ -989,7 +1017,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1034,7 +1062,8 @@ export default function SkillsPage({
       setPendingSingleSync("overwrite");
       return;
     }
-    if (!beginBusy()) {
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -1056,7 +1085,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1069,7 +1098,8 @@ export default function SkillsPage({
       setPendingSingleSync("adopt");
       return;
     }
-    if (!beginBusy()) {
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -1091,7 +1121,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1183,7 +1213,11 @@ export default function SkillsPage({
   async function beginDelete(skillNames: string[]) {
     const slotPath = sharedSlotPath(skillNames);
     const slot = slotForPath(slotPath);
-    if (skillNames.length === 0 || !slotPath || !slot?.writable || !beginBusy()) {
+    if (skillNames.length === 0 || !slotPath || !slot?.writable) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -1204,17 +1238,21 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmDelete() {
-    if (!pendingDelete || !beginBusy()) {
+    if (!pendingDelete) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     const slotPath = sharedSlotPath(pendingDelete.skillNames);
     if (!slotPath) {
-      endBusy();
+      endBusy(busyId);
       return;
     }
     const deleteNames = namesFromKeys(pendingDelete.skillNames);
@@ -1242,12 +1280,16 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function beginLibraryDelete(skillNames: string[]) {
-    if (skillNames.length === 0 || !beginBusy()) {
+    if (skillNames.length === 0) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -1264,12 +1306,16 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmLibraryDelete() {
-    if (!pendingLibraryDelete || !beginBusy()) {
+    if (!pendingLibraryDelete) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -1285,7 +1331,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1320,17 +1366,16 @@ export default function SkillsPage({
     targetAgentIds: string[],
   ) {
     const sourceSlot = sharedSlotPath(skillNames);
-    if (
-      !sourceSlot ||
-      skillNames.length === 0 ||
-      targetAgentIds.length === 0 ||
-      !beginBusy()
-    ) {
+    if (!sourceSlot || skillNames.length === 0 || targetAgentIds.length === 0) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     const targets = otherTargets.filter((t) => targetAgentIds.includes(t.agent.id));
     if (targets.length === 0) {
-      endBusy();
+      endBusy(busyId);
       onError("请先选择目标 Agent");
       return;
     }
@@ -1377,17 +1422,21 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmCopyOverwrite() {
-    if (!pendingTransfer || !beginBusy()) {
+    if (!pendingTransfer) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     const sourceSlot = sharedSlotPath(pendingTransfer.skillNames);
     if (!sourceSlot) {
-      endBusy();
+      endBusy(busyId);
       return;
     }
     try {
@@ -1443,7 +1492,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1469,7 +1518,8 @@ export default function SkillsPage({
       skillNames.length === 1
         ? `正在安装「${skillNames[0]}」…`
         : `正在安装 ${skillNames.length} 个 skill…`;
-    if (!beginBusy(busyLabel)) {
+    const busyId = beginBusy(busyLabel);
+    if (busyId == null) {
       return;
     }
     try {
@@ -1513,7 +1563,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1621,7 +1671,8 @@ export default function SkillsPage({
   }
 
   async function beginImportAllLocal() {
-    if (!beginBusy("正在扫描本机 skill…")) {
+    const busyId = beginBusy("正在扫描本机 skill…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -1637,12 +1688,16 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmImportAllLocal(machines: string[]) {
-    if (!pendingImportAll || !beginBusy("正在收入库…")) {
+    if (!pendingImportAll) {
+      return;
+    }
+    const busyId = beginBusy("正在收入库…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -1668,7 +1723,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1681,11 +1736,12 @@ export default function SkillsPage({
       onError("没有可收入库的目录");
       return;
     }
-    if (!beginBusy(`正在收入库（${pendingImportNames.length} 个）…`)) {
+    const busyId = beginBusy(`正在收入库（${pendingImportNames.length} 个）…`);
+    if (busyId == null) {
       return;
     }
     if (agentIds.length === 0) {
-      endBusy();
+      endBusy(busyId);
       onError("请至少勾选一个 Agent");
       return;
     }
@@ -1705,7 +1761,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1729,7 +1785,8 @@ export default function SkillsPage({
       onError("没有可清理的重复项");
       return;
     }
-    if (!beginBusy("正在分析重复…")) {
+    const busyId = beginBusy("正在分析重复…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -1771,7 +1828,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1795,7 +1852,11 @@ export default function SkillsPage({
   }
 
   async function confirmDedupe() {
-    if (!pendingDedupe || !beginBusy("正在去重清理…")) {
+    if (!pendingDedupe) {
+      return;
+    }
+    const busyId = beginBusy("正在去重清理…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -1815,12 +1876,13 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function runCheckUpdates(selectedNames?: string[]) {
-    if (!beginBusy("正在检查更新…")) {
+    const busyId = beginBusy("正在检查更新…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -1858,7 +1920,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1948,7 +2010,8 @@ export default function SkillsPage({
     const { agentId, slotPath, agentLabel, source, skillNames: targets } =
       pendingLockRepair;
     const count = targets.length;
-    if (!beginBusy(`正在合并对端锁（${agentLabel} · ${count} 个）…`)) {
+    const busyId = beginBusy(`正在合并对端锁（${agentLabel} · ${count} 个）…`);
+    if (busyId == null) {
       return;
     }
     setLockRepairBusyMode("merge");
@@ -1965,7 +2028,7 @@ export default function SkillsPage({
     } finally {
       setPendingLockRepair(null);
       setLockRepairBusyMode(null);
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -1976,7 +2039,8 @@ export default function SkillsPage({
     const { agentId, slotPath, agentLabel, source, skillNames: targets } =
       pendingLockRepair;
     const count = targets.length;
-    if (!beginBusy(`正在用 CLI 按名安装（${agentLabel} · ${count} 个）…`)) {
+    const busyId = beginBusy(`正在用 CLI 按名安装（${agentLabel} · ${count} 个）…`);
+    if (busyId == null) {
       return;
     }
     setLockRepairBusyMode("cli");
@@ -1992,12 +2056,16 @@ export default function SkillsPage({
     } finally {
       setPendingLockRepair(null);
       setLockRepairBusyMode(null);
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function runUpgrade(names: string[]) {
-    if (names.length === 0 || !beginBusy(`正在升级（${names.length} 个）…`)) {
+    if (names.length === 0) {
+      return;
+    }
+    const busyId = beginBusy(`正在升级（${names.length} 个）…`);
+    if (busyId == null) {
       return;
     }
     try {
@@ -2024,12 +2092,16 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmUpgradeAdopt() {
-    if (!pendingUpgradeAdopt || !beginBusy()) {
+    if (!pendingUpgradeAdopt) {
+      return;
+    }
+    const busyId = beginBusy();
+    if (busyId == null) {
       return;
     }
     try {
@@ -2043,7 +2115,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -2082,7 +2154,11 @@ export default function SkillsPage({
 
   async function importSkillZip() {
     const path = await pickSkillZipFile("选择 skill zip");
-    if (!path || !beginBusy("正在导入 zip…")) {
+    if (!path) {
+      return;
+    }
+    const busyId = beginBusy("正在导入 zip…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -2097,7 +2173,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -2109,7 +2185,11 @@ export default function SkillsPage({
     const defaultName =
       skillNames.length === 1 ? `${skillNames[0]}.zip` : "skills.zip";
     const path = await pickSaveSkillZip("导出 skill zip", defaultName);
-    if (!path || !beginBusy("正在导出 zip…")) {
+    if (!path) {
+      return;
+    }
+    const busyId = beginBusy("正在导出 zip…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -2126,13 +2206,17 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmCreateBlank() {
     const name = (pendingCreateName ?? "").trim();
-    if (!name || !beginBusy("正在新建…")) {
+    if (!name) {
+      return;
+    }
+    const busyId = beginBusy("正在新建…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -2143,7 +2227,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
@@ -2186,7 +2270,8 @@ export default function SkillsPage({
       bySkill.size === 1
         ? `正在安装「${[...bySkill.keys()][0]}」…`
         : `正在补齐 ${bySkill.size} 个 skill…`;
-    if (!beginBusy(busyLabel)) {
+    const busyId = beginBusy(busyLabel);
+    if (busyId == null) {
       return;
     }
     try {
@@ -2211,12 +2296,16 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function setSkillsIgnored(names: string[], ignored: boolean) {
-    if (!selectedAgent || names.length === 0 || !beginBusy(ignored ? "正在忽略…" : "正在取消忽略…")) {
+    if (!selectedAgent || names.length === 0) {
+      return;
+    }
+    const busyId = beginBusy(ignored ? "正在忽略…" : "正在取消忽略…");
+    if (busyId == null) {
       return;
     }
     try {
@@ -2230,12 +2319,16 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
   async function confirmBatchSync() {
-    if (!pendingBatchSync || !beginBusy(pendingBatchSync === "overwrite" ? "正在用库覆盖…" : "正在写回库…")) {
+    if (!pendingBatchSync) {
+      return;
+    }
+    const busyId = beginBusy(pendingBatchSync === "overwrite" ? "正在用库覆盖…" : "正在写回库…");
+    if (busyId == null) {
       return;
     }
     const keys = checkedModified;
@@ -2266,7 +2359,7 @@ export default function SkillsPage({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      endBusy();
+      endBusy(busyId);
     }
   }
 
