@@ -309,15 +309,20 @@ export default function SkillListPane(props: Props) {
   const todoChips = useMemo(() => {
     const chips: TodoChip[] = [];
     if (props.mode === "library") {
-      const counts = countBySource(props.rows.map((row) => row.summarySource));
+      const namedRows = props.rows.filter(
+        (row) =>
+          passesScope(row, props.scopeFilter, true) &&
+          matchesNameQuery(row.name, row.description ?? "", props.nameQuery),
+      );
+      const counts = countBySource(namedRows.map((row) => row.summarySource));
       pushChip(chips, "notInstalled", "未安装", counts.notInstalled, "miss");
       pushChip(chips, "modified", "有改动", counts.modified, "warn");
       pushChip(chips, "localOnly", "未入库", counts.localOnly, "local");
       pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
-      const libraryDupCount = props.rows.filter((row) =>
+      const libraryDupCount = namedRows.filter((row) =>
         props.duplicateMarks.has(row.name),
       ).length;
-      if (libraryDupCount > 0) {
+      if (libraryDupCount > 0 || props.statusFilter === "duplicate") {
         chips.push({
           id: "duplicate",
           label: "重复",
@@ -325,29 +330,42 @@ export default function SkillListPane(props: Props) {
           tone: "warn",
         });
       }
-      return chips.filter((chip) => chip.count > 0);
+      return keepVisibleChips(chips, props.statusFilter);
     }
-    const counts = countBySource(flatAgentRows.map((row) => row.source));
-    counts.localOnly = flatAgentRows.filter(
+    const namedRows = flatAgentRows.filter(
+      (row) =>
+        passesScope(row.skill, props.scopeFilter, row.skill.inLibrary) &&
+        matchesNameQuery(
+          row.skill.name,
+          row.skill.description ?? "",
+          props.nameQuery,
+        ),
+    );
+    const counts = countBySource(namedRows.map((row) => row.source));
+    counts.localOnly = namedRows.filter(
       (row) => row.source === "localOnly" && !row.skill.ignored,
     ).length;
-    const ignoredCount = flatAgentRows.filter((row) => row.skill.ignored).length;
+    const ignoredCount = namedRows.filter((row) => row.skill.ignored).length;
     pushChip(chips, "notInstalled", "未安装", counts.notInstalled, "miss");
     pushChip(chips, "modified", "有改动", counts.modified, "warn");
     pushChip(chips, "localOnly", "未入库", counts.localOnly, "local");
     pushChip(chips, "ignored", "已忽略", ignoredCount, "neutral");
     pushChip(chips, "upgradable", "可升级", counts.upgradable, "upgrade");
     pushChip(chips, "external", "npx 安装", counts.external, "ext");
-    if (agentDuplicateNames.length > 0) {
+    const namedDuplicateCount = installedDuplicateNames(
+      namedRows,
+      props.duplicateMarks,
+    ).length;
+    if (namedDuplicateCount > 0 || props.statusFilter === "duplicate") {
       chips.push({
         id: "duplicate",
         label: "重复",
-        count: agentDuplicateNames.length,
+        count: namedDuplicateCount,
         tone: "warn",
       });
     }
-    return chips.filter((chip) => chip.count > 0);
-  }, [agentDuplicateNames, flatAgentRows, props]);
+    return keepVisibleChips(chips, props.statusFilter);
+  }, [flatAgentRows, props]);
 
   const missingLockCount =
     props.mode === "agent" ? props.missingLockNames.size : 0;
@@ -656,10 +674,11 @@ function pushChip(
   count: number | undefined,
   tone: string,
 ) {
-  if (!count) {
-    return;
-  }
-  chips.push({ id, label, count, tone });
+  chips.push({ id, label, count: count ?? 0, tone });
+}
+
+function keepVisibleChips(chips: TodoChip[], statusFilter: StatusFilter): TodoChip[] {
+  return chips.filter((chip) => chip.count > 0 || chip.id === statusFilter);
 }
 
 function LibraryList({

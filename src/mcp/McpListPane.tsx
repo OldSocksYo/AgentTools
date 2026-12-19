@@ -162,15 +162,25 @@ export default function McpListPane(props: Props) {
   const checkedCount = checkedNames.length;
 
   const todoChips = useMemo(() => {
+    const namedLibraryRows =
+      props.mode === "library"
+        ? props.rows.filter((row) => matchesNameQuery(row.name, "", props.nameQuery))
+        : [];
+    const namedClientRows =
+      props.mode === "client"
+        ? flatClientRows.filter((row) =>
+            matchesNameQuery(row.entry.name, "", props.nameQuery),
+          )
+        : [];
     const sources =
       props.mode === "library"
-        ? props.rows.map((row) => row.summarySource)
-        : flatClientRows
+        ? namedLibraryRows.map((row) => row.summarySource)
+        : namedClientRows
             .filter((row) => !(row.source === "localOnly" && row.entry.ignored))
             .map((row) => row.source);
     const ignoredCount =
       props.mode === "client"
-        ? flatClientRows.filter((row) => row.entry.ignored).length
+        ? namedClientRows.filter((row) => row.entry.ignored).length
         : 0;
     const counts: Record<string, number> = {};
     for (const source of sources) {
@@ -191,8 +201,8 @@ export default function McpListPane(props: Props) {
     }
     const missingSecrets =
       props.mode === "library"
-        ? props.rows.filter((row) => row.secretsMissing).length
-        : flatClientRows.filter((row) => row.entry.secretsMissing).length;
+        ? namedLibraryRows.filter((row) => row.secretsMissing).length
+        : namedClientRows.filter((row) => row.entry.secretsMissing).length;
     if (missingSecrets > 0) {
       chips.push({
         id: "secretsMissing",
@@ -201,7 +211,9 @@ export default function McpListPane(props: Props) {
         tone: "warn",
       });
     }
-    return chips;
+    return chips.filter(
+      (chip) => chip.count > 0 || chip.id === props.statusFilter,
+    );
   }, [flatClientRows, props]);
 
   return (
