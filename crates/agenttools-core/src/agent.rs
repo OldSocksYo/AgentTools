@@ -113,6 +113,9 @@ pub struct LibrarySkillRow {
     pub scope_note: String,
     pub scope_expires: String,
     pub starred: bool,
+    /// Library `SKILL.md` mtime as Unix milliseconds. `0` when unknown.
+    #[serde(default)]
+    pub modified_at_ms: i64,
     /// agentId → source (`consistent` / `notInstalled` / …)
     pub agent_statuses: BTreeMap<String, String>,
     /// Highest-priority status across agents, or `libraryOnly` when none apply.
@@ -175,6 +178,9 @@ pub struct SkillEntry {
     /// Favorite from library `skill-meta.toml`.
     #[serde(default)]
     pub starred: bool,
+    /// `SKILL.md` mtime as Unix milliseconds. `0` when unknown.
+    #[serde(default)]
+    pub modified_at_ms: i64,
     /// One-line `description` from SKILL.md frontmatter. Empty when absent.
     pub description: String,
     /// Local profile says this local-only skill should not be offered for import.
@@ -994,6 +1000,7 @@ fn build_library_skill_rows(
         let summary_source = pick_library_summary(
             &agent_statuses.values().cloned().collect::<Vec<_>>(),
         );
+        let skill_dir = library.join("skills").join(&name);
         rows.push(LibrarySkillRow {
             name,
             description,
@@ -1005,6 +1012,7 @@ fn build_library_skill_rows(
             scope_note: meta.note,
             scope_expires: meta.expires,
             starred: meta.starred,
+            modified_at_ms: skill_md_modified_ms(&skill_dir),
             agent_statuses,
             summary_source,
         });
@@ -1087,6 +1095,22 @@ fn apply_skill_meta(entry: &mut SkillEntry, meta_rows: &[crate::skill::SkillMeta
     entry.scope_note = meta.note;
     entry.scope_expires = meta.expires;
     entry.starred = meta.starred;
+}
+
+fn skill_md_modified_ms(dir: &Path) -> i64 {
+    fs::metadata(dir.join("SKILL.md"))
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn cmp_skill_entry_list(a: &SkillEntry, b: &SkillEntry) -> std::cmp::Ordering {
+    b.starred
+        .cmp(&a.starred)
+        .then_with(|| b.modified_at_ms.cmp(&a.modified_at_ms))
+        .then_with(|| a.name.cmp(&b.name))
 }
 
 /// First `description:` line inside SKILL.md YAML frontmatter.
@@ -1183,6 +1207,7 @@ fn scan_slot(
                 scope_note: String::new(),
                 scope_expires: String::new(),
                 starred: false,
+                modified_at_ms: skill_md_modified_ms(&path),
                 description,
                 ignored: false,
             };
@@ -1227,6 +1252,7 @@ fn scan_slot(
         {
             continue;
         }
+        let lib_dir = library.join("skills").join(&row.name);
         let mut entry = SkillEntry {
             name: row.name.clone(),
             also_read_collision: collision_names.contains(&row.name),
@@ -1238,6 +1264,7 @@ fn scan_slot(
             scope_note: String::new(),
             scope_expires: String::new(),
             starred: false,
+            modified_at_ms: skill_md_modified_ms(&lib_dir),
             description,
             ignored: false,
         };
@@ -1245,11 +1272,11 @@ fn scan_slot(
         not_installed.push(entry);
     }
 
-    local_only.sort_by(|a, b| a.name.cmp(&b.name));
-    external.sort_by(|a, b| a.name.cmp(&b.name));
-    consistent.sort_by(|a, b| a.name.cmp(&b.name));
-    modified.sort_by(|a, b| a.name.cmp(&b.name));
-    not_installed.sort_by(|a, b| a.name.cmp(&b.name));
+    local_only.sort_by(cmp_skill_entry_list);
+    external.sort_by(cmp_skill_entry_list);
+    consistent.sort_by(cmp_skill_entry_list);
+    modified.sort_by(cmp_skill_entry_list);
+    not_installed.sort_by(cmp_skill_entry_list);
 
     Ok(vec![
         SkillGroup {

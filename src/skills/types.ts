@@ -13,6 +13,8 @@ export type SkillEntry = {
   scopeExpires: string;
   /** Library favorite from skill-meta.toml. */
   starred?: boolean;
+  /** SKILL.md mtime as Unix milliseconds. */
+  modifiedAtMs?: number;
   /** Local profile: do not offer this local-only skill for import. */
   ignored?: boolean;
   /** Present when the Agent 「全部」 view expands the same name across directories. */
@@ -268,6 +270,8 @@ export type LibrarySkillRow = {
   scopeExpires: string;
   /** Library favorite from skill-meta.toml. */
   starred?: boolean;
+  /** Library SKILL.md mtime as Unix milliseconds. */
+  modifiedAtMs?: number;
   /** agentId → source label key (consistent / notInstalled / …) */
   agentStatuses: Record<string, string>;
   /** Highest-priority status across agents for filtering/summary. */

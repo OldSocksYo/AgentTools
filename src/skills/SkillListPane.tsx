@@ -243,18 +243,24 @@ function flattenGroups(groups: SkillGroup[]): FlatRow[] {
       rows.push({ skill, source: group.source });
     }
   }
-  rows.sort((a, b) => compareStarredName(a.skill, b.skill));
+  rows.sort((a, b) => compareSkillOrder(a.skill, b.skill));
   return rows;
 }
 
-function compareStarredName(
-  a: { name: string; starred?: boolean },
-  b: { name: string; starred?: boolean },
+/** Starred first, then newest SKILL.md mtime, then name. */
+function compareSkillOrder(
+  a: { name: string; starred?: boolean; modifiedAtMs?: number },
+  b: { name: string; starred?: boolean; modifiedAtMs?: number },
 ): number {
   const aStar = Boolean(a.starred);
   const bStar = Boolean(b.starred);
   if (aStar !== bStar) {
     return aStar ? -1 : 1;
+  }
+  const aTime = a.modifiedAtMs ?? 0;
+  const bTime = b.modifiedAtMs ?? 0;
+  if (aTime !== bTime) {
+    return bTime - aTime;
   }
   return a.name.localeCompare(b.name);
 }
@@ -299,7 +305,7 @@ export default function SkillListPane(props: Props) {
               matchesNameQuery(row.name, row.description ?? "", props.nameQuery),
           )
           .slice()
-          .sort(compareStarredName)
+          .sort(compareSkillOrder)
       : [];
 
   const visibleNameSet =
