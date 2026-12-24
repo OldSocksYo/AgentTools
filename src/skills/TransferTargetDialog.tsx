@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import CheckboxPickDialog from "../ui/CheckboxPickDialog";
+import { shortPaths } from "../ui/shortPath";
 import type { OtherAgentTarget } from "./types";
 
 type Props = {
@@ -8,7 +9,7 @@ type Props = {
   targets: OtherAgentTarget[];
   busy: boolean;
   onCancel: () => void;
-  onConfirm: (targetAgentIds: string[]) => void;
+  onConfirm: (slotPaths: string[]) => void;
 };
 
 export default function TransferTargetDialog({
@@ -19,16 +20,21 @@ export default function TransferTargetDialog({
   onCancel,
   onConfirm,
 }: Props) {
+  const pathLabels = useMemo(
+    () => shortPaths(targets.map((target) => target.slotPath)),
+    [targets],
+  );
   const items = useMemo(
     () =>
       targets.map((target) => ({
-        id: target.agent.id,
-        label: target.agent.displayName,
+        id: target.slotPath,
+        label: `${target.agent.displayName} · ${pathLabels.get(target.slotPath) ?? target.slotPath}`,
+        title: target.slotPath,
       })),
-    [targets],
+    [targets, pathLabels],
   );
   const defaultSelectedIds = useMemo(
-    () => (targets.length === 1 ? [targets[0].agent.id] : []),
+    () => (targets.length === 1 ? [targets[0].slotPath] : []),
     [targets],
   );
 
@@ -36,9 +42,9 @@ export default function TransferTargetDialog({
     <CheckboxPickDialog
       titleId="transfer-target-title"
       title={mode === "copy" ? "复制到" : "迁移到"}
-      lead={`已选 ${skillNames.length} 个 skill。勾选目标 Agent（可多选）。`}
+      lead={`已选 ${skillNames.length} 个 skill。勾选目标目录/槽位（可多选）。`}
       items={items}
-      emptyText="没有可写入的其他 Agent。"
+      emptyText="没有可写入的其他目录。"
       resetKey={`${mode}:${skillNames.join("\0")}`}
       defaultSelectedIds={defaultSelectedIds}
       busy={busy}

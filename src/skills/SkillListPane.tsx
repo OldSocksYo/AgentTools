@@ -7,6 +7,7 @@ import RowMoreMenu, {
   RowContextMenu,
   type RowMenuItem,
 } from "../ui/RowMoreMenu";
+import { shortPath, shortPaths } from "../ui/shortPath";
 import {
   SCOPE_FILTER_OPTIONS,
   skillMatchesScopeFilter,
@@ -191,6 +192,7 @@ export function duplicateMarkText(
       .filter((loc) => herePaths.has(loc.slotPath))
       .map((loc) => loc.agentId),
   );
+  const pathLabels = shortPaths(shown.map((loc) => loc.slotPath));
   const labels: string[] = [];
   const seen = new Set<string>();
   for (const loc of sortedDuplicateLocations(shown)) {
@@ -198,7 +200,9 @@ export function duplicateMarkText(
     const split =
       hereAgentIds.has(loc.agentId) ||
       shown.filter((item) => item.agentId === loc.agentId).length > 1;
-    const label = split ? `${agent}（${shortSlotLabel(loc.slotPath)}）` : agent;
+    const label = split
+      ? `${agent}（${pathLabels.get(loc.slotPath) ?? loc.slotPath}）`
+      : agent;
     if (seen.has(label)) {
       continue;
     }
@@ -263,6 +267,15 @@ type TodoChip = {
 };
 
 export default function SkillListPane(props: Props) {
+  const agentSlotsForLabels =
+    props.mode === "agent" ? props.agentSlots : null;
+  const agentSlotLabels = useMemo(
+    () =>
+      agentSlotsForLabels
+        ? shortPaths(agentSlotsForLabels.map((slot) => slot.path))
+        : new Map<string, string>(),
+    [agentSlotsForLabels],
+  );
   const flatAgentRows =
     props.mode === "agent" ? flattenGroups(props.groups) : [];
   const agentDuplicateNames =
@@ -492,7 +505,7 @@ export default function SkillListPane(props: Props) {
                     <option value="">全部</option>
                     {props.agentSlots.map((slot) => (
                       <option key={slot.path} value={slot.path} title={slot.path}>
-                        {shortSlotLabel(slot.path)}
+                        {agentSlotLabels.get(slot.path) ?? shortPath(slot.path)}
                         {slot.writable ? "" : " · 只读"}
                       </option>
                     ))}
@@ -1480,10 +1493,3 @@ function scopeMenuItems(
   ];
 }
 
-function shortSlotLabel(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) {
-    return path;
-  }
-  return `…/${parts.slice(-2).join("/")}`;
-}

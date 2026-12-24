@@ -48,6 +48,7 @@ import {
 import { agentSkillVisible, libraryRowVisible } from "./skills/visibleRows";
 import BatchSyncDialog from "./ui/BatchSyncDialog";
 import RowMoreMenu, { type RowMenuItem } from "./ui/RowMoreMenu";
+import { shortPaths } from "./ui/shortPath";
 import useDrawerDismiss from "./ui/useDrawerDismiss";
 import useDrawerMotion from "./ui/useDrawerMotion";
 import useEscape from "./ui/useEscape";
@@ -96,19 +97,6 @@ type PendingTargetPick = {
   mode: "copy" | "migrate";
   skillNames: string[];
 };
-
-function shortSlotPath(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) {
-    return path;
-  }
-  return `…/${parts.slice(-2).join("/")}`;
-}
-
-function firstWritableSlot(agent: AgentScan): string | null {
-  const writable = agent.slots.find((slot) => slot.writable);
-  return writable?.path ?? null;
-}
 
 function findSkill(
   page: SkillPage,
@@ -486,6 +474,7 @@ export default function SkillsPage({
         }
       }
     }
+    const pathLabels = shortPaths(slots.map((slot) => slot.path));
     for (const slot of slots) {
       for (const group of slot.groups) {
         for (const skill of group.skills) {
@@ -493,7 +482,10 @@ export default function SkillsPage({
           const display = {
             ...skill,
             slotPath: slot.path,
-            description: [skill.description, shortSlotPath(slot.path)]
+            description: [
+              skill.description,
+              pathLabels.get(slot.path) ?? slot.path,
+            ]
               .filter(Boolean)
               .join(" · "),
           };
@@ -643,14 +635,29 @@ export default function SkillsPage({
 
   const otherTargets: OtherAgentTarget[] = useMemo(
     () =>
-      (page?.agents ?? [])
-        .filter((agent) => agent.id !== selectedAgent?.id)
-        .flatMap((agent) => {
-          const slotPath = firstWritableSlot(agent);
-          return slotPath ? [{ agent, slotPath }] : [];
-        }),
-    [page, selectedAgent?.id],
+      (page?.agents ?? []).flatMap((agent) =>
+        agent.slots
+          .filter((slot) => slot.writable)
+          .map((slot) => ({ agent, slotPath: slot.path })),
+      ),
+    [page],
   );
+
+  function transferTargetsExcluding(sourceSlot: string | null): OtherAgentTarget[] {
+    if (!sourceSlot) {
+      return otherTargets;
+    }
+    return otherTargets.filter((target) => target.slotPath !== sourceSlot);
+  }
+
+  const transferPathLabels = useMemo(
+    () => shortPaths(otherTargets.map((target) => target.slotPath)),
+    [otherTargets],
+  );
+
+  function transferTargetLabel(target: OtherAgentTarget): string {
+    return `${target.agent.displayName} · ${transferPathLabels.get(target.slotPath) ?? target.slotPath}`;
+  }
 
   useEffect(() => {
     const sourceSlot = copyDiffSkill
@@ -1227,8 +1234,12 @@ export default function SkillsPage({
     if (skillNames.length === 0) {
       return;
     }
-    if (otherTargets.length === 0) {
-      onError("没有可写入的其他 Agent");
+    const sourceSlot = sharedSlotPath(skillNames);
+    if (!sourceSlot) {
+      return;
+    }
+    if (transferTargetsExcluding(sourceSlot).length === 0) {
+      onError("没有可写入的其他目录");
       return;
     }
     setPendingDelete(null);
@@ -1391,20 +1402,23 @@ export default function SkillsPage({
   async function runTransferToTargets(
     mode: "copy" | "migrate",
     skillNames: string[],
-    targetAgentIds: string[],
+    targetSlotPaths: string[],
   ) {
     const sourceSlot = sharedSlotPath(skillNames);
-    if (!sourceSlot || skillNames.length === 0 || targetAgentIds.length === 0) {
+    if (!sourceSlot || skillNames.length === 0 || targetSlotPaths.length === 0) {
       return;
     }
     const busyId = beginBusy();
     if (busyId == null) {
       return;
     }
-    const targets = otherTargets.filter((t) => targetAgentIds.includes(t.agent.id));
+    const eligible = transferTargetsExcluding(sourceSlot);
+    const targets = targetSlotPaths
+      .map((path) => eligible.find((t) => t.slotPath === path))
+      .filter((t): t is OtherAgentTarget => t != null);
     if (targets.length === 0) {
       endBusy(busyId);
-      onError("请先选择目标 Agent");
+      onError("请先选择目标目录");
       return;
     }
     setPendingTargetPick(null);
@@ -1420,12 +1434,12 @@ export default function SkillsPage({
           setPendingTransfer({
             mode,
             targetSlot: target.slotPath,
-            targetLabel: target.agent.displayName,
+            targetLabel: transferTargetLabel(target),
             skillNames,
             needsConfirm: result.needsConfirm,
             remainingTargets: targets.slice(i + 1).map((t) => ({
               slotPath: t.slotPath,
-              label: t.agent.displayName,
+              label: transferTargetLabel(t),
             })),
           });
           setCopyDiffSkill(result.needsConfirm[0] ?? null);
@@ -2703,7 +2717,9 @@ export default function SkillsPage({
             setDiffPreview(true);
           }}
           busy={busy}
-          canTransfer={otherTargets.length > 0}
+          canTransfer={
+            transferTargetsExcluding(selectedSlot?.path ?? null).length > 0
+          }
           canImport={checkedLocalOnly.length > 0}
           onImport={openImportBatch}
           onImportNames={openImportNames}
@@ -2949,18 +2965,20 @@ export default function SkillsPage({
         <TransferTargetDialog
           mode={pendingTargetPick.mode}
           skillNames={namesFromKeys(pendingTargetPick.skillNames)}
-          targets={otherTargets}
+          targets={transferTargetsExcluding(
+            sharedSlotPath(pendingTargetPick.skillNames),
+          )}
           busy={busy}
           onCancel={() => {
             if (!busy) {
               setPendingTargetPick(null);
             }
           }}
-          onConfirm={(ids) =>
+          onConfirm={(slotPaths) =>
             void runTransferToTargets(
               pendingTargetPick.mode,
               pendingTargetPick.skillNames,
-              ids,
+              slotPaths,
             )
           }
         />

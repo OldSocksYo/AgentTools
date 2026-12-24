@@ -11,6 +11,7 @@ import type { McpPage as McpPageData } from "./mcp/types";
 import { globalSearchSkillWhere } from "./skills/rowKey";
 import type { SkillPage } from "./skills/types";
 import { resolveConflictRevealPath } from "./ui/conflictPath";
+import { shortPaths } from "./ui/shortPath";
 import useEscape from "./ui/useEscape";
 import AppSettingsMenu, { type SettingsTab } from "./ui/AppSettingsMenu";
 import {
@@ -75,14 +76,6 @@ function syncStatusTone(label: string): "ok" | "warn" | "miss" | "neutral" {
     return "miss";
   }
   return "neutral";
-}
-
-function shortSlotPath(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) {
-    return path;
-  }
-  return `…/${parts.slice(-2).join("/")}`;
 }
 
 export default function App() {
@@ -430,6 +423,7 @@ export default function App() {
       }
       for (const agent of skills.agents) {
         const nameSlotCount = new Map<string, number>();
+        const pathLabels = shortPaths(agent.slots.map((slot) => slot.path));
         for (const slot of agent.slots) {
           const seen = new Set<string>();
           for (const group of slot.groups) {
@@ -454,7 +448,7 @@ export default function App() {
                   where: globalSearchSkillWhere(
                     agent.displayName,
                     nameSlotCount.get(skill.name) ?? 1,
-                    shortSlotPath(slot.path),
+                    pathLabels.get(slot.path) ?? slot.path,
                   ),
                   agentId: agent.id,
                   slotPath: slot.path,

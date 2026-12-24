@@ -1,3 +1,4 @@
+import { shortPaths } from "../ui/shortPath";
 import TextDiffView from "../ui/TextDiffView";
 import type {
   DuplicateGroup,
@@ -153,33 +154,63 @@ function writableLocations(group: DuplicateGroup) {
   return group.locations.filter((loc) => loc.writable);
 }
 
-function agentColumns(groups: DuplicateGroup[]) {
-  const byId = new Map<string, { agentId: string; displayName: string }>();
+function slotColumns(groups: DuplicateGroup[]) {
+  const byPath = new Map<
+    string,
+    { slotPath: string; agentId: string; displayName: string }
+  >();
+  const agentSlotCounts = new Map<string, number>();
   for (const group of groups) {
     for (const loc of writableLocations(group)) {
-      if (!byId.has(loc.agentId)) {
-        byId.set(loc.agentId, {
+      if (!byPath.has(loc.slotPath)) {
+        byPath.set(loc.slotPath, {
+          slotPath: loc.slotPath,
           agentId: loc.agentId,
           displayName: loc.agentDisplayName,
         });
+        agentSlotCounts.set(
+          loc.agentId,
+          (agentSlotCounts.get(loc.agentId) ?? 0) + 1,
+        );
       }
     }
   }
-  return [...byId.values()].sort((a, b) => {
-    if (a.agentId === "general") return -1;
-    if (b.agentId === "general") return 1;
-    return a.displayName.localeCompare(b.displayName);
-  });
+  const pathLabels = shortPaths([...byPath.keys()]);
+  return [...byPath.values()]
+    .map((col) => ({
+      ...col,
+      header:
+        (agentSlotCounts.get(col.agentId) ?? 0) > 1
+          ? `${col.displayName} · ${pathLabels.get(col.slotPath) ?? col.slotPath}`
+          : col.displayName,
+    }))
+    .sort((a, b) => {
+      if (a.agentId === "general" && b.agentId !== "general") return -1;
+      if (b.agentId === "general" && a.agentId !== "general") return 1;
+      const byName = a.displayName.localeCompare(b.displayName);
+      if (byName !== 0) return byName;
+      return a.slotPath.localeCompare(b.slotPath);
+    });
 }
 
 function summarizeRemovals(
   groups: DuplicateGroup[],
   remove: PendingDedupe["preview"]["remove"],
 ) {
+  const allPaths: string[] = [];
+  for (const group of groups) {
+    for (const loc of group.locations) {
+      allPaths.push(loc.slotPath);
+    }
+  }
+  const pathLabels = shortPaths(allPaths);
   const labelBySlot = new Map<string, string>();
   for (const group of groups) {
     for (const loc of group.locations) {
-      labelBySlot.set(loc.slotPath, loc.agentDisplayName);
+      labelBySlot.set(
+        loc.slotPath,
+        `${loc.agentDisplayName} · ${pathLabels.get(loc.slotPath) ?? loc.slotPath}`,
+      );
     }
   }
   const counts = new Map<string, number>();
@@ -203,16 +234,16 @@ export function DedupeConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const columns = agentColumns(pending.groups);
+  const columns = slotColumns(pending.groups);
   const sortedGroups = [...pending.groups].sort((a, b) =>
     a.key.localeCompare(b.key),
   );
   const removalSummary = summarizeRemovals(pending.groups, pending.preview.remove);
 
-  function fillColumn(agentId: string) {
+  function fillColumn(slotPath: string) {
     const next: Record<string, string> = { ...pending.keepBySkill };
     for (const group of pending.groups) {
-      const loc = writableLocations(group).find((item) => item.agentId === agentId);
+      const loc = writableLocations(group).find((item) => item.slotPath === slotPath);
       if (loc) {
         next[group.key] = loc.slotPath;
       }
@@ -256,13 +287,13 @@ export function DedupeConfirmDialog({
           <span className="hint">一键填满：</span>
           {columns.map((col) => (
             <button
-              key={col.agentId}
+              key={col.slotPath}
               type="button"
               className="btn compact"
               disabled={busy}
-              onClick={() => fillColumn(col.agentId)}
+              onClick={() => fillColumn(col.slotPath)}
             >
-              全部{col.displayName}
+              全部{col.header}
             </button>
           ))}
         </div>
@@ -273,8 +304,8 @@ export function DedupeConfirmDialog({
               <tr>
                 <th scope="col">Skill</th>
                 {columns.map((col) => (
-                  <th key={col.agentId} scope="col">
-                    {col.displayName}
+                  <th key={col.slotPath} scope="col">
+                    {col.header}
                     {col.agentId === "general" ? " · 荐" : ""}
                   </th>
                 ))}
@@ -291,23 +322,23 @@ export function DedupeConfirmDialog({
                       {group.key}
                     </th>
                     {columns.map((col) => {
-                      const loc = locs.find((item) => item.agentId === col.agentId);
+                      const loc = locs.find((item) => item.slotPath === col.slotPath);
                       if (!loc) {
                         return (
-                          <td key={col.agentId} className="dedupe-cell-empty">
+                          <td key={col.slotPath} className="dedupe-cell-empty">
                             —
                           </td>
                         );
                       }
                       return (
-                        <td key={col.agentId}>
+                        <td key={col.slotPath}>
                           <label className="dedupe-cell-choice">
                             <input
                               type="radio"
                               name={`keep-${group.key}`}
                               checked={selected === loc.slotPath}
                               disabled={busy}
-                              aria-label={`保留 ${group.key} 在 ${col.displayName}`}
+                              aria-label={`保留 ${group.key} 在 ${col.header}`}
                               onChange={() => setKeep(group.key, loc.slotPath)}
                             />
                           </label>

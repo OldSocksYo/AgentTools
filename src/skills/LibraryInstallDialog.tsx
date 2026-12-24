@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import CheckboxPickDialog from "../ui/CheckboxPickDialog";
+import { shortPaths } from "../ui/shortPath";
 import { unionWritableNotInstalledSlots } from "./library";
 import type { AgentScan } from "./types";
 
@@ -22,13 +23,18 @@ export default function LibraryInstallDialog({
     () => unionWritableNotInstalledSlots(agents, skillNames),
     [agents, skillNames],
   );
+  const pathLabels = useMemo(
+    () => shortPaths(candidates.map((candidate) => candidate.slotPath)),
+    [candidates],
+  );
   const items = useMemo(
     () =>
       candidates.map((candidate) => ({
         id: candidate.slotPath,
-        label: `${candidate.displayName} · ${candidate.slotPath}`,
+        label: `${candidate.displayName} · ${pathLabels.get(candidate.slotPath) ?? candidate.slotPath}`,
+        title: candidate.slotPath,
       })),
-    [candidates],
+    [candidates, pathLabels],
   );
   const defaultSelectedIds = useMemo(
     () => candidates.map((candidate) => candidate.slotPath),

@@ -144,6 +144,7 @@ export type PendingLibraryDelete = {
   preview: DeleteLibrarySkillsPreview;
 };
 
+/** Writable slot that can receive a copy/migrate (keyed by slotPath, not agent id). */
 export type OtherAgentTarget = {
   agent: AgentScan;
   slotPath: string;

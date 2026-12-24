@@ -624,6 +624,68 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_can_keep_second_slot_on_same_agent() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(&library).unwrap();
+
+        let slot_a = tempfile::tempdir().unwrap();
+        let slot_b = tempfile::tempdir().unwrap();
+        write_skill(slot_a.path(), "shared", "# slot a\n");
+        write_skill(slot_b.path(), "shared", "# slot b\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: slot_a.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: slot_b.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+
+        let groups = find_skill_duplicates(&paths).unwrap();
+        let name_group = groups
+            .iter()
+            .find(|g| g.kind == "name" && g.key == "shared")
+            .expect("same-name group across two slots");
+        assert_eq!(name_group.locations.len(), 2);
+        assert!(name_group.locations.iter().all(|l| l.agent_id == "cursor"));
+
+        let keep_b = DedupeKeepChoice {
+            skill_name: "shared".into(),
+            slot_path: slot_b.path().to_string_lossy().into_owned(),
+        };
+        cleanup_duplicates(&paths, &["shared".into()], &[keep_b]).unwrap();
+        assert!(!slot_a.path().join("shared/SKILL.md").is_file());
+        assert!(slot_b.path().join("shared/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_to_string(slot_b.path().join("shared/SKILL.md")).unwrap(),
+            "# slot b\n"
+        );
+    }
+
+    #[test]
     fn finds_same_hash_different_names() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();

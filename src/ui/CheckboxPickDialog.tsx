@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from "react";
 export type CheckboxPickItem = {
   id: string;
   label: string;
+  /** Full text for hover when label is abbreviated. */
+  title?: string;
 };
 
 type Props = {
@@ -83,7 +85,7 @@ export default function CheckboxPickDialog({
           <ul className="agent-check-list">
             {items.map((item) => (
               <li key={item.id}>
-                <label className="agent-check">
+                <label className="agent-check" title={item.title ?? item.label}>
                   <input
                     type="checkbox"
                     checked={picked[item.id] ?? false}
