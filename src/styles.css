@@ -2394,6 +2394,35 @@ body,
   margin: 1em 0;
 }
 
+.skill-preview-prose table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin: 0.75em 0;
+  border-collapse: collapse;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.skill-preview-prose th,
+.skill-preview-prose td {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.skill-preview-prose th {
+  background: var(--wash);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.skill-preview-prose tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--wash) 55%, transparent);
+}
+
 .skill-preview-shell .empty,
 .skill-preview-shell .error {
   margin: 0;

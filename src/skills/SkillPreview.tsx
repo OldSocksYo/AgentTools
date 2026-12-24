@@ -8,6 +8,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { formatInvokeError } from "../formatError";
 import type { SkillPreviewData } from "./types";
 
@@ -244,6 +245,7 @@ export default function SkillPreview({ preview, loading, error, hideTitle }: Pro
         >
           {parsed.body ? (
             <Markdown
+              remarkPlugins={[remarkGfm]}
               components={{
                 a: ({ href, children }) => (
                   <MarkdownLink href={href}>{children}</MarkdownLink>
