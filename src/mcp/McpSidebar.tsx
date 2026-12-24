@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { McpClientScan, McpPage, McpPresetOffer, McpSidebarView } from "./types";
 
 type Props = {
@@ -11,6 +12,7 @@ type Props = {
   onSelectClient: (client: McpClientScan) => void;
   onRegisterOffer?: (offer: McpPresetOffer) => void;
   onAddClient?: () => void;
+  footer?: ReactNode;
 };
 
 export default function McpSidebar({
@@ -24,6 +26,7 @@ export default function McpSidebar({
   onSelectClient,
   onRegisterOffer,
   onAddClient,
+  footer,
 }: Props) {
   const librarySelected = view === "library";
   const clients = page?.clients ?? [];
@@ -32,6 +35,7 @@ export default function McpSidebar({
 
   return (
     <aside className="skills-sidebar">
+      <div className="skills-sidebar-body">
       <p className="side-section-label">空间</p>
       <nav className="side-nav" aria-label="MCP 空间">
         <button
@@ -133,6 +137,8 @@ export default function McpSidebar({
           </>
         )}
       </nav>
+      </div>
+      {footer}
     </aside>
   );
 }

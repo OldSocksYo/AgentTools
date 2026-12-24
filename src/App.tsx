@@ -12,6 +12,7 @@ import { globalSearchSkillWhere } from "./skills/rowKey";
 import type { SkillPage } from "./skills/types";
 import { resolveConflictRevealPath } from "./ui/conflictPath";
 import useEscape from "./ui/useEscape";
+import AppSettingsMenu, { type SettingsTab } from "./ui/AppSettingsMenu";
 import {
   applyThemePreference,
   readThemePreference,
@@ -84,26 +85,6 @@ function shortSlotPath(path: string): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-function SettingsGlyph() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M6.4 1.6h3.2l.35 1.55a4.8 4.8 0 0 1 1.35.78l1.52-.55 1.6 2.77-1.18 1.1c.08.36.12.73.12 1.1s-.04.74-.12 1.1l1.18 1.1-1.6 2.77-1.52-.55a4.8 4.8 0 0 1-1.35.78L9.6 14.4H6.4l-.35-1.55a4.8 4.8 0 0 1-1.35-.78l-1.52.55-1.6-2.77 1.18-1.1A4.9 4.9 0 0 1 2.64 8c0-.37.04-.74.12-1.1L1.58 5.8l1.6-2.77 1.52.55a4.8 4.8 0 0 1 1.35-.78L6.4 1.6Z"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      <circle cx="8" cy="8" r="2.1" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
-  );
-}
-
 export default function App() {
   const [opened, setOpened] = useState<OpenedApp | null>(null);
   const [notices, setNotices] = useState<StatusNotice[]>([]);
@@ -111,6 +92,7 @@ export default function App() {
   const [progress, setProgress] = useState<string | null>(null);
   const [page, setPage] = useState<AppPage>("skills");
   const [showSyncSettings, setShowSyncSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("machine");
   const [syncStatus, setSyncStatus] = useState("不同步");
   const [syncMode, setSyncMode] = useState<SyncMode>("off");
   const [webdavUrl, setWebdavUrl] = useState("");
@@ -166,11 +148,29 @@ export default function App() {
     [],
   );
 
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((tab: SettingsTab = "machine") => {
     setGlobalHits(null);
     setGlobalQuery("");
+    setSettingsTab(tab);
     setShowSyncSettings(true);
   }, []);
+
+  const setTheme = useCallback((next: ThemePreference) => {
+    writeThemePreference(next);
+    setThemePreference(next);
+  }, []);
+
+  const renderSettingsMenu = () => (
+    <AppSettingsMenu
+      themePreference={themePreference}
+      onThemePreference={setTheme}
+      syncStatus={syncStatus}
+      syncing={syncing}
+      canManualSync={manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl)}
+      onSyncNow={() => void syncNow()}
+      onOpenSettings={openSettings}
+    />
+  );
 
   const closeGlobalSearch = useCallback(() => {
     setGlobalHits(null);
@@ -495,39 +495,41 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">{brand}</div>
-        <nav className="page-nav" aria-label="页面">
-          <button
-            type="button"
-            className={page === "skills" ? "page-tab current" : "page-tab"}
-            aria-current={page === "skills" ? "page" : undefined}
-            onClick={() => {
-              if (showSyncSettings) {
-                void noteStamp();
-              }
-              setShowSyncSettings(false);
-              closeGlobalSearch();
-              setPage("skills");
-            }}
-          >
-            Skill
-          </button>
-          <button
-            type="button"
-            className={page === "mcp" ? "page-tab current" : "page-tab"}
-            aria-current={page === "mcp" ? "page" : undefined}
-            onClick={() => {
-              if (showSyncSettings) {
-                void noteStamp();
-              }
-              setShowSyncSettings(false);
-              closeGlobalSearch();
-              setPage("mcp");
-            }}
-          >
-            MCP
-          </button>
-        </nav>
+        <div className="topbar-leading">
+          <div className="brand">{brand}</div>
+          <nav className="page-nav page-nav-segment" aria-label="页面">
+            <button
+              type="button"
+              className={page === "skills" ? "page-tab current" : "page-tab"}
+              aria-current={page === "skills" ? "page" : undefined}
+              onClick={() => {
+                if (showSyncSettings) {
+                  void noteStamp();
+                }
+                setShowSyncSettings(false);
+                closeGlobalSearch();
+                setPage("skills");
+              }}
+            >
+              Skill
+            </button>
+            <button
+              type="button"
+              className={page === "mcp" ? "page-tab current" : "page-tab"}
+              aria-current={page === "mcp" ? "page" : undefined}
+              onClick={() => {
+                if (showSyncSettings) {
+                  void noteStamp();
+                }
+                setShowSyncSettings(false);
+                closeGlobalSearch();
+                setPage("mcp");
+              }}
+            >
+              MCP
+            </button>
+          </nav>
+        </div>
         <label className="global-search">
           <span className="visually-hidden">全局搜索</span>
           <input
@@ -537,27 +539,19 @@ export default function App() {
           />
         </label>
         <div className="topbar-sync">
-          {manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl) && !syncing ? (
-            <button
-              type="button"
-              className="btn secondary compact"
-              onClick={() => void syncNow()}
-            >
-              同步
-            </button>
-          ) : null}
           <button
             type="button"
             className={`status-pill tone-${syncTone}${syncing ? " syncing" : ""}`}
-            title={syncing ? "正在同步" : "同步状态 · 打开设置"}
-            aria-label={syncing ? `同步中：${syncStatus}` : `同步状态：${syncStatus}，打开设置`}
+            title={syncing ? "正在同步" : "同步状态 · 打开同步设置"}
+            aria-label={syncing ? `同步中：${syncStatus}` : `同步状态：${syncStatus}，打开同步设置`}
             onClick={() => {
               if (showSyncSettings) {
                 void noteStamp();
+                setShowSyncSettings(false);
               } else {
                 closeGlobalSearch();
+                openSettings("sync");
               }
-              setShowSyncSettings(true);
             }}
           >
             {syncing ? (
@@ -566,25 +560,6 @@ export default function App() {
               <span className="status-dot" aria-hidden />
             )}
             {syncing ? "同步中" : syncStatus}
-          </button>
-          <button
-            type="button"
-            className={
-              showSyncSettings ? "icon-btn current" : "icon-btn"
-            }
-            aria-label="设置"
-            aria-pressed={showSyncSettings}
-            title="设置"
-            onClick={() => {
-              if (showSyncSettings) {
-                void noteStamp();
-              } else {
-                closeGlobalSearch();
-              }
-              setShowSyncSettings((open) => !open);
-            }}
-          >
-            <SettingsGlyph />
           </button>
         </div>
       </header>
@@ -680,6 +655,7 @@ export default function App() {
                       setShowSyncSettings(false);
                       setPage(hit.page);
                       setGlobalHits(null);
+                      setGlobalQuery("");
                       setPageFocusHit(hit);
                       setPageFocusNonce((n) => n + 1);
                     }}
@@ -716,6 +692,7 @@ export default function App() {
           active={!showSyncSettings && page === "skills" && globalHits === null}
           libraryPath={opened?.libraryPath ?? ""}
           onOpenSettings={openSettings}
+          settingsMenu={renderSettingsMenu()}
           onInboxCount={setSkillInboxCount}
           focusHit={page === "skills" ? pageFocusHit : null}
           focusHitNonce={pageFocusNonce}
@@ -731,6 +708,7 @@ export default function App() {
           active={!showSyncSettings && page === "mcp" && globalHits === null}
           libraryPath={opened?.libraryPath ?? ""}
           onOpenSettings={openSettings}
+          settingsMenu={renderSettingsMenu()}
           onInboxCount={setMcpInboxCount}
           focusHit={page === "mcp" ? pageFocusHit : null}
           focusHitNonce={pageFocusNonce}
@@ -755,10 +733,8 @@ export default function App() {
             onError={reportError}
             onGitRemoteChange={setGitRemoteUrl}
             themePreference={themePreference}
-            onThemePreference={(next) => {
-              writeThemePreference(next);
-              setThemePreference(next);
-            }}
+            onThemePreference={setTheme}
+            initialTab={settingsTab}
             onClose={() => {
               void noteStamp();
               setShowSyncSettings(false);

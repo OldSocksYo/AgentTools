@@ -6,6 +6,9 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-theme",
+    "core:window:allow-set-effects",
+    "core:window:allow-set-background-color",
+    "core:webview:allow-set-webview-background-color",
     "dialog:default",
     "allow-open-app",
     "allow-set-library-path",
@@ -28,6 +31,7 @@
     "allow-import-all-local-skills",
     "allow-set-expected-install",
     "allow-set-skill-meta",
+    "allow-set-skill-starred",
     "allow-skill-dir-template-status",
     "allow-set-skill-dir-templates",
     "allow-set-skills-ignored",

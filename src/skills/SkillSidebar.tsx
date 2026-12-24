@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { AgentScan, PresetOffer, SidebarView, SkillPage } from "./types";
 
 type Props = {
@@ -11,6 +12,7 @@ type Props = {
   onSelectAgent: (agent: AgentScan, slotPath?: string) => void;
   onRegisterOffer?: (offer: PresetOffer) => void;
   onAddAgent?: () => void;
+  footer?: ReactNode;
 };
 
 export default function SkillSidebar({
@@ -24,6 +26,7 @@ export default function SkillSidebar({
   onSelectAgent,
   onRegisterOffer,
   onAddAgent,
+  footer,
 }: Props) {
   const librarySelected = view === "library";
   const agents = page?.agents ?? [];
@@ -32,6 +35,7 @@ export default function SkillSidebar({
 
   return (
     <aside className="skills-sidebar">
+      <div className="skills-sidebar-body">
       <p className="side-section-label">空间</p>
       <nav className="side-nav" aria-label="Skill 空间">
         <button
@@ -129,6 +133,8 @@ export default function SkillSidebar({
           </>
         )}
       </nav>
+      </div>
+      {footer}
     </aside>
   );
 }

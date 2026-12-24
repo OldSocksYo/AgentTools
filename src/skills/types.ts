@@ -11,6 +11,8 @@ export type SkillEntry = {
   scopeProject: string;
   scopeNote: string;
   scopeExpires: string;
+  /** Library favorite from skill-meta.toml. */
+  starred?: boolean;
   /** Local profile: do not offer this local-only skill for import. */
   ignored?: boolean;
   /** Present when the Agent 「全部」 view expands the same name across directories. */
@@ -263,6 +265,8 @@ export type LibrarySkillRow = {
   scopeProject: string;
   scopeNote: string;
   scopeExpires: string;
+  /** Library favorite from skill-meta.toml. */
+  starred?: boolean;
   /** agentId → source label key (consistent / notInstalled / …) */
   agentStatuses: Record<string, string>;
   /** Highest-priority status across agents for filtering/summary. */

@@ -262,7 +262,7 @@ export default function McpListPane(props: Props) {
             {props.mode === "library" && props.onOpenLibrary ? (
               <button
                 type="button"
-                className="btn ghost compact"
+                className="btn quiet compact"
                 disabled={props.busy}
                 onClick={props.onOpenLibrary}
               >
@@ -351,7 +351,7 @@ export default function McpListPane(props: Props) {
         ) : props.loading ? (
           <p className="empty">读取中…</p>
         ) : !props.client ? (
-          <p className="empty">在左侧选择客户端，或先到顶栏设置登记</p>
+          <p className="empty">在左侧选择客户端，或先到左下角设置登记</p>
         ) : (
           <ClientServerList
             key={props.client.id}

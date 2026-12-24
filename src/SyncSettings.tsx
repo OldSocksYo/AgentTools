@@ -5,7 +5,7 @@ import { pickDirectory } from "./pickPath";
 import type { McpPage } from "./mcp/types";
 import AgentRegister from "./skills/AgentRegister";
 import type { SkillPage } from "./skills/types";
-import type { ThemePreference } from "./ui/theme";
+import { THEME_OPTIONS, type ThemePreference } from "./ui/theme";
 import useEscape from "./ui/useEscape";
 
 export type SyncMode = "off" | "git" | "webdav";
@@ -44,6 +44,7 @@ type Props = {
   themePreference: ThemePreference;
   onThemePreference: (preference: ThemePreference) => void;
   onClose: () => void;
+  initialTab?: "machine" | "sync" | "agent" | "mcp";
 };
 
 /** Turn a keydown into a stable accelerator string (e.g. Ctrl+Shift+P). */
@@ -125,17 +126,17 @@ const OPTIONS: { mode: SyncMode; title: string; description: string }[] = [
   {
     mode: "off",
     title: "不同步",
-    description: "不访问网络。库只留在本机，直到你改选其他方式。",
+    description: "库只留在本机。",
   },
   {
     mode: "git",
     title: "Git",
-    description: "用本机 Git 同步这个库目录。库需要是自己的仓库，不能落在别的仓库里面。",
+    description: "用本机 Git 同步库目录（须是独立仓库）。",
   },
   {
     mode: "webdav",
     title: "WebDAV",
-    description: "用程序内 WebDAV 按文件同步。地址与账号在选中后配置。",
+    description: "按文件同步；地址与账号在下方配置。",
   },
 ];
 
@@ -152,6 +153,7 @@ export default function SyncSettings({
   themePreference,
   onThemePreference,
   onClose,
+  initialTab = "machine",
 }: Props) {
   const [mode, setMode] = useState<SyncMode>("off");
   const [loading, setLoading] = useState(true);
@@ -170,11 +172,15 @@ export default function SyncSettings({
   const [hotkeySaving, setHotkeySaving] = useState(false);
   const [skillPage, setSkillPage] = useState<SkillPage | null>(null);
   const [mcpPage, setMcpPage] = useState<McpPage | null>(null);
-  const [tab, setTab] = useState<"machine" | "sync" | "agent" | "mcp">("machine");
+  const [tab, setTab] = useState<"machine" | "sync" | "agent" | "mcp">(initialTab);
   const [machineDraft, setMachineDraft] = useState(machineName);
   const [machineSaving, setMachineSaving] = useState(false);
   const recordRef = useRef<HTMLButtonElement>(null);
   useEscape(!recording, onClose);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     setMachineDraft(machineName);
@@ -393,9 +399,6 @@ export default function SyncSettings({
       <div className="sync-settings-head">
         <div>
           <h2 className="sync-settings-title">设置</h2>
-          <p className="sync-settings-lead settings-toggle-hint">
-            本机档案、同步与 Agent / 客户端登记。
-          </p>
         </div>
         <button type="button" className="btn secondary" onClick={onClose}>
           返回工作台
@@ -428,14 +431,8 @@ export default function SyncSettings({
           {tab === "machine" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">本机</h3>
-            <p className="sync-settings-lead">
-              本机档案在 %APPDATA%\AgentTools\。更换库路径只改指向，不移动文件。
-            </p>
             <div className="settings-row">
-              <div>
-                <div className="settings-row-label">外观</div>
-                <div className="settings-row-hint">浅色、深色，或跟随系统。</div>
-              </div>
+              <div className="settings-row-label">外观</div>
               <div className="settings-row-control">
                 <select
                   className="status-select"
@@ -445,19 +442,16 @@ export default function SyncSettings({
                     onThemePreference(event.target.value as ThemePreference)
                   }
                 >
-                  <option value="light">浅色</option>
-                  <option value="dark">深色</option>
-                  <option value="system">跟随系统</option>
+                  {THEME_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
             <form className="settings-row" onSubmit={(event) => void saveMachineName(event)}>
-              <div>
-                <div className="settings-row-label">机器名</div>
-                <div className="settings-row-hint">
-                  改名后，期望安装里写着旧机器名的 skill / MCP 可能对不上，需要再看一遍。
-                </div>
-              </div>
+              <div className="settings-row-label">机器名</div>
               <div className="settings-row-control library-path-actions">
                 <input
                   value={machineDraft}
@@ -509,7 +503,6 @@ export default function SyncSettings({
           {tab === "sync" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">同步</h3>
-            <p className="sync-settings-lead">同一时刻只能选一种。</p>
             <fieldset className="sync-mode-list" disabled={saving || webdavSaving || gitRemoteSaving}>
               <legend className="visually-hidden">同步方式</legend>
               {OPTIONS.map((option) => {
@@ -545,9 +538,6 @@ export default function SyncSettings({
                     autoComplete="off"
                   />
                 </label>
-                <p className="sync-settings-lead">
-                  远端绑在库目录自己的仓库上。提交身份用本机 Git 配置。
-                </p>
                 <button type="submit" className="webdav-save" disabled={gitRemoteSaving}>
                   {gitRemoteSaving ? "保存中…" : "保存远端"}
                 </button>
@@ -556,7 +546,7 @@ export default function SyncSettings({
             {mode === "webdav" ? (
               <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
                 <p className="webdav-warning">
-                  用程序内 WebDAV 时，库不要放在网盘客户端正在同步的目录里。
+                  库目录不要放在网盘客户端同步文件夹里。
                 </p>
                 <label className="webdav-field">
                   <span>地址</span>
@@ -621,7 +611,6 @@ export default function SyncSettings({
           {tab === "machine" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">全局快捷键</h3>
-            <p className="sync-settings-lead">未录制时不抢键。点按钮后按下组合键即可写入。</p>
             <div className="settings-row">
               <div>
                 <div className="settings-row-label">当前快捷键</div>
@@ -659,10 +648,6 @@ export default function SyncSettings({
           {tab === "agent" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 Agent</h3>
-            <p className="sync-settings-lead">工作台只看这里登记的技能目录。</p>
-            <p className="sync-settings-lead">
-              项目级（仓库内）skill 扫描本版不做默认开启，以后如需再做成可选项。
-            </p>
             <AgentRegister
               page={skillPage}
               onRegistered={(result) => {
@@ -677,10 +662,6 @@ export default function SyncSettings({
           {tab === "mcp" ? (
           <section className="settings-card">
             <h3 className="settings-section-title">已登记 MCP 客户端</h3>
-            <p className="sync-settings-lead">密钥留在本机凭据，不进库。</p>
-            <p className="sync-settings-lead">
-              本版不做 MCP 连通性检查。安装成功只表示配置已写入，不代表 server 已经能连上。
-            </p>
             <McpClientRegister
               page={mcpPage}
               onRegistered={(result) => {

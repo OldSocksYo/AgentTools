@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   McpDeleteConfirmDialog,
@@ -81,6 +88,7 @@ export default function McpPage({
   active = true,
   libraryPath = "",
   onOpenSettings,
+  settingsMenu,
   onInboxCount,
   focusHit = null,
   focusHitNonce = 0,
@@ -93,7 +101,8 @@ export default function McpPage({
   machineName?: string;
   active?: boolean;
   libraryPath?: string;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (tab?: "machine" | "sync" | "agent" | "mcp") => void;
+  settingsMenu?: ReactNode;
   onInboxCount?: (count: number) => void;
   focusHit?: {
     name: string;
@@ -265,7 +274,6 @@ export default function McpPage({
       return;
     }
     appliedFocusNonceRef.current = focusHitNonce;
-    setNameQuery(focusHit.name);
     setCrossInbox(null);
     if (!focusHit.clientId) {
       const row = page.libraryServers.find((item) => item.name === focusHit.name);
@@ -1202,7 +1210,8 @@ export default function McpPage({
           setView({ clientId: client.id })
         }
         onRegisterOffer={(offer) => void registerOffer(offer)}
-        onAddClient={() => onOpenSettings?.()}
+        onAddClient={() => onOpenSettings?.("mcp")}
+        footer={settingsMenu}
       />
       {view === "library" ? (
         <McpListPane

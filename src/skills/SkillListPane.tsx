@@ -107,6 +107,9 @@ type SharedProps = {
   onStatusFilter: (filter: StatusFilter) => void;
   scopeFilter: ScopeFilter;
   onScopeFilter: (filter: ScopeFilter) => void;
+  starredOnly: boolean;
+  onStarredOnly: (on: boolean) => void;
+  onToggleStarred: (name: string, starred: boolean) => void;
   onImportAllLocal: () => void;
   machineReady: boolean;
   onToggleSidebar?: () => void;
@@ -236,8 +239,20 @@ function flattenGroups(groups: SkillGroup[]): FlatRow[] {
       rows.push({ skill, source: group.source });
     }
   }
-  rows.sort((a, b) => a.skill.name.localeCompare(b.skill.name));
+  rows.sort((a, b) => compareStarredName(a.skill, b.skill));
   return rows;
+}
+
+function compareStarredName(
+  a: { name: string; starred?: boolean },
+  b: { name: string; starred?: boolean },
+): number {
+  const aStar = Boolean(a.starred);
+  const bStar = Boolean(b.starred);
+  if (aStar !== bStar) {
+    return aStar ? -1 : 1;
+  }
+  return a.name.localeCompare(b.name);
 }
 
 type TodoChip = {
@@ -267,10 +282,11 @@ export default function SkillListPane(props: Props) {
                 props.duplicateMarks,
               ) &&
               passesScope(row, props.scopeFilter, true) &&
+              (!props.starredOnly || Boolean(row.starred)) &&
               matchesNameQuery(row.name, row.description ?? "", props.nameQuery),
           )
           .slice()
-          .sort((a, b) => a.name.localeCompare(b.name))
+          .sort(compareStarredName)
       : [];
 
   const visibleNameSet =
@@ -287,6 +303,7 @@ export default function SkillListPane(props: Props) {
                   Boolean(row.skill.ignored),
                 ) &&
                 passesScope(row.skill, props.scopeFilter, row.skill.inLibrary) &&
+                (!props.starredOnly || Boolean(row.skill.starred)) &&
                 matchesNameQuery(
                   row.skill.name,
                   row.skill.description ?? "",
@@ -391,6 +408,11 @@ export default function SkillListPane(props: Props) {
   const missingLockCount =
     props.mode === "agent" ? props.missingLockNames.size : 0;
 
+  const starredCount =
+    props.mode === "library"
+      ? props.rows.filter((row) => row.starred).length
+      : flatAgentRows.filter((row) => row.skill.starred).length;
+
   const maintenanceItems: RowMenuItem[] = [];
   maintenanceItems.push({
     id: "import-all",
@@ -399,6 +421,12 @@ export default function SkillListPane(props: Props) {
     disabled: props.busy,
   });
   if (props.mode === "library") {
+    maintenanceItems.push({
+      id: "open-library",
+      label: "打开库目录",
+      onSelect: props.onOpenLibrary,
+      disabled: props.busy,
+    });
     maintenanceItems.push({
       id: "import-zip",
       label: "导入 zip",
@@ -503,34 +531,24 @@ export default function SkillListPane(props: Props) {
               ))}
             </select>
             <div className="list-toolbar-trailing">
+              {props.mode === "library" ? (
+                <button
+                  type="button"
+                  className="btn primary compact"
+                  disabled={props.busy}
+                  onClick={props.onCreateBlank}
+                >
+                  新建
+                </button>
+              ) : null}
               <button
                 type="button"
-                className="btn ghost compact"
+                className="btn quiet compact"
                 disabled={props.busy}
                 onClick={props.onCheckAllUpdates}
               >
                 检查更新
               </button>
-              {props.mode === "library" ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn primary compact"
-                    disabled={props.busy}
-                    onClick={props.onCreateBlank}
-                  >
-                    新建
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost compact"
-                    disabled={props.busy}
-                    onClick={props.onOpenLibrary}
-                  >
-                    打开库目录
-                  </button>
-                </>
-              ) : null}
               <RowMoreMenu
                 items={maintenanceItems}
                 disabled={props.busy}
@@ -539,9 +557,25 @@ export default function SkillListPane(props: Props) {
             </div>
           </div>
 
-          {todoChips.length > 0 || missingLockCount > 0 ? (
+          {todoChips.length > 0 || missingLockCount > 0 || starredCount > 0 || props.starredOnly ? (
             <div className="todo-chip-row" aria-label="待办筛选">
               <div className="todo-chip-filters">
+                {starredCount > 0 || props.starredOnly ? (
+                  <button
+                    type="button"
+                    className={
+                      props.starredOnly
+                        ? "todo-chip tone-signal current"
+                        : "todo-chip tone-signal"
+                    }
+                    title="只看星标"
+                    aria-pressed={props.starredOnly}
+                    disabled={props.busy}
+                    onClick={() => props.onStarredOnly(!props.starredOnly)}
+                  >
+                    星标 {starredCount}
+                  </button>
+                ) : null}
                 {todoChips.map((chip) => {
                   const active = props.statusFilter === chip.id;
                   return (
@@ -660,6 +694,7 @@ export default function SkillListPane(props: Props) {
               onSetInstallScope={props.onSetInstallScope}
               onMetaRow={props.onMetaRow}
               onDiffRow={props.onDiffRow}
+              onToggleStarred={props.onToggleStarred}
               nameQuery={props.nameQuery}
               duplicateMarks={props.duplicateMarks}
             />
@@ -674,6 +709,7 @@ export default function SkillListPane(props: Props) {
             groups={props.groups}
             filter={props.statusFilter}
             scopeFilter={props.scopeFilter}
+            starredOnly={props.starredOnly}
             selectedSkill={props.selectedSkill}
             checkedSkills={props.checkedSkills}
             onToggleChecked={props.onToggleChecked}
@@ -692,6 +728,7 @@ export default function SkillListPane(props: Props) {
             onOpenDirectory={props.onOpenDirectory}
             machineReady={props.machineReady}
             onSetInstallScope={props.onSetInstallScope}
+            onToggleStarred={props.onToggleStarred}
             nameQuery={props.nameQuery}
             duplicateMarks={props.duplicateMarks}
             onDedupe={props.onDedupe}
@@ -701,7 +738,7 @@ export default function SkillListPane(props: Props) {
           />
         ) : (
           <p className="empty">
-            {props.emptyHint ?? "在左侧选择 Agent，或先到顶栏设置登记"}
+            {props.emptyHint ?? "在左侧选择 Agent，或先到左下角设置登记"}
           </p>
         )}
       </div>
@@ -805,6 +842,7 @@ function LibraryList({
   onSetInstallScope,
   onMetaRow,
   onDiffRow,
+  onToggleStarred,
   nameQuery,
   duplicateMarks,
 }: {
@@ -825,6 +863,7 @@ function LibraryList({
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   onMetaRow: (row: LibrarySkillRow) => void;
   onDiffRow: (row: LibrarySkillRow) => void;
+  onToggleStarred: (name: string, starred: boolean) => void;
   nameQuery: string;
   duplicateMarks: Map<string, string>;
 }) {
@@ -868,7 +907,14 @@ function LibraryList({
             (agent) => row.agentStatuses[agent.id] === "modified",
           );
           const statusChip = sourceStatusChip(row.summarySource);
+          const starred = Boolean(row.starred);
           const moreItems: RowMenuItem[] = [
+            {
+              id: "star",
+              label: starred ? "取消星标" : "加星标",
+              onSelect: () => onToggleStarred(row.name, !starred),
+              disabled: busy,
+            },
             {
               id: "meta",
               label: "用途标记",
@@ -941,7 +987,15 @@ function LibraryList({
                 onClick={() => onOpen(row)}
               >
                 <span className="skill-row-main">
-                  <span className="skill-name" title={row.name}>{row.name}</span>
+                  <span className="skill-title">
+                    <span className="skill-name" title={row.name}>{row.name}</span>
+                    {starred ? (
+                      <StarButton
+                        disabled={busy}
+                        onToggle={() => onToggleStarred(row.name, false)}
+                      />
+                    ) : null}
+                  </span>
                   <span className={`row-status tone-${statusChip.tone}`}>
                     <span className="status-dot" aria-hidden />
                     {statusChip.label}
@@ -999,6 +1053,7 @@ function AgentSkillList({
   groups,
   filter,
   scopeFilter,
+  starredOnly,
   selectedSkill,
   checkedSkills,
   onToggleChecked,
@@ -1017,6 +1072,7 @@ function AgentSkillList({
   onOpenDirectory,
   machineReady,
   onSetInstallScope,
+  onToggleStarred,
   nameQuery,
   duplicateMarks,
   onDedupe,
@@ -1028,6 +1084,7 @@ function AgentSkillList({
   groups: SkillGroup[];
   filter: StatusFilter;
   scopeFilter: ScopeFilter;
+  starredOnly: boolean;
   selectedSkill: SelectedSkill | null;
   checkedSkills: Record<string, boolean>;
   onToggleChecked: (name: string, checked: boolean) => void;
@@ -1046,6 +1103,7 @@ function AgentSkillList({
   onOpenDirectory: (name: string, slotPath?: string) => void;
   machineReady: boolean;
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
+  onToggleStarred: (name: string, starred: boolean) => void;
   nameQuery: string;
   duplicateMarks: Map<string, string>;
   onDedupe: (names: string[]) => void;
@@ -1068,6 +1126,7 @@ function AgentSkillList({
         Boolean(row.skill.ignored),
       ) &&
       passesScope(row.skill, scopeFilter, row.skill.inLibrary) &&
+      (!starredOnly || Boolean(row.skill.starred)) &&
       matchesNameQuery(row.skill.name, row.skill.description ?? "", nameQuery),
   );
   const selectableNames = rows
@@ -1201,6 +1260,13 @@ function AgentSkillList({
                 });
               }
               if (skill.inLibrary) {
+                const starred = Boolean(skill.starred);
+                moreItems.push({
+                  id: "star",
+                  label: starred ? "取消星标" : "加星标",
+                  onSelect: () => onToggleStarred(skill.name, !starred),
+                  disabled: busy,
+                });
                 moreItems.push(
                   ...scopeMenuItems(skill.expectedMachines, machineReady, busy, (scope) =>
                     onSetInstallScope(skill.name, skill.expectedAgents, scope),
@@ -1274,7 +1340,15 @@ function AgentSkillList({
                     onClick={() => onOpenSkill(skill, source)}
                   >
                     <span className="skill-row-main">
-                      <span className="skill-name" title={skill.name}>{skill.name}</span>
+                      <span className="skill-title">
+                        <span className="skill-name" title={skill.name}>{skill.name}</span>
+                        {skill.inLibrary && skill.starred ? (
+                          <StarButton
+                            disabled={busy}
+                            onToggle={() => onToggleStarred(skill.name, false)}
+                          />
+                        ) : null}
+                      </span>
                       <span className={`row-status tone-${statusChip.tone}`}>
                         <span className="status-dot" aria-hidden />
                         {statusWord}
@@ -1333,6 +1407,50 @@ function AgentSkillList({
         </>
       )}
     </>
+  );
+}
+
+function StarButton({
+  disabled,
+  onToggle,
+}: {
+  starred?: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <span
+      role="button"
+      className="skill-star-btn"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled || undefined}
+      aria-label="取消星标"
+      title="取消星标"
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!disabled) onToggle();
+      }}
+      onKeyDown={(event) => {
+        if (disabled) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }
+      }}
+    >
+      <svg className="skill-star-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M12 4.2l2.2 5.2 5.6.5-4.25 3.75 1.25 5.45L12 16.2l-4.8 2.9 1.25-5.45-4.25-3.75 5.6-.5z"
+          fill="currentColor"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }
 

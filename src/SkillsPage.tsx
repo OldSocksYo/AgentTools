@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { machinesForScope, type InstallScope } from "./ui/InstallScopeField";
 import {
@@ -132,6 +139,7 @@ export default function SkillsPage({
   active = true,
   libraryPath = "",
   onOpenSettings,
+  settingsMenu,
   onInboxCount,
   focusHit = null,
   focusHitNonce = 0,
@@ -144,7 +152,8 @@ export default function SkillsPage({
   machineName?: string;
   active?: boolean;
   libraryPath?: string;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (tab?: "machine" | "sync" | "agent" | "mcp") => void;
+  settingsMenu?: ReactNode;
   onInboxCount?: (count: number) => void;
   focusHit?: {
     name: string;
@@ -161,6 +170,7 @@ export default function SkillsPage({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const inboxFilterRef = useRef<StatusFilter | null>(null);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
+  const [starredOnly, setStarredOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const busyEpochRef = useRef(0);
@@ -379,7 +389,6 @@ export default function SkillsPage({
       return;
     }
     appliedFocusNonceRef.current = focusHitNonce;
-    setNameQuery(focusHit.name);
     setCrossInbox(null);
     if (!focusHit.agentId) {
       const row = buildLibraryRows(page).find((item) => item.name === focusHit.name);
@@ -901,6 +910,21 @@ export default function SkillsPage({
           setSelectedSkill(null);
         }
       }
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      endBusy(busyId);
+    }
+  }
+
+  async function toggleSkillStarred(skillName: string, starred: boolean) {
+    const busyId = beginBusy();
+    if (busyId == null) {
+      return;
+    }
+    try {
+      await invoke("set_skill_starred", { skillName, starred });
+      await refresh(nameQuery);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -2590,7 +2614,8 @@ export default function SkillsPage({
         onSelectLibrary={() => setView("library")}
         onSelectAgent={selectAgent}
         onRegisterOffer={(offer) => void registerOffer(offer)}
-        onAddAgent={() => onOpenSettings?.()}
+        onAddAgent={() => onOpenSettings?.("agent")}
+        footer={settingsMenu}
       />
 
       {view === "library" ? (
@@ -2632,6 +2657,9 @@ export default function SkillsPage({
           onStatusFilter={setStatusFilter}
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
+          starredOnly={starredOnly}
+          onStarredOnly={setStarredOnly}
+          onToggleStarred={(name, starred) => void toggleSkillStarred(name, starred)}
           machineReady={machineName.trim().length > 0}
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
@@ -2697,6 +2725,9 @@ export default function SkillsPage({
           onStatusFilter={setStatusFilter}
           scopeFilter={scopeFilter}
           onScopeFilter={setScopeFilter}
+          starredOnly={starredOnly}
+          onStarredOnly={setStarredOnly}
+          onToggleStarred={(name, starred) => void toggleSkillStarred(name, starred)}
           machineReady={machineName.trim().length > 0}
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
