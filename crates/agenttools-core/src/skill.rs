@@ -118,7 +118,7 @@ struct ExpectedInstallDoc {
     skill: Vec<ExpectedSkill>,
 }
 
-/// Library-side mark: 通用 / 项目 / 临时. Stored in `skill-meta.toml`, not SKILL.md.
+/// Library-side mark: 通用 / 项目 / 临时 + 星标. Stored in `skill-meta.toml`, not SKILL.md.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillMeta {
@@ -132,6 +132,9 @@ pub struct SkillMeta {
     /// Optional calendar date `YYYY-MM-DD` for temp skills.
     #[serde(default)]
     pub expires: String,
+    /// Personal favorite; syncs with the library.
+    #[serde(default)]
+    pub starred: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -148,6 +151,7 @@ impl SkillMeta {
             project: String::new(),
             note: String::new(),
             expires: String::new(),
+            starred: false,
         }
     }
 
@@ -156,6 +160,7 @@ impl SkillMeta {
             && self.project.trim().is_empty()
             && self.note.trim().is_empty()
             && self.expires.trim().is_empty()
+            && !self.starred
     }
 }
 
@@ -619,7 +624,8 @@ pub fn skill_meta_for<'a>(entries: &'a [SkillMeta], skill_name: &str) -> SkillMe
         .unwrap_or_else(|| SkillMeta::global_for(skill_name))
 }
 
-/// Replace library-side mark for one skill. `global` with empty extras removes the row.
+/// Replace library-side mark for one skill. `global` with empty extras removes the row
+/// unless it is still starred.
 pub fn set_skill_meta(
     paths: &OpenPaths,
     skill_name: &str,
@@ -653,13 +659,38 @@ pub fn set_skill_meta(
         )));
     }
 
+    let existing = skill_meta_for(&load_skill_meta(&library)?, &skill_name);
     let meta = SkillMeta {
         name: skill_name.clone(),
         scope: scope.to_string(),
         project: project.trim().to_string(),
         note: note.trim().to_string(),
         expires: expires.to_string(),
+        starred: existing.starred,
     };
+    upsert_skill_meta(&library, &meta)
+}
+
+/// Toggle library-side favorite star for one skill. Syncs with the library.
+pub fn set_skill_starred(
+    paths: &OpenPaths,
+    skill_name: &str,
+    starred: bool,
+) -> Result<(), OpenError> {
+    let skill_name = validate_skill_name(skill_name)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let library = PathBuf::from(&profile.library_path);
+    if library.as_os_str().is_empty() {
+        return Err(OpenError::Skill("library path is not set".into()));
+    }
+    if !library.join("skills").join(&skill_name).join(SKILL_MD).is_file() {
+        return Err(OpenError::Skill(format!(
+            "library has no skill `{skill_name}`"
+        )));
+    }
+
+    let mut meta = skill_meta_for(&load_skill_meta(&library)?, &skill_name);
+    meta.starred = starred;
     upsert_skill_meta(&library, &meta)
 }
 
@@ -3432,6 +3463,44 @@ mod tests {
         set_skill_meta(&paths, "demo", SKILL_SCOPE_GLOBAL, "", "", "").unwrap();
         assert!(load_skill_meta(&library).unwrap().is_empty());
         assert!(!library.join("skill-meta.toml").exists());
+    }
+
+    #[test]
+    fn skill_starred_persists_and_survives_scope_clear() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+
+        set_skill_starred(&paths, "demo", true).unwrap();
+        let loaded = load_skill_meta(&library).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].starred);
+        assert_eq!(loaded[0].scope, SKILL_SCOPE_GLOBAL);
+
+        set_skill_meta(
+            &paths,
+            "demo",
+            SKILL_SCOPE_PROJECT,
+            "eco",
+            "",
+            "",
+        )
+        .unwrap();
+        let loaded = load_skill_meta(&library).unwrap();
+        assert!(loaded[0].starred);
+        assert_eq!(loaded[0].scope, SKILL_SCOPE_PROJECT);
+
+        set_skill_meta(&paths, "demo", SKILL_SCOPE_GLOBAL, "", "", "").unwrap();
+        let loaded = load_skill_meta(&library).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].starred);
+
+        set_skill_starred(&paths, "demo", false).unwrap();
+        assert!(load_skill_meta(&library).unwrap().is_empty());
     }
 
     #[test]

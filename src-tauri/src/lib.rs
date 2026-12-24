@@ -65,6 +65,7 @@ use agenttools_core::{
     set_expected_install as core_set_expected_install,
     set_skill_dir_templates as core_set_skill_dir_templates,
     set_skill_meta as core_set_skill_meta,
+    set_skill_starred as core_set_skill_starred,
     set_skills_ignored as core_set_skills_ignored,
     skill_dir_template_status as core_skill_dir_template_status,
     set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
@@ -673,6 +674,17 @@ fn set_skill_meta(
         &expires,
     )
     .map_err(|e| e.to_string())?;
+    mark_library_saved(&state);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_skill_starred(
+    state: State<'_, AppSyncState>,
+    skill_name: String,
+    starred: bool,
+) -> Result<(), String> {
+    core_set_skill_starred(&open_paths()?, &skill_name, starred).map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
 }
@@ -1423,6 +1435,7 @@ pub fn run() {
             import_all_local_skills,
             set_expected_install,
             set_skill_meta,
+            set_skill_starred,
             skill_dir_template_status,
             set_skill_dir_templates,
             set_skills_ignored,

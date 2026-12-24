@@ -37,7 +37,7 @@ pub use skill::{
     preview_delete_library_skills, preview_delete_slot_skills, preview_import_all_local_skills,
     read_skill_copy_diff_file, read_skill_diff_file, read_skill_preview,
     reconcile_expected_to_installed_agents, set_expected_install, set_skill_meta,
-    set_skills_ignored, skill_meta_for,
+    set_skill_starred, set_skills_ignored, skill_meta_for,
     CopySkillsResult, DeleteLibrarySkillsPreview, DeleteSkillsPreview, ExpectedSkill,
     ImportAllLocalItem, ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillMeta,
     SkillPreview, SKILL_SCOPE_GLOBAL, SKILL_SCOPE_PROJECT, SKILL_SCOPE_TEMP,

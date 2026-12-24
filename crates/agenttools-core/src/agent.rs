@@ -112,6 +112,7 @@ pub struct LibrarySkillRow {
     pub scope_project: String,
     pub scope_note: String,
     pub scope_expires: String,
+    pub starred: bool,
     /// agentId → source (`consistent` / `notInstalled` / …)
     pub agent_statuses: BTreeMap<String, String>,
     /// Highest-priority status across agents, or `libraryOnly` when none apply.
@@ -171,6 +172,9 @@ pub struct SkillEntry {
     pub scope_project: String,
     pub scope_note: String,
     pub scope_expires: String,
+    /// Favorite from library `skill-meta.toml`.
+    #[serde(default)]
+    pub starred: bool,
     /// One-line `description` from SKILL.md frontmatter. Empty when absent.
     pub description: String,
     /// Local profile says this local-only skill should not be offered for import.
@@ -1000,6 +1004,7 @@ fn build_library_skill_rows(
             scope_project: meta.project,
             scope_note: meta.note,
             scope_expires: meta.expires,
+            starred: meta.starred,
             agent_statuses,
             summary_source,
         });
@@ -1081,6 +1086,7 @@ fn apply_skill_meta(entry: &mut SkillEntry, meta_rows: &[crate::skill::SkillMeta
     entry.scope_project = meta.project;
     entry.scope_note = meta.note;
     entry.scope_expires = meta.expires;
+    entry.starred = meta.starred;
 }
 
 /// First `description:` line inside SKILL.md YAML frontmatter.
@@ -1176,6 +1182,7 @@ fn scan_slot(
                 scope_project: String::new(),
                 scope_note: String::new(),
                 scope_expires: String::new(),
+                starred: false,
                 description,
                 ignored: false,
             };
@@ -1230,6 +1237,7 @@ fn scan_slot(
             scope_project: String::new(),
             scope_note: String::new(),
             scope_expires: String::new(),
+            starred: false,
             description,
             ignored: false,
         };

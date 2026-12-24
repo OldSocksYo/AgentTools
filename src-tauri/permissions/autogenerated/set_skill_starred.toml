@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-skill-starred"
+description = "Enables the set_skill_starred command without any pre-configured scope."
+commands.allow = ["set_skill_starred"]
+
+[[permission]]
+identifier = "deny-set-skill-starred"
+description = "Denies the set_skill_starred command without any pre-configured scope."
+commands.deny = ["set_skill_starred"]
