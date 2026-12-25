@@ -750,9 +750,10 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
     let profile = load_profile(&paths.config_dir)?;
     let query = name_query.trim().to_ascii_lowercase();
     let library = Path::new(&profile.library_path);
-    // Clear phantom「未安装」left after dedupe removed a local copy but kept
-    // the agent in expected-install (e.g. Cursor still expected while only 通用 has it).
-    let _ = crate::skill::reconcile_expected_to_installed_agents(paths);
+    // Do not rewrite expected-install.toml on every scan. That file is library-synced;
+    // each machine's slots differ, so auto-retargeting agents (e.g. general ↔ cursor)
+    // fights across Nutstore and looks like endless delete/rewrite. Phantom「未安装」
+    // after dedupe is fixed in dedupe cleanup only.
     let expected = crate::skill::load_expected_install(library)?;
     let skill_meta = crate::skill::load_skill_meta(library)?;
     let library_names: HashSet<String> = crate::skill::list_library_skill_names(library)?
