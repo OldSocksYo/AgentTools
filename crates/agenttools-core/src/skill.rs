@@ -696,13 +696,15 @@ pub fn set_skill_starred(
 
 pub fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>, OpenError> {
     let path = library.join(EXPECTED_INSTALL_FILE);
+    Ok(load_expected_doc(&path)?.skill)
+}
+
+fn load_expected_doc(path: &Path) -> Result<ExpectedInstallDoc, OpenError> {
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok(ExpectedInstallDoc::default());
     }
-    let text = fs::read_to_string(&path)?;
-    let doc: ExpectedInstallDoc =
-        toml::from_str(&text).map_err(|e| OpenError::Skill(e.to_string()))?;
-    Ok(doc.skill)
+    let text = fs::read_to_string(path)?;
+    toml::from_str(&text).map_err(|e| OpenError::Skill(e.to_string()))
 }
 
 /// Drop expected-install agents that no longer have the skill on any registered slot.
@@ -710,14 +712,17 @@ pub fn load_expected_install(library: &Path) -> Result<Vec<ExpectedSkill>, OpenE
 /// If none of the expected agents still have it, but some other agent does, retarget
 /// expectation to those present agents (preferring `general`). Leaves rows alone when
 /// the skill is missing everywhere — those stay genuine「未安装」.
+///
+/// Applies all row updates in one write. Skips the file entirely when nothing changed.
 pub fn reconcile_expected_to_installed_agents(paths: &OpenPaths) -> Result<usize, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let library = PathBuf::from(&profile.library_path);
     if library.as_os_str().is_empty() {
         return Ok(0);
     }
-    let expected = load_expected_install(&library)?;
-    if expected.is_empty() {
+    let path = library.join(EXPECTED_INSTALL_FILE);
+    let mut doc = load_expected_doc(&path)?;
+    if doc.skill.is_empty() {
         return Ok(0);
     }
 
@@ -746,7 +751,7 @@ pub fn reconcile_expected_to_installed_agents(paths: &OpenPaths) -> Result<usize
     }
 
     let mut changed = 0usize;
-    for row in &expected {
+    for row in &mut doc.skill {
         let have = present.get(&row.name).cloned().unwrap_or_default();
         if have.is_empty() {
             continue;
@@ -772,8 +777,11 @@ pub fn reconcile_expected_to_installed_agents(paths: &OpenPaths) -> Result<usize
         if next == current {
             continue;
         }
-        upsert_expected(&library, &row.name, &next, &row.machines)?;
+        row.agents = next;
         changed += 1;
+    }
+    if changed > 0 {
+        persist_expected_doc(&library, &doc)?;
     }
     Ok(changed)
 }
@@ -1550,8 +1558,7 @@ fn upsert_skill_meta(library: &Path, meta: &SkillMeta) -> Result<(), OpenError> 
         return Ok(());
     }
     let text = toml::to_string_pretty(&doc).map_err(|e| OpenError::Skill(e.to_string()))?;
-    fs::write(path, text)?;
-    Ok(())
+    write_text_if_changed(&path, &text)
 }
 
 fn upsert_expected(
@@ -1561,13 +1568,7 @@ fn upsert_expected(
     machines: &[String],
 ) -> Result<(), OpenError> {
     let path = library.join(EXPECTED_INSTALL_FILE);
-    let mut doc = if path.exists() {
-        let text = fs::read_to_string(&path)?;
-        toml::from_str::<ExpectedInstallDoc>(&text)
-            .map_err(|e| OpenError::Skill(e.to_string()))?
-    } else {
-        ExpectedInstallDoc::default()
-    };
+    let mut doc = load_expected_doc(&path)?;
 
     let agents: Vec<String> = agent_ids
         .iter()
@@ -1590,9 +1591,30 @@ fn upsert_expected(
         doc.skill.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
+    persist_expected_doc(library, &doc)
+}
+
+fn persist_expected_doc(library: &Path, doc: &ExpectedInstallDoc) -> Result<(), OpenError> {
+    let path = library.join(EXPECTED_INSTALL_FILE);
+    if doc.skill.is_empty() {
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        return Ok(());
+    }
     fs::create_dir_all(library)?;
-    let text =
-        toml::to_string_pretty(&doc).map_err(|e| OpenError::Skill(e.to_string()))?;
+    let text = toml::to_string_pretty(doc).map_err(|e| OpenError::Skill(e.to_string()))?;
+    write_text_if_changed(&path, &text)
+}
+
+/// Skip touching the file when bytes already match (avoids sync thrash / catalog loops).
+fn write_text_if_changed(path: &Path, text: &str) -> Result<(), OpenError> {
+    if path.exists() {
+        let existing = fs::read_to_string(path)?;
+        if normalize_newlines(existing.as_bytes()) == normalize_newlines(text.as_bytes()) {
+            return Ok(());
+        }
+    }
     fs::write(path, text)?;
     Ok(())
 }
@@ -2137,6 +2159,46 @@ mod tests {
         let missing = find_group(&page, "cursor", "notInstalled");
         assert_eq!(missing.skills.len(), 1);
         assert_eq!(missing.skills[0].name, "demo");
+    }
+
+    #[test]
+    fn expected_install_skips_rewrite_when_unchanged() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/demo")).unwrap();
+        fs::write(library.join("skills/demo/SKILL.md"), "# demo\n").unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(slot.path(), "demo", "# demo\n");
+
+        seed_profile(config.path(), &library, "pc-a");
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Cursor".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+
+        let expected_path = library.join(EXPECTED_INSTALL_FILE);
+        let before = fs::metadata(&expected_path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        set_expected_install(&paths, "demo", &["cursor".into()], &[]).unwrap();
+        let after_set = fs::metadata(&expected_path).unwrap().modified().unwrap();
+        assert_eq!(before, after_set, "identical set_expected_install must not rewrite");
+
+        let _ = scan_skills(&paths, home.path(), "").unwrap();
+        let after_scan = fs::metadata(&expected_path).unwrap().modified().unwrap();
+        assert_eq!(
+            before, after_scan,
+            "reconcile with matching agents must not rewrite"
+        );
     }
 
     #[test]
