@@ -164,7 +164,6 @@ export default function McpPage({
   const [pendingFill, setPendingFill] = useState<
     { serverName: string; clientId: string; label: string }[] | null
   >(null);
-  const [pendingReveal, setPendingReveal] = useState<string | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
   const nameQueryRef = useRef(nameQuery);
@@ -530,7 +529,6 @@ export default function McpPage({
       });
       const next = await refresh(nameQuery);
       setSelected(findEntry(next, client.id, entry.name));
-      setPendingReveal(client.configPath);
       onError(`已把「${entry.name}」安装到 ${client.displayName}`, "info");
     }, `正在安装「${entry.name}」…`);
   }
@@ -858,8 +856,7 @@ export default function McpPage({
       pendingDelete ||
       pendingLibraryDelete ||
       pendingSingleSync ||
-      pendingFill ||
-      pendingReveal,
+      pendingFill,
   );
 
   useEffect(() => {
@@ -887,7 +884,6 @@ export default function McpPage({
     setPendingLibraryDelete(null);
     setPendingSingleSync(null);
     setPendingFill(null);
-    setPendingReveal(null);
   });
   useEscape(drawerOpen && !dialogOpen, closeDrawer);
   useDrawerDismiss(drawerOpen && !dialogOpen && !crossInbox, closeDrawer);
@@ -1435,25 +1431,6 @@ export default function McpPage({
               ? void overwriteSelectedMcp()
               : void adoptSelectedMcp()
           }
-        />
-      ) : null}
-
-      {pendingReveal ? (
-        <ConfirmActionDialog
-          titleId="mcp-reveal-title"
-          title="已改配置"
-          lead="可以打开这个客户端的配置文件所在目录。"
-          stays="配置已经写入磁盘。"
-          busy={busy}
-          confirmLabel="打开目录"
-          onCancel={() => setPendingReveal(null)}
-          onConfirm={() => {
-            const path = pendingReveal;
-            setPendingReveal(null);
-            void invoke("reveal_path", { path }).catch((e) =>
-              onError(e instanceof Error ? e.message : String(e)),
-            );
-          }}
         />
       ) : null}
 

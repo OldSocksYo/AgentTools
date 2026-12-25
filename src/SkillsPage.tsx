@@ -38,7 +38,6 @@ import { sourceLabel } from "./skills/labels";
 import { formatInvokeError } from "./formatError";
 import {
   installTargetForClickedRow,
-  libraryInstallReveal,
   parseSkillRowKey,
   sameOpenSkillRow,
   skillFolderPath,
@@ -203,10 +202,6 @@ export default function SkillsPage({
   const [crossInbox, setCrossInbox] = useState<StatusFilter | null>(null);
   const [pendingCreateName, setPendingCreateName] = useState<string | null>(null);
   const [diffPreview, setDiffPreview] = useState(false);
-  const [pendingReveal, setPendingReveal] = useState<{
-    path: string;
-    lead: string;
-  } | null>(null);
   const [lockRepairBusyMode, setLockRepairBusyMode] = useState<"merge" | "cli" | null>(
     null,
   );
@@ -467,10 +462,24 @@ export default function SkillsPage({
     const groups: SkillGroup[] = [];
     const slotByName = new Map<string, string>();
     const nameCount = new Map<string, number>();
+    // Expected install is per-Agent: one「未安装」row, install into first writable dir.
+    const notInstalledSlotByName = new Map<string, string>();
     for (const slot of slots) {
       for (const group of slot.groups) {
         for (const skill of group.skills) {
           nameCount.set(skill.name, (nameCount.get(skill.name) ?? 0) + 1);
+          if (group.source === "notInstalled") {
+            const prev = notInstalledSlotByName.get(skill.name);
+            if (!prev) {
+              notInstalledSlotByName.set(skill.name, slot.path);
+            } else {
+              const prevWritable =
+                slots.find((item) => item.path === prev)?.writable ?? false;
+              if (!prevWritable && slot.writable) {
+                notInstalledSlotByName.set(skill.name, slot.path);
+              }
+            }
+          }
         }
       }
     }
@@ -478,16 +487,23 @@ export default function SkillsPage({
     for (const slot of slots) {
       for (const group of slot.groups) {
         for (const skill of group.skills) {
-          const collide = (nameCount.get(skill.name) ?? 0) > 1;
+          if (group.source === "notInstalled") {
+            if (notInstalledSlotByName.get(skill.name) !== slot.path) {
+              continue;
+            }
+          }
+          const collide =
+            group.source !== "notInstalled" &&
+            (nameCount.get(skill.name) ?? 0) > 1;
           const display = {
             ...skill,
             slotPath: slot.path,
-            description: [
-              skill.description,
-              pathLabels.get(slot.path) ?? slot.path,
-            ]
-              .filter(Boolean)
-              .join(" · "),
+            description:
+              group.source === "notInstalled"
+                ? (skill.description ?? "")
+                : [skill.description, pathLabels.get(slot.path) ?? slot.path]
+                    .filter(Boolean)
+                    .join(" · "),
           };
           let bucket = groups.find((item) => item.source === group.source);
           if (!bucket) {
@@ -495,7 +511,10 @@ export default function SkillsPage({
             groups.push(bucket);
           }
           bucket.skills.push(display);
-          if (!collide && (!slotByName.has(skill.name) || slot.writable)) {
+          if (
+            group.source === "notInstalled" ||
+            (!collide && (!slotByName.has(skill.name) || slot.writable))
+          ) {
             slotByName.set(skill.name, slot.path);
           }
         }
@@ -1041,10 +1060,6 @@ export default function SkillsPage({
           setSelectedSkill(refreshed);
         }
       }
-      setPendingReveal({
-        path: skillFolderPath(slotPath, skillName),
-        lead: "可以打开刚才安装的技能目录。",
-      });
       onError(`已把「${skillName}」安装到当前目录`, "info");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -1311,10 +1326,6 @@ export default function SkillsPage({
       setSelectedSkill(null);
       await refresh(nameQuery);
       await refreshDuplicates();
-      setPendingReveal({
-        path: slotPath,
-        lead: "可以打开刚才改动的技能目录。",
-      });
       onError("已从这台电脑上的目录删除", "info");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -1600,8 +1611,12 @@ export default function SkillsPage({
           openLibrarySkill(next);
         }
       }
-      setPendingReveal(libraryInstallReveal(installed));
-      onError(null);
+      onError(
+        installed.length === 1
+          ? `已安装「${installed[0].skillName}」`
+          : `已安装 ${installed.length} 处`,
+        "info",
+      );
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -2326,14 +2341,6 @@ export default function SkillsPage({
       setPendingFill(null);
       setCheckedSkills({});
       await refresh(nameQuery);
-      setPendingReveal(
-        libraryInstallReveal(
-          targets.map((target) => ({
-            skillName: target.skillName,
-            slotPath: target.slotPath,
-          })),
-        ),
-      );
       onError("已安装到勾选的 Agent", "info");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -2421,7 +2428,6 @@ export default function SkillsPage({
       pendingLockRepair ||
       pendingFill ||
       pendingSingleSync ||
-      pendingReveal ||
       pendingCreateName !== null,
   );
 
@@ -2443,7 +2449,6 @@ export default function SkillsPage({
     setCopyDiffSkill(null);
     setPendingSingleSync(null);
     setPendingFill(null);
-    setPendingReveal(null);
     setPendingCreateName(null);
   });
   useEscape(drawerOpen && !dialogOpen, closeDrawer);
@@ -3227,24 +3232,6 @@ export default function SkillsPage({
         </aside>
       ) : null}
 
-      {pendingReveal ? (
-        <ConfirmActionDialog
-          titleId="skill-reveal-title"
-          title="已改目录"
-          lead={pendingReveal.lead}
-          stays="文件已经写入磁盘。"
-          busy={busy}
-          confirmLabel="打开目录"
-          onCancel={() => setPendingReveal(null)}
-          onConfirm={() => {
-            const path = pendingReveal.path;
-            setPendingReveal(null);
-            void invoke("reveal_path", { path }).catch((e) =>
-              onError(formatInvokeError(e)),
-            );
-          }}
-        />
-      ) : null}
     </div>
     </>
   );
