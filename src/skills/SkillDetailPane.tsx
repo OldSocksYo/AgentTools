@@ -1,5 +1,5 @@
 import TextDiffView from "../ui/TextDiffView";
-import { sourceLabel } from "./labels";
+import { sourceLabel, sourceTone } from "./labels";
 import SkillPreview from "./SkillPreview";
 import type {
   LibrarySkillRow,
@@ -34,6 +34,61 @@ type Props = {
   onToggleDiff?: () => void;
 };
 
+/** Actionable / notable statuses first; consistent last. */
+const STATUS_ORDER = [
+  "modified",
+  "notInstalled",
+  "upgradable",
+  "external",
+  "localOnly",
+  "libraryOnly",
+  "consistent",
+];
+
+function relationKind(mark: string): "多处安装" | "可清理重复" {
+  return mark.includes("多处安装") ? "多处安装" : "可清理重复";
+}
+
+/** Group by status; skip silent absences; expected-but-missing → 未安装. */
+function summarizeAgentStatuses(
+  libraryRow: LibrarySkillRow,
+  agents: AgentScan[],
+): { status: string; names: string[] }[] {
+  const expected = new Set(libraryRow.expectedAgents);
+  const byStatus = new Map<string, string[]>();
+
+  function push(status: string, name: string) {
+    const list = byStatus.get(status);
+    if (list) {
+      list.push(name);
+    } else {
+      byStatus.set(status, [name]);
+    }
+  }
+
+  for (const agent of agents) {
+    const status = libraryRow.agentStatuses[agent.id];
+    if (status) {
+      push(status, agent.displayName);
+      continue;
+    }
+    if (expected.has(agent.id)) {
+      push("notInstalled", agent.displayName);
+    }
+  }
+
+  const ordered = STATUS_ORDER.filter((status) => byStatus.has(status));
+  for (const status of byStatus.keys()) {
+    if (!ordered.includes(status)) {
+      ordered.push(status);
+    }
+  }
+  return ordered.map((status) => ({
+    status,
+    names: byStatus.get(status) ?? [],
+  }));
+}
+
 export default function SkillDetailPane(props: Props) {
   return (
     <section className="skills-detail-pane">
@@ -51,52 +106,44 @@ function SkillDetailBody(props: Props) {
   const showDiffActions = canDiff && Boolean(props.showDiff);
   const libraryRow = props.libraryRow ?? null;
   const agents = props.agents ?? [];
+  const statusGroups =
+    libraryRow && agents.length > 0
+      ? summarizeAgentStatuses(libraryRow, agents)
+      : [];
+  const relation = props.duplicateMark
+    ? relationKind(props.duplicateMark)
+    : libraryRow?.alsoReadCollision || selectedSkill.skill.alsoReadCollision
+      ? ("可清理重复" as const)
+      : null;
+  // When agents are already listed by status, don't repeat their names in the relation line.
+  const relationDetail =
+    props.duplicateMark && statusGroups.length === 0
+      ? props.duplicateMark
+      : relation === "可清理重复" && !props.duplicateMark
+        ? "加载集内同名"
+        : null;
+  const showMeta = statusGroups.length > 0 || relation !== null;
 
   return (
     <div className="skill-detail">
-      {libraryRow && agents.length > 0 ? (
+      {showMeta ? (
         <dl className="inspector-meta">
-          {agents.map((agent) => (
-            <div key={agent.id}>
-              <dt>{agent.displayName}</dt>
-              <dd>
-                {libraryRow.agentStatuses[agent.id]
-                  ? sourceLabel(libraryRow.agentStatuses[agent.id])
-                  : "未出现"}
-              </dd>
+          {statusGroups.map((group) => (
+            <div key={group.status}>
+              <dt className={`tone-${sourceTone(group.status)}`}>
+                <span className="status-dot" aria-hidden />
+                {sourceLabel(group.status)}
+              </dt>
+              <dd>{group.names.join("、")}</dd>
             </div>
           ))}
-          {props.duplicateMark ? (
-            <div>
-              <dt>
-                {props.duplicateMark.includes("多处安装")
-                  ? "多处安装"
-                  : "可清理重复"}
+          {relation ? (
+            <div className={relationDetail ? undefined : "inspector-meta-solo"}>
+              <dt className={relation === "多处安装" ? "tone-local" : "tone-warn"}>
+                <span className="status-dot" aria-hidden />
+                {relation}
               </dt>
-              <dd>{props.duplicateMark}</dd>
-            </div>
-          ) : libraryRow.alsoReadCollision ? (
-            <div>
-              <dt>可清理重复</dt>
-              <dd>加载集内同名</dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : props.duplicateMark || selectedSkill.skill.alsoReadCollision ? (
-        <dl className="inspector-meta">
-          {props.duplicateMark ? (
-            <div>
-              <dt>
-                {props.duplicateMark.includes("多处安装")
-                  ? "多处安装"
-                  : "可清理重复"}
-              </dt>
-              <dd>{props.duplicateMark}</dd>
-            </div>
-          ) : selectedSkill.skill.alsoReadCollision ? (
-            <div>
-              <dt>可清理重复</dt>
-              <dd>加载集内同名</dd>
+              {relationDetail ? <dd>{relationDetail}</dd> : null}
             </div>
           ) : null}
         </dl>

@@ -3875,8 +3875,24 @@ body,
 
 .inspector-meta div {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
+  grid-template-columns: 5.5rem minmax(0, 1fr);
   gap: 8px;
+  align-items: baseline;
+}
+
+.inspector-meta dt {
+  margin: 0;
+  font-weight: 500;
+}
+
+.inspector-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inspector-meta-solo {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .inspector-overlay-scrim {
