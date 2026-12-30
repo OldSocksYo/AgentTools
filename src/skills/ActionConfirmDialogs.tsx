@@ -275,11 +275,11 @@ export function DedupeConfirmDialog({
           去重清理
         </h3>
         <p className="modal-lead">
-          共 {pending.groups.length} 个重复。每一行选保留哪边，其它可写副本会删掉。
+          共 {pending.groups.length} 个可清理重复（加载集内同名）。每一行选保留哪边，其它可写副本会删掉；默认偏被读取的一侧。
         </p>
         {pending.skippedCount ? (
           <p className="hint">
-            所选里有 {pending.skippedCount} 项不是重复，这次只处理重复项。
+            所选里有 {pending.skippedCount} 项不是可清理重复（例如多处安装），这次只处理可清理项。
           </p>
         ) : null}
 

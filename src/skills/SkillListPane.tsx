@@ -118,6 +118,7 @@ type SharedProps = {
   onSetInstallScope: (name: string, agentIds: string[], scope: "all" | "machine") => void;
   /** Skill name → mark text. Agent view: only names installed in the open slots. */
   duplicateMarks: Map<string, string>;
+  multiInstallMarks?: Map<string, string>;
   loading: boolean;
   registeredCount: number;
   onEmptyAction?: () => void;
@@ -134,6 +135,7 @@ function passesFilter(
   filter: StatusFilter,
   duplicateNames: { has(name: string): boolean },
   ignored = false,
+  multiInstallNames: { has(name: string): boolean } = { has: () => false },
 ): boolean {
   if (filter === "ignored") {
     return ignored;
@@ -143,6 +145,9 @@ function passesFilter(
   }
   if (filter === "duplicate") {
     return duplicateNames.has(skillName);
+  }
+  if (filter === "multiInstall") {
+    return multiInstallNames.has(skillName);
   }
   if (filter === "localOnly") {
     return source === "localOnly" && !ignored;
@@ -180,11 +185,23 @@ function sortedDuplicateLocations(locs: DuplicateLocation[]): DuplicateLocation[
   });
 }
 
+/** Short chip for list rows; full sentence stays in `title`. */
+export function duplicateMarkChip(group: DuplicateGroup): {
+  short: string;
+  tone: string;
+} {
+  if (group.kind === "multiInstall") {
+    return { short: "多处", tone: "neutral" };
+  }
+  return { short: "重复", tone: "warn" };
+}
+
 /** Agents that also have this copy. `herePaths` are the slots open right now. */
 export function duplicateMarkText(
   group: DuplicateGroup,
   herePaths: ReadonlySet<string>,
 ): string {
+  const relation = group.kind === "multiInstall" ? "多处安装" : "重复";
   const peers = group.locations.filter((loc) => !herePaths.has(loc.slotPath));
   const shown = peers.length > 0 ? peers : group.locations;
   const hereAgentIds = new Set(
@@ -210,11 +227,11 @@ export function duplicateMarkText(
     labels.push(label);
   }
   if (labels.length === 0) {
-    return "重复";
+    return relation;
   }
   return peers.length > 0
-    ? `与 ${labels.join("、")} 重复`
-    : `重复 · ${labels.join("、")}`;
+    ? `与 ${labels.join("、")}${relation === "重复" ? " 重复" : " 多处安装"}`
+    : `${relation} · ${labels.join("、")}`;
 }
 
 function installedDuplicateNames(
@@ -299,6 +316,8 @@ export default function SkillListPane(props: Props) {
                 row.name,
                 props.statusFilter,
                 props.duplicateMarks,
+                false,
+                props.multiInstallMarks ?? new Map(),
               ) &&
               passesScope(row, props.scopeFilter, true) &&
               (!props.starredOnly || Boolean(row.starred)) &&
@@ -320,6 +339,7 @@ export default function SkillListPane(props: Props) {
                   props.statusFilter,
                   props.duplicateMarks,
                   Boolean(row.skill.ignored),
+                  props.multiInstallMarks ?? new Map(),
                 ) &&
                 passesScope(row.skill, props.scopeFilter, row.skill.inLibrary) &&
                 (!props.starredOnly || Boolean(row.skill.starred)) &&
@@ -387,6 +407,17 @@ export default function SkillListPane(props: Props) {
           tone: "warn",
         });
       }
+      const libraryMultiCount = namedRows.filter((row) =>
+        (props.multiInstallMarks ?? new Map()).has(row.name),
+      ).length;
+      if (libraryMultiCount > 0 || props.statusFilter === "multiInstall") {
+        chips.push({
+          id: "multiInstall",
+          label: "多处安装",
+          count: libraryMultiCount,
+          tone: "neutral",
+        });
+      }
       return keepVisibleChips(chips, props.statusFilter);
     }
     const namedRows = flatAgentRows.filter(
@@ -419,6 +450,18 @@ export default function SkillListPane(props: Props) {
         label: "重复",
         count: namedDuplicateCount,
         tone: "warn",
+      });
+    }
+    const namedMultiCount = installedDuplicateNames(
+      namedRows,
+      props.multiInstallMarks ?? new Map(),
+    ).length;
+    if (namedMultiCount > 0 || props.statusFilter === "multiInstall") {
+      chips.push({
+        id: "multiInstall",
+        label: "多处安装",
+        count: namedMultiCount,
+        tone: "neutral",
       });
     }
     return keepVisibleChips(chips, props.statusFilter);
@@ -716,6 +759,7 @@ export default function SkillListPane(props: Props) {
               onToggleStarred={props.onToggleStarred}
               nameQuery={props.nameQuery}
               duplicateMarks={props.duplicateMarks}
+              multiInstallMarks={props.multiInstallMarks ?? new Map()}
             />
             );
           })()
@@ -750,6 +794,7 @@ export default function SkillListPane(props: Props) {
             onToggleStarred={props.onToggleStarred}
             nameQuery={props.nameQuery}
             duplicateMarks={props.duplicateMarks}
+            multiInstallMarks={props.multiInstallMarks ?? new Map()}
             onDedupe={props.onDedupe}
             missingLockNames={props.missingLockNames}
             onRepairLockName={(name) => props.onRepairLockNames([name])}
@@ -864,6 +909,7 @@ function LibraryList({
   onToggleStarred,
   nameQuery,
   duplicateMarks,
+  multiInstallMarks,
 }: {
   rows: LibrarySkillRow[];
   agents: AgentScan[];
@@ -885,6 +931,7 @@ function LibraryList({
   onToggleStarred: (name: string, starred: boolean) => void;
   nameQuery: string;
   duplicateMarks: Map<string, string>;
+  multiInstallMarks: Map<string, string>;
 }) {
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -975,7 +1022,13 @@ function LibraryList({
             row.description ?? "",
             nameQuery,
           );
-          const duplicateMark = duplicateMarks.get(row.name);
+          const multiMark = multiInstallMarks.get(row.name);
+          const dupMark = duplicateMarks.get(row.name);
+          const relationChip = dupMark
+            ? { short: "重复", title: dupMark, tone: "warn" }
+            : multiMark
+              ? { short: "多处", title: multiMark, tone: "neutral" }
+              : null;
           return (
             <li
               key={row.name}
@@ -1019,20 +1072,25 @@ function LibraryList({
                     <span className="status-dot" aria-hidden />
                     {statusChip.label}
                   </span>
+                  {relationChip ? (
+                    <span
+                      className={`light-chip tone-${relationChip.tone}`}
+                      title={relationChip.title}
+                    >
+                      {relationChip.short}
+                    </span>
+                  ) : null}
                 </span>
                 {row.description ? (
                   <span className="skill-desc">{row.description}</span>
                 ) : null}
               </button>
-              {scopeChip || duplicateMark || matchReason ? (
+              {scopeChip || matchReason ? (
                 <span className="skill-row-chips">
                   {scopeChip ? (
                     <span className={`light-chip tone-${scopeChip.tone}`} title={scopeChip.title}>
                       {scopeChip.label}
                     </span>
-                  ) : null}
-                  {duplicateMark ? (
-                    <span className="light-chip tone-warn" title={duplicateMark}>{duplicateMark}</span>
                   ) : null}
                   {matchReason ? <span className="light-chip">{matchReason}</span> : null}
                 </span>
@@ -1094,6 +1152,7 @@ function AgentSkillList({
   onToggleStarred,
   nameQuery,
   duplicateMarks,
+  multiInstallMarks,
   onDedupe,
   missingLockNames,
   onRepairLockName,
@@ -1125,6 +1184,7 @@ function AgentSkillList({
   onToggleStarred: (name: string, starred: boolean) => void;
   nameQuery: string;
   duplicateMarks: Map<string, string>;
+  multiInstallMarks: Map<string, string>;
   onDedupe: (names: string[]) => void;
   missingLockNames: Set<string>;
   onRepairLockName: (name: string) => void;
@@ -1143,6 +1203,7 @@ function AgentSkillList({
         filter,
         duplicateMarks,
         Boolean(row.skill.ignored),
+        multiInstallMarks,
       ) &&
       passesScope(row.skill, scopeFilter, row.skill.inLibrary) &&
       (!starredOnly || Boolean(row.skill.starred)) &&
@@ -1196,8 +1257,23 @@ function AgentSkillList({
               const showCheck = canSelect && (canTransfer || slot.writable);
               const missingLock = missingLockNames.has(skill.name);
               const statusChip = sourceStatusChip(source);
-              const duplicateMark =
-                source === "notInstalled" ? undefined : duplicateMarks.get(skill.name);
+              const relationChip =
+                source === "notInstalled"
+                  ? null
+                  : duplicateMarks.has(skill.name)
+                    ? {
+                        short: "重复",
+                        title: duplicateMarks.get(skill.name)!,
+                        tone: "warn",
+                      }
+                    : multiInstallMarks.has(skill.name)
+                      ? {
+                          short: "多处",
+                          title: multiInstallMarks.get(skill.name)!,
+                          tone: "neutral",
+                        }
+                      : null;
+              const duplicateMark = relationChip?.title;
               const matchReason = nameQueryMatchReason(
                 skill.name,
                 skill.description ?? "",
@@ -1375,22 +1451,25 @@ function AgentSkillList({
                       {source === "localOnly" ? (
                         <span className="light-chip tone-local">只在本机</span>
                       ) : null}
+                      {relationChip ? (
+                        <span
+                          className={`light-chip tone-${relationChip.tone}`}
+                          title={relationChip.title}
+                        >
+                          {relationChip.short}
+                        </span>
+                      ) : null}
                     </span>
                     {skill.description ? (
                       <span className="skill-desc">{skill.description}</span>
                     ) : null}
                   </button>
-                  {showScopeChip ||
-                  duplicateMark ||
-                  matchReason ? (
+                  {showScopeChip || matchReason ? (
                     <span className="skill-row-chips">
                       {showScopeChip ? (
                         <span className="light-chip">
                           {skill.scope === "project" ? "项目" : "临时"}
                         </span>
-                      ) : null}
-                      {duplicateMark ? (
-                        <span className="light-chip tone-warn" title={duplicateMark}>{duplicateMark}</span>
                       ) : null}
                       {matchReason ? (
                         <span className="light-chip">{matchReason}</span>

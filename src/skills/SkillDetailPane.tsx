@@ -68,14 +68,17 @@ function SkillDetailBody(props: Props) {
           ))}
           {props.duplicateMark ? (
             <div>
-              <dt>重复</dt>
+              <dt>
+                {props.duplicateMark.includes("多处安装")
+                  ? "多处安装"
+                  : "可清理重复"}
+              </dt>
               <dd>{props.duplicateMark}</dd>
             </div>
-          ) : null}
-          {libraryRow.alsoReadCollision ? (
+          ) : libraryRow.alsoReadCollision ? (
             <div>
-              <dt>冲突</dt>
-              <dd>同名冲突</dd>
+              <dt>可清理重复</dt>
+              <dd>加载集内同名</dd>
             </div>
           ) : null}
         </dl>
@@ -83,14 +86,17 @@ function SkillDetailBody(props: Props) {
         <dl className="inspector-meta">
           {props.duplicateMark ? (
             <div>
-              <dt>重复</dt>
+              <dt>
+                {props.duplicateMark.includes("多处安装")
+                  ? "多处安装"
+                  : "可清理重复"}
+              </dt>
               <dd>{props.duplicateMark}</dd>
             </div>
-          ) : null}
-          {selectedSkill.skill.alsoReadCollision ? (
+          ) : selectedSkill.skill.alsoReadCollision ? (
             <div>
-              <dt>冲突</dt>
-              <dd>同名冲突</dd>
+              <dt>可清理重复</dt>
+              <dd>加载集内同名</dd>
             </div>
           ) : null}
         </dl>

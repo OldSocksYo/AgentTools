@@ -57,6 +57,7 @@ export const STATUS_FILTER_OPTIONS: { id: StatusFilter; label: string }[] = [
   { id: "external", label: "npx 安装" },
   { id: "upgradable", label: "可升级" },
   { id: "duplicate", label: "重复" },
+  { id: "multiInstall", label: "多处安装" },
   { id: "notInstalled", label: "未安装" },
 ];
 

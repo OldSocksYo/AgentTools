@@ -47,7 +47,15 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
   useEscape(matchView !== null, () => setMatchView(null));
 
   const registeredIds = new Set(page?.agents.map((agent) => agent.id) ?? []);
-  const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
+  const ownedPaths = new Set(
+    (page?.agents ?? []).flatMap((agent) =>
+      agent.slots.map((slot) => normPath(slot.path)),
+    ),
+  );
+  const offers = (page?.presetOffers ?? []).filter(
+    (offer) =>
+      !registeredIds.has(offer.id) && !ownedPaths.has(normPath(offer.slotPath)),
+  );
 
   async function withBusy(action: () => Promise<void>) {
     if (busyRef.current) {
@@ -68,6 +76,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
     displayName: string;
     slotPath: string;
     writable: boolean;
+    alsoReads?: string[];
   }): Promise<boolean> {
     let ok = false;
     await withBusy(async () => {
@@ -82,6 +91,19 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
       }
     });
     return ok;
+  }
+
+  async function saveAlsoReads(agentId: string, alsoReads: string[]) {
+    await withBusy(async () => {
+      try {
+        await invoke("set_agent_also_reads", { agentId, alsoReads });
+        const result = await invoke<SkillPage>("scan_skills", { nameQuery: "" });
+        onRegistered(result);
+        onError(null);
+      } catch (e) {
+        onError(e instanceof Error ? e.message : String(e));
+      }
+    });
   }
 
   async function unregister(agentId: string) {
@@ -182,8 +204,43 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
       displayName,
       slotPath,
       writable: custom.writable,
+      alsoReads: custom.alsoReads,
     });
     setCustom(emptyCustom());
+  }
+
+  function alsoReadsEditor(agent: AgentScan) {
+    const peers = (page?.agents ?? []).filter((peer) => peer.id !== agent.id);
+    if (peers.length === 0) {
+      return null;
+    }
+    const selected = new Set(agent.alsoReadsAgentIds ?? []);
+    return (
+      <fieldset className="manage-mode also-reads-field">
+        <legend>也会读取</legend>
+        {peers.map((peer) => {
+          const checked = selected.has(peer.id);
+          return (
+            <label key={peer.id}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={busy}
+                onChange={() => {
+                  const next = peers
+                    .map((p) => p.id)
+                    .filter((id) =>
+                      id === peer.id ? !checked : selected.has(id),
+                    );
+                  void saveAlsoReads(agent.id, next);
+                }}
+              />
+              {peer.displayName}
+            </label>
+          );
+        })}
+      </fieldset>
+    );
   }
 
   return (
@@ -327,6 +384,7 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
                   添加目录
                 </button>
               </div>
+              {alsoReadsEditor(agent)}
             </li>
           ))}
         </ul>
@@ -420,6 +478,31 @@ export default function AgentRegister({ page, onRegistered, onError }: Props) {
             只读
           </label>
         </fieldset>
+        {(page?.agents.length ?? 0) > 0 ? (
+          <fieldset className="manage-mode also-reads-field">
+            <legend>也会读取</legend>
+            {page!.agents.map((peer) => {
+              const checked = custom.alsoReads.includes(peer.id);
+              return (
+                <label key={peer.id}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setCustom((prev) => ({
+                        ...prev,
+                        alsoReads: checked
+                          ? prev.alsoReads.filter((id) => id !== peer.id)
+                          : [...prev.alsoReads, peer.id],
+                      }))
+                    }
+                  />
+                  {peer.displayName}
+                </label>
+              );
+            })}
+          </fieldset>
+        ) : null}
         <button type="submit" className="btn primary" disabled={busy}>
           登记
         </button>

@@ -31,7 +31,23 @@ export default function SkillSidebar({
   const librarySelected = view === "library";
   const agents = page?.agents ?? [];
   const registeredIds = new Set(agents.map((agent) => agent.id));
-  const offers = (page?.presetOffers ?? []).filter((offer) => !registeredIds.has(offer.id));
+  const ownedPaths = new Set(
+    agents.flatMap((agent) =>
+      agent.slots.map((slot) =>
+        slot.path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase(),
+      ),
+    ),
+  );
+  const offers = (page?.presetOffers ?? []).filter((offer) => {
+    if (registeredIds.has(offer.id)) {
+      return false;
+    }
+    const path = offer.slotPath
+      .replace(/\//g, "\\")
+      .replace(/\\+$/, "")
+      .toLowerCase();
+    return !ownedPaths.has(path);
+  });
 
   return (
     <aside className="skills-sidebar">

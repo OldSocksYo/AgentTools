@@ -313,8 +313,9 @@ export default function SkillsPage({
   const refreshDuplicates = useCallback(async () => {
     try {
       const groups = await invoke<DuplicateGroup[]>("find_skill_duplicates");
-      const nameGroups = groups.filter((g) => g.kind === "name");
-      setDuplicateGroups(nameGroups);
+      setDuplicateGroups(
+        groups.filter((g) => g.kind === "name" || g.kind === "multiInstall"),
+      );
     } catch {
       setDuplicateGroups([]);
     }
@@ -1175,6 +1176,20 @@ export default function SkillsPage({
   const libraryDuplicateMarks = useMemo(() => {
     const marks = new Map<string, string>();
     for (const group of duplicateGroups) {
+      if (group.kind !== "name") {
+        continue;
+      }
+      marks.set(group.key, duplicateMarkText(group, new Set()));
+    }
+    return marks;
+  }, [duplicateGroups]);
+
+  const libraryMultiInstallMarks = useMemo(() => {
+    const marks = new Map<string, string>();
+    for (const group of duplicateGroups) {
+      if (group.kind !== "multiInstall") {
+        continue;
+      }
       marks.set(group.key, duplicateMarkText(group, new Set()));
     }
     return marks;
@@ -1190,6 +1205,30 @@ export default function SkillsPage({
       : selectedAgent.slots;
     const paths = new Set(slots.map((slot) => slot.path));
     for (const group of duplicateGroups) {
+      if (group.kind !== "name") {
+        continue;
+      }
+      if (!group.locations.some((loc) => paths.has(loc.slotPath))) {
+        continue;
+      }
+      marks.set(group.key, duplicateMarkText(group, paths));
+    }
+    return marks;
+  }, [duplicateGroups, selectedAgent, view]);
+
+  const agentMultiInstallMarks = useMemo(() => {
+    const marks = new Map<string, string>();
+    if (view === "library" || !selectedAgent) {
+      return marks;
+    }
+    const slots = view.slotPath
+      ? selectedAgent.slots.filter((slot) => slot.path === view.slotPath)
+      : selectedAgent.slots;
+    const paths = new Set(slots.map((slot) => slot.path));
+    for (const group of duplicateGroups) {
+      if (group.kind !== "multiInstall") {
+        continue;
+      }
       if (!group.locations.some((loc) => paths.has(loc.slotPath))) {
         continue;
       }
@@ -1210,6 +1249,7 @@ export default function SkillsPage({
             statusFilter,
             scopeFilter,
             agentDuplicateMarks,
+            agentMultiInstallMarks,
           )
         ) {
           continue;
@@ -1218,7 +1258,14 @@ export default function SkillsPage({
       }
     }
     return names;
-  }, [agentDuplicateMarks, listed, statusFilter, scopeFilter, nameQuery]);
+  }, [
+    agentDuplicateMarks,
+    agentMultiInstallMarks,
+    listed,
+    statusFilter,
+    scopeFilter,
+    nameQuery,
+  ]);
 
   const checkedKeys = Object.entries(checkedSkills)
     .filter(([key, checked]) => checked && filteredVisibleNames.has(key))
@@ -1855,10 +1902,14 @@ export default function SkillsPage({
         groups = all.filter(
           (group) => group.kind === "name" && targets.includes(group.key),
         );
-        setDuplicateGroups(all.filter((group) => group.kind === "name"));
+        setDuplicateGroups(
+          all.filter(
+            (group) => group.kind === "name" || group.kind === "multiInstall",
+          ),
+        );
       }
       if (groups.length === 0) {
-        onError("所选 skill 不是多个 Agent 里的同名重复");
+        onError("所选 skill 不是加载集内的可清理重复");
         return;
       }
       const names = groups.map((group) => group.key);
@@ -2523,6 +2574,7 @@ export default function SkillsPage({
               statusFilter,
               scopeFilter,
               libraryDuplicateMarks,
+              libraryMultiInstallMarks,
             ),
           )
           .map((row) => row.name);
@@ -2684,6 +2736,7 @@ export default function SkillsPage({
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateMarks={libraryDuplicateMarks}
+          multiInstallMarks={libraryMultiInstallMarks}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           loading={page === null}
           registeredCount={page?.agents.length ?? 0}
@@ -2754,6 +2807,7 @@ export default function SkillsPage({
           machineName={machineName}
           onSetInstallScope={(name, agentIds, scope) => void setInstallScope(name, agentIds, scope)}
           duplicateMarks={agentDuplicateMarks}
+          multiInstallMarks={agentMultiInstallMarks}
           loading={page === null}
           registeredCount={page?.agents.length ?? 0}
           onDedupe={(names) => void beginDedupe(names)}
@@ -3224,8 +3278,10 @@ export default function SkillsPage({
             agents={page?.agents ?? []}
             duplicateMark={
               view === "library"
-                ? libraryDuplicateMarks.get(selectedSkill.skill.name)
-                : agentDuplicateMarks.get(selectedSkill.skill.name)
+                ? (libraryDuplicateMarks.get(selectedSkill.skill.name) ??
+                  libraryMultiInstallMarks.get(selectedSkill.skill.name))
+                : (agentDuplicateMarks.get(selectedSkill.skill.name) ??
+                  agentMultiInstallMarks.get(selectedSkill.skill.name))
             }
             showDiff={diffPreview}
             onToggleDiff={() => setDiffPreview((value) => !value)}

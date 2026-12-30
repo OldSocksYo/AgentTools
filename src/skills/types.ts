@@ -44,6 +44,7 @@ export type AgentScan = {
   id: string;
   displayName: string;
   slots: SlotScan[];
+  alsoReadsAgentIds?: string[];
   alsoReadsNote: string | null;
   dirTemplates?: DirTemplateScan[];
 };
@@ -53,7 +54,7 @@ export type PresetOffer = {
   displayName: string;
   slotPath: string;
   writable: boolean;
-  alsoReadsAgentId: string | null;
+  alsoReadsAgentIds: string[];
   slotExists: boolean;
 };
 
@@ -163,7 +164,8 @@ export type StatusFilter =
   | "ignored"
   | "external"
   | "upgradable"
-  | "duplicate";
+  | "duplicate"
+  | "multiInstall";
 
 export type ScopeFilter = "all" | SkillScope;
 
@@ -282,10 +284,12 @@ export type CustomForm = {
   displayName: string;
   slotPath: string;
   writable: boolean;
+  alsoReads: string[];
 };
 
 export const emptyCustom = (): CustomForm => ({
   displayName: "",
   slotPath: "",
   writable: true,
+  alsoReads: [],
 });

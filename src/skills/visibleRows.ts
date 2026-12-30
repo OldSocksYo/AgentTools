@@ -18,6 +18,7 @@ export function libraryRowVisible(
   statusFilter: StatusFilter,
   scopeFilter: ScopeFilter,
   duplicateNames: { has(name: string): boolean },
+  multiInstallNames: { has(name: string): boolean } = { has: () => false },
 ): boolean {
   if (!matchesNameQuery(row.name, row.description ?? "", nameQuery)) {
     return false;
@@ -31,6 +32,9 @@ export function libraryRowVisible(
   if (statusFilter === "duplicate") {
     return duplicateNames.has(row.name);
   }
+  if (statusFilter === "multiInstall") {
+    return multiInstallNames.has(row.name);
+  }
   return row.summarySource === statusFilter;
 }
 
@@ -41,6 +45,7 @@ export function agentSkillVisible(
   statusFilter: StatusFilter,
   scopeFilter: ScopeFilter,
   duplicateNames: { has(name: string): boolean },
+  multiInstallNames: { has(name: string): boolean } = { has: () => false },
 ): boolean {
   if (!matchesNameQuery(skill.name, skill.description ?? "", nameQuery)) {
     return false;
@@ -59,6 +64,9 @@ export function agentSkillVisible(
   }
   if (statusFilter === "duplicate") {
     return source !== "notInstalled" && duplicateNames.has(skill.name);
+  }
+  if (statusFilter === "multiInstall") {
+    return source !== "notInstalled" && multiInstallNames.has(skill.name);
   }
   if (statusFilter === "localOnly") {
     return source === "localOnly" && !ignored;
