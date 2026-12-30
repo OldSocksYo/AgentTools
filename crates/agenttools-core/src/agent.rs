@@ -19,8 +19,8 @@ struct PresetDef {
     display_name: &'static str,
     /// Relative to home.
     slot_rel: &'static str,
-    /// Another preset agent id whose slots this agent also loads at runtime.
-    also_reads: Option<&'static str>,
+    /// Agent ids whose slots this preset also loads at runtime (direct edges only).
+    also_reads: &'static [&'static str],
 }
 
 const PRESETS: &[PresetDef] = &[
@@ -28,34 +28,115 @@ const PRESETS: &[PresetDef] = &[
         id: "cursor",
         display_name: "Grok Build",
         slot_rel: ".cursor/skills",
-        also_reads: Some("general"),
+        also_reads: &["general"],
     },
     PresetDef {
         id: "general",
         display_name: "通用 Agent",
         slot_rel: ".agents/skills",
-        also_reads: None,
+        also_reads: &[],
     },
     PresetDef {
         id: "claude",
         display_name: "Claude Code",
         slot_rel: ".claude/skills",
-        also_reads: None,
+        also_reads: &[],
     },
     PresetDef {
         id: "codex",
         display_name: "Codex",
         // Legacy directory only. Not a writable home, and not created when missing.
         slot_rel: ".codex/skills",
-        also_reads: None,
+        also_reads: &[],
     },
     PresetDef {
         id: "qoder",
         display_name: "Qoder",
         slot_rel: ".qoder/skills",
-        also_reads: Some("general"),
+        also_reads: &["general"],
+    },
+    PresetDef {
+        id: "workbuddy",
+        display_name: "WorkBuddy",
+        slot_rel: ".workbuddy/skills",
+        also_reads: &[],
     },
 ];
+
+/// Resolve direct also-reads for a registered agent (preset default when unset).
+pub fn resolved_also_reads(agent: &RegisteredAgent) -> Vec<String> {
+    match &agent.also_reads {
+        Some(ids) => ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != &agent.id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+        None => preset_by_id(&agent.id)
+            .map(|p| {
+                p.also_reads
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .filter(|s| s != &agent.id)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// agent_id → direct also-reads targets.
+pub(crate) fn also_reads_by_agent(
+    agents: &[RegisteredAgent],
+) -> HashMap<String, Vec<String>> {
+    let registered: HashSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+    let mut map = HashMap::new();
+    for agent in agents {
+        let targets: Vec<String> = resolved_also_reads(agent)
+            .into_iter()
+            .filter(|id| registered.contains(id.as_str()))
+            .collect();
+        map.insert(agent.id.clone(), targets);
+    }
+    map
+}
+
+/// True when at least two distinct slots in `locs` co-occur in some reader's load set.
+pub(crate) fn locs_share_load_set(
+    locs: &[DuplicateLocRef<'_>],
+    also_reads: &HashMap<String, Vec<String>>,
+    registered_ids: &HashSet<String>,
+) -> bool {
+    if locs.len() < 2 {
+        return false;
+    }
+    for reader_id in registered_ids {
+        let mut load_agents: HashSet<&str> = HashSet::new();
+        load_agents.insert(reader_id.as_str());
+        if let Some(targets) = also_reads.get(reader_id) {
+            for t in targets {
+                load_agents.insert(t.as_str());
+            }
+        }
+        let mut slots = HashSet::new();
+        for loc in locs {
+            if load_agents.contains(loc.agent_id) {
+                slots.insert(loc.slot_path);
+            }
+        }
+        if slots.len() >= 2 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Borrowed location fields used by load-set checks (avoids depending on dedupe types).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DuplicateLocRef<'a> {
+    pub agent_id: &'a str,
+    pub slot_path: &'a str,
+}
 
 fn preset_by_id(id: &str) -> Option<&'static PresetDef> {
     PRESETS.iter().find(|p| p.id == id)
@@ -69,8 +150,8 @@ pub struct PresetOffer {
     pub display_name: String,
     pub slot_path: String,
     pub writable: bool,
-    /// When set, UI can show that this agent also loads another agent's slots.
-    pub also_reads_agent_id: Option<String>,
+    /// Default also-reads targets for this preset (may be empty).
+    pub also_reads_agent_ids: Vec<String>,
     /// Whether the default slot directory already exists on disk.
     pub slot_exists: bool,
 }
@@ -84,6 +165,9 @@ pub struct AgentRegistration {
     pub slot_path: String,
     /// true = 可管理, false = 只读.
     pub writable: bool,
+    /// When `Some`, store as explicit also-reads (empty = none). `None` = leave / inherit preset.
+    #[serde(default)]
+    pub also_reads: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -128,6 +212,9 @@ pub struct AgentScan {
     pub id: String,
     pub display_name: String,
     pub slots: Vec<SlotScan>,
+    /// Resolved direct also-reads (preset default when unset on the profile).
+    #[serde(default)]
+    pub also_reads_agent_ids: Vec<String>,
     /// Sidebar hint only. Skill rows stay in their own directory.
     pub also_reads_note: Option<String>,
     /// Templates entered while adding a skill directory. Settings shows the matches.
@@ -207,7 +294,11 @@ pub fn preset_offers(home: &Path) -> Vec<PresetOffer> {
             display_name: preset.display_name.to_string(),
             slot_path,
             writable: preset.id != "codex",
-            also_reads_agent_id: preset.also_reads.map(|s| s.to_string()),
+            also_reads_agent_ids: preset
+                .also_reads
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
             slot_exists,
         });
     }
@@ -261,8 +352,20 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
         }
     }
 
+    let also_reads = registration.also_reads.as_ref().map(|ids| {
+        ids.iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != &id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    });
+
     if let Some(existing) = profile.agents.iter_mut().find(|a| a.id == id) {
         existing.display_name = display_name.to_string();
+        if let Some(ids) = also_reads {
+            existing.also_reads = Some(ids);
+        }
         if !skip_slot {
             if let Some(slot) = existing.slots.iter_mut().find(|s| paths_equal(&s.path, &absolute_str))
             {
@@ -279,6 +382,7 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
             id,
             display_name: display_name.to_string(),
             slots: vec![],
+            also_reads,
         });
     } else {
         profile.agents.push(RegisteredAgent {
@@ -288,9 +392,52 @@ pub fn register_agent(paths: &OpenPaths, registration: AgentRegistration) -> Res
                 path: absolute_str,
                 writable,
             }],
+            also_reads,
         });
     }
 
+    save_profile(&paths.config_dir, &profile)
+}
+
+/// Set explicit also-reads for a registered agent. Empty clears all edges.
+///
+/// Targets must be other registered agents. Stored as `Some(...)` so an empty
+/// list stays distinct from "inherit preset default".
+pub fn set_agent_also_reads(
+    paths: &OpenPaths,
+    agent_id: &str,
+    also_reads: &[String],
+) -> Result<(), OpenError> {
+    let agent_id = agent_id.trim();
+    if agent_id.is_empty() {
+        return Err(OpenError::ProfileWrite("agent id is required".into()));
+    }
+    let mut profile = load_profile(&paths.config_dir)?;
+    let registered: HashSet<String> = profile.agents.iter().map(|a| a.id.clone()).collect();
+    if !registered.contains(agent_id) {
+        return Err(OpenError::ProfileWrite(format!(
+            "unknown agent id `{agent_id}`"
+        )));
+    }
+    let mut cleaned = BTreeSet::new();
+    for raw in also_reads {
+        let id = raw.trim();
+        if id.is_empty() || id == agent_id {
+            continue;
+        }
+        if !registered.contains(id) {
+            return Err(OpenError::ProfileWrite(format!(
+                "也会读取的目标「{id}」尚未登记"
+            )));
+        }
+        cleaned.insert(id.to_string());
+    }
+    let Some(agent) = profile.agents.iter_mut().find(|a| a.id == agent_id) else {
+        return Err(OpenError::ProfileWrite(format!(
+            "unknown agent id `{agent_id}`"
+        )));
+    };
+    agent.also_reads = Some(cleaned.into_iter().collect());
     save_profile(&paths.config_dir, &profile)
 }
 
@@ -421,6 +568,7 @@ fn ensure_general_for_codex(profile: &mut crate::profile::MachineProfile, home: 
             path: absolute_str,
             writable: true,
         }],
+        also_reads: None,
     });
     Ok(true)
 }
@@ -433,14 +581,32 @@ fn is_codex_legacy_slot(path: &str) -> bool {
     norm.ends_with("/.codex/skills") || norm == ".codex/skills"
 }
 
-fn sidebar_note(agent_id: &str, slot_paths: &[String]) -> Option<String> {
-    if agent_id == "cursor" {
-        return Some("也会加载通用 Agent".into());
-    }
+fn sidebar_note(
+    agent_id: &str,
+    slot_paths: &[String],
+    also_reads: &[String],
+    agents: &[RegisteredAgent],
+) -> Option<String> {
     if agent_id == "codex" && !slot_paths.iter().any(|p| is_codex_legacy_slot(p)) {
         return Some("技能在通用 Agent".into());
     }
-    None
+    if also_reads.is_empty() {
+        return None;
+    }
+    let labels: Vec<String> = also_reads
+        .iter()
+        .map(|id| {
+            agents
+                .iter()
+                .find(|a| a.id == *id)
+                .map(|a| a.display_name.clone())
+                .unwrap_or_else(|| id.clone())
+        })
+        .collect();
+    if labels.len() == 1 && also_reads[0] == "general" {
+        return Some("也会加载通用 Agent".into());
+    }
+    Some(format!("也会加载 {}", labels.join("、")))
 }
 
 /// Remove an Agent from the machine profile only. Does not delete slot
@@ -566,6 +732,7 @@ pub fn add_agent_dir_template(
             id: id.clone(),
             display_name: display_name.to_string(),
             slots: vec![],
+            also_reads: None,
         });
     }
     if let Some(row) = profile
@@ -765,21 +932,49 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
         library_hashes.insert(name.clone(), hash);
     }
 
-    // Map agent id -> skill names present in its slots (before filter), for also-read collisions.
+    // Map agent id -> skill names present in its slots (before filter).
     let mut names_by_agent: HashMap<String, HashSet<String>> = HashMap::new();
+    // skill name -> slot locations (for load-set collision).
+    let mut name_locations: HashMap<String, Vec<(String, String)>> = HashMap::new();
     for agent in &profile.agents {
         let mut names = HashSet::new();
         for slot in &agent.slots {
             for name in list_skill_names(Path::new(&slot.path))? {
-                names.insert(name);
+                names.insert(name.clone());
+                name_locations
+                    .entry(name)
+                    .or_default()
+                    .push((agent.id.clone(), slot.path.clone()));
             }
         }
         names_by_agent.insert(agent.id.clone(), names);
     }
+    let also_reads_map = also_reads_by_agent(&profile.agents);
+    let registered_ids: HashSet<String> = profile.agents.iter().map(|a| a.id.clone()).collect();
+    let cleanup_collision_names: HashSet<String> = name_locations
+        .iter()
+        .filter_map(|(name, locs)| {
+            let refs: Vec<DuplicateLocRef<'_>> = locs
+                .iter()
+                .map(|(agent_id, slot_path)| DuplicateLocRef {
+                    agent_id: agent_id.as_str(),
+                    slot_path: slot_path.as_str(),
+                })
+                .collect();
+            if locs_share_load_set(&refs, &also_reads_map, &registered_ids) {
+                Some(name.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
 
     let mut agents = Vec::new();
     for agent in &profile.agents {
-        let also_reads_id = preset_by_id(&agent.id).and_then(|p| p.also_reads);
+        let also_reads_ids = also_reads_map
+            .get(&agent.id)
+            .cloned()
+            .unwrap_or_default();
         let also_reads_note = sidebar_note(
             &agent.id,
             &agent
@@ -787,34 +982,16 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
                 .iter()
                 .map(|s| s.path.clone())
                 .collect::<Vec<_>>(),
+            &also_reads_ids,
+            &profile.agents,
         );
 
-        let collision_names: HashSet<String> = match also_reads_id {
-            Some(other_id) => {
-                let mine = names_by_agent.get(&agent.id);
-                let theirs = names_by_agent.get(other_id);
-                match (mine, theirs) {
-                    (Some(a), Some(b)) => a.intersection(b).cloned().collect(),
-                    _ => HashSet::new(),
-                }
-            }
-            None => {
-                // Skills on an agent that others also-read: mark when that peer is registered.
-                let mut set = HashSet::new();
-                for peer in &profile.agents {
-                    if let Some(p) = preset_by_id(&peer.id) {
-                        if p.also_reads == Some(agent.id.as_str()) {
-                            if let (Some(a), Some(b)) =
-                                (names_by_agent.get(&agent.id), names_by_agent.get(&peer.id))
-                            {
-                                set.extend(a.intersection(b).cloned());
-                            }
-                        }
-                    }
-                }
-                set
-            }
-        };
+        let mine = names_by_agent.get(&agent.id).expect("agent names");
+        let collision_names: HashSet<String> = mine
+            .iter()
+            .filter(|name| cleanup_collision_names.contains(*name))
+            .cloned()
+            .collect();
 
         let ignored_names: HashSet<String> = profile
             .ignored_skills
@@ -877,6 +1054,7 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
             id: agent.id.clone(),
             display_name: agent.display_name.clone(),
             slots,
+            also_reads_agent_ids: also_reads_ids,
             also_reads_note,
             dir_templates,
         });
@@ -895,10 +1073,31 @@ pub fn scan_skills(paths: &OpenPaths, home: &Path, name_query: &str) -> Result<S
 
     Ok(SkillPage {
         agents,
-        preset_offers: preset_offers(home),
+        // Hide presets already registered by id, or whose default slot is already owned
+        // (e.g. a custom Agent pointing at ~/.workbuddy/skills must suppress WorkBuddy).
+        preset_offers: available_preset_offers(home, &profile.agents),
         library_skills,
         skill_dir_error,
     })
+}
+
+/// Preset offers not yet taken: id free, and default slot path not owned by anyone.
+pub fn available_preset_offers(home: &Path, agents: &[RegisteredAgent]) -> Vec<PresetOffer> {
+    let registered_ids: HashSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+    preset_offers(home)
+        .into_iter()
+        .filter(|offer| {
+            if registered_ids.contains(offer.id.as_str()) {
+                return false;
+            }
+            !agents.iter().any(|agent| {
+                agent
+                    .slots
+                    .iter()
+                    .any(|slot| paths_equal(&slot.path, &offer.slot_path))
+            })
+        })
+        .collect()
 }
 
 fn pick_library_summary(sources: &[String]) -> String {
@@ -1114,8 +1313,7 @@ fn cmp_skill_entry_list(a: &SkillEntry, b: &SkillEntry) -> std::cmp::Ordering {
         .then_with(|| a.name.cmp(&b.name))
 }
 
-/// First `description:` line inside SKILL.md YAML frontmatter.
-/// shortcut: only a single-line value; folded YAML (`>` / `|`) stays empty.
+/// First `description:` inside SKILL.md YAML frontmatter (single-line or `>` / `|` block).
 fn skill_blurb(dir: &Path) -> String {
     let Ok(text) = fs::read_to_string(dir.join("SKILL.md")) else {
         return String::new();
@@ -1128,13 +1326,41 @@ fn skill_blurb(dir: &Path) -> String {
     let Some(end) = rest.find("\n---") else {
         return String::new();
     };
-    for line in rest[..end].lines() {
-        let line = line.trim();
+    let lines: Vec<&str> = rest[..end].lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim();
         let Some(value) = line.strip_prefix("description:") else {
+            i += 1;
             continue;
         };
-        let value = value.trim().trim_matches('"').trim_matches('\'');
-        if value.is_empty() || value == ">" || value == "|" || value == ">-" || value == "|-" {
+        let value = value.trim();
+        if matches!(value, ">" | "|" | ">-" | "|-" | ">+" | "|+") {
+            let folded = value.starts_with('>');
+            let mut parts = Vec::new();
+            i += 1;
+            while i < lines.len() {
+                let next = lines[i];
+                if next.is_empty() || next.starts_with(' ') || next.starts_with('\t') {
+                    parts.push(next.trim());
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let text = if folded {
+                parts
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                parts.join("\n")
+            };
+            return text.chars().take(160).collect();
+        }
+        let value = value.trim_matches('"').trim_matches('\'');
+        if value.is_empty() {
             return String::new();
         }
         return value.chars().take(160).collect();
@@ -1386,6 +1612,7 @@ pub fn seed_existing_agent_presets(paths: &OpenPaths, home: &Path) -> Result<(),
                     display_name: offer.display_name,
                     slot_path: offer.slot_path,
                     writable: offer.writable,
+                    also_reads: None,
                 },
             )?;
         }
@@ -1456,15 +1683,50 @@ mod tests {
 
         let offers = preset_offers(home.path());
         let ids: Vec<_> = offers.iter().map(|o| o.id.as_str()).collect();
-        assert_eq!(ids, vec!["cursor", "general", "claude", "codex", "qoder"]);
+        assert_eq!(
+            ids,
+            vec![
+                "cursor",
+                "general",
+                "claude",
+                "codex",
+                "qoder",
+                "workbuddy"
+            ]
+        );
         let cursor = offers.iter().find(|o| o.id == "cursor").unwrap();
         assert!(cursor.slot_exists);
         assert_eq!(cursor.display_name, "Grok Build");
-        assert_eq!(cursor.also_reads_agent_id.as_deref(), Some("general"));
+        assert_eq!(cursor.also_reads_agent_ids, vec!["general".to_string()]);
+        let workbuddy = offers.iter().find(|o| o.id == "workbuddy").unwrap();
+        assert!(workbuddy.also_reads_agent_ids.is_empty());
         let codex = offers.iter().find(|o| o.id == "codex").unwrap();
         assert!(!codex.slot_exists);
         assert!(!codex.writable);
         assert!(codex.slot_path.replace('\\', "/").ends_with("/.codex/skills"));
+    }
+
+    #[test]
+    fn available_preset_hides_when_custom_owns_same_slot_path() {
+        let home = tempfile::tempdir().unwrap();
+        let workbuddy_slot = home.path().join(".workbuddy/skills");
+        fs::create_dir_all(&workbuddy_slot).unwrap();
+        let offers = preset_offers(home.path());
+        let workbuddy = offers.iter().find(|o| o.id == "workbuddy").unwrap();
+        assert!(workbuddy.slot_exists);
+
+        let custom = RegisteredAgent {
+            id: "custom-old-workbuddy".into(),
+            display_name: "WorkBuddy".into(),
+            slots: vec![RegisteredSlot {
+                path: workbuddy.slot_path.clone(),
+                writable: true,
+            }],
+            also_reads: None,
+        };
+        let available = available_preset_offers(home.path(), &[custom]);
+        assert!(available.iter().all(|o| o.id != "workbuddy"));
+        assert!(available.iter().any(|o| o.id == "cursor"));
     }
 
     #[test]
@@ -1493,6 +1755,7 @@ mod tests {
                 display_name: "My Tool".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: false,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1539,6 +1802,7 @@ mod tests {
                 display_name: "X".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1574,6 +1838,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: slot.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1614,6 +1879,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: slot.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1656,6 +1922,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: first.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1666,6 +1933,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: second.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1776,6 +2044,7 @@ mod tests {
                 display_name: "X".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1826,6 +2095,7 @@ mod tests {
                 display_name: "X".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1868,6 +2138,7 @@ mod tests {
                 display_name: "Y".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1898,6 +2169,7 @@ mod tests {
                     display_name: offer.display_name,
                     slot_path: offer.slot_path,
                     writable: offer.writable,
+                    also_reads: None,
                 },
             )
             .unwrap();
@@ -1916,7 +2188,11 @@ mod tests {
         assert_eq!(codex.also_reads_note.as_deref(), Some("技能在通用 Agent"));
         assert!(!home.path().join(".codex/skills").exists());
         let qoder = page.agents.iter().find(|a| a.id == "qoder").unwrap();
-        assert!(qoder.also_reads_note.is_none());
+        assert_eq!(
+            qoder.also_reads_note.as_deref(),
+            Some("也会加载通用 Agent")
+        );
+        assert_eq!(qoder.also_reads_agent_ids, vec!["general".to_string()]);
 
         let cursor_skills: Vec<_> = cursor.slots[0]
             .groups
@@ -1955,6 +2231,7 @@ mod tests {
                 display_name: "Only".into(),
                 slot_path: registered.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -1986,6 +2263,7 @@ mod tests {
                 display_name: "F".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2038,6 +2316,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2081,6 +2360,7 @@ mod tests {
                 display_name: "Mine".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2107,6 +2387,7 @@ mod tests {
                 display_name: "Mine Updated".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: false,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2125,6 +2406,7 @@ mod tests {
                 display_name: "Claude Code".into(),
                 slot_path: preset_slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2175,6 +2457,7 @@ mod tests {
                 display_name: "Claude Code".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2214,6 +2497,7 @@ mod tests {
                 display_name: "My Tool".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2237,6 +2521,50 @@ mod tests {
     }
 
     #[test]
+    fn scan_folds_block_scalar_description() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        write_skill(
+            slot.path(),
+            "demo",
+            "---\nname: demo\ndescription: >-\n  Reviews pull requests\n  with care.\n---\n# demo\n",
+        );
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: program.path().join("data").to_string_lossy().into_owned(),
+            agents: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "custom-1".into(),
+                display_name: "My Tool".into(),
+                slot_path: slot.path().to_string_lossy().into_owned(),
+                writable: true,
+                also_reads: None,
+            },
+        )
+        .unwrap();
+
+        let page = scan_skills(&paths, home.path(), "").unwrap();
+        let local = page.agents[0].slots[0]
+            .groups
+            .iter()
+            .find(|g| g.source == "localOnly")
+            .unwrap();
+        assert_eq!(
+            local.skills[0].description,
+            "Reviews pull requests with care."
+        );
+    }
+
+    #[test]
     fn scan_rewrites_saved_cursor_names_and_readonly_codex_legacy() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
@@ -2253,6 +2581,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: cursor_slot.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2263,6 +2592,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: legacy.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2337,6 +2667,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: missing.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2365,6 +2696,7 @@ mod tests {
                 display_name: "Claude Code".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2380,6 +2712,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: extra.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2408,6 +2741,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2418,6 +2752,7 @@ mod tests {
                 display_name: "Claude Code".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap_err();
@@ -2473,6 +2808,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2522,6 +2858,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: r"{home}\missing\u*\skills".into(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2539,6 +2876,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: r"{home}\u*s\skills".into(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap_err();

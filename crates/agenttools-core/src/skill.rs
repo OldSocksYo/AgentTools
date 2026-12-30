@@ -2070,6 +2070,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2145,6 +2146,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2181,6 +2183,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2225,6 +2228,7 @@ mod tests {
                     display_name: "Grok Build".into(),
                     slot_path: slot.to_string_lossy().into_owned(),
                     writable: true,
+                    also_reads: None,
                 },
             )
             .unwrap();
@@ -2267,6 +2271,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2309,6 +2314,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2389,6 +2395,7 @@ mod tests {
                     display_name: "Cursor".into(),
                     slot_path: slot.to_string_lossy().into_owned(),
                     writable: true,
+                    also_reads: None,
                 },
             )
             .unwrap();
@@ -2445,6 +2452,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2494,6 +2502,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot_a.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2504,6 +2513,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: slot_b.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2545,6 +2555,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2679,6 +2690,7 @@ mod tests {
                 display_name: "通用".into(),
                 slot_path: slot_a.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2709,6 +2721,7 @@ mod tests {
                 display_name: "B".into(),
                 slot_path: slot_b.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2753,6 +2766,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2798,6 +2812,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2849,6 +2864,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot_a.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2859,6 +2875,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: slot_b.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2980,6 +2997,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot_a.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -2990,6 +3008,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: slot_b.path().to_string_lossy().into_owned(),
                 writable: false,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3117,6 +3136,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot_a.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3127,6 +3147,7 @@ mod tests {
                 display_name: "Codex".into(),
                 slot_path: slot_b.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3169,6 +3190,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3237,6 +3259,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3277,6 +3300,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3329,6 +3353,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3370,6 +3395,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3406,6 +3432,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3445,6 +3472,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: cursor.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3455,6 +3483,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: general.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3616,6 +3645,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3664,6 +3694,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3777,6 +3808,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3817,6 +3849,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: slot.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3868,6 +3901,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: general.to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -3878,6 +3912,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: cursor.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();

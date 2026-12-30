@@ -19,8 +19,9 @@ mod webdav;
 
 pub use agent::{
     add_agent_dir_template, agent_slot_path, apply_upgradable, attach_discovered_skill_slots,
-    preset_offers, register_agent, remove_agent_dir_template, scan_skills,
-    set_skill_dir_templates, skill_dir_template_status, remove_agent_slot,
+    available_preset_offers, preset_offers, register_agent, remove_agent_dir_template,
+    resolved_also_reads, scan_skills,
+    set_agent_also_reads, set_skill_dir_templates, skill_dir_template_status, remove_agent_slot,
     seed_existing_agent_presets, unregister_agent, AgentRegistration, AgentScan, DirTemplateScan,
     LibrarySkillRow, PresetOffer, SkillDirTemplateStatus, SkillEntry, SkillGroup, SkillPage, SlotScan,
 };

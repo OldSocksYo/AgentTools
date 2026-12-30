@@ -1,11 +1,12 @@
 //! Cross-slot skill dedupe: discover same-name / same-hash copies and clean up.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{also_reads_by_agent, locs_share_load_set, DuplicateLocRef};
 use crate::open::{load_profile, OpenError, OpenPaths};
 use crate::skill::{
     content_hash, delete_slot_skills, install_skill, list_library_skill_names,
@@ -66,29 +67,56 @@ pub struct DedupeRemoval {
     pub skill_name: String,
 }
 
-/// Prefer 通用 Agent when present; otherwise the first writable location.
-fn default_keep_location(group: &DuplicateGroup) -> Option<&DuplicateLocation> {
+/// Prefer all also-read targets present in the group; else 通用 Agent; else first writable.
+fn default_keep_locations<'a>(
+    group: &'a DuplicateGroup,
+    also_reads: &HashMap<String, Vec<String>>,
+) -> Vec<&'a DuplicateLocation> {
+    let agents_in_group: HashSet<&str> = group.locations.iter().map(|l| l.agent_id.as_str()).collect();
+    let mut read_targets: HashSet<&str> = HashSet::new();
+    for loc in &group.locations {
+        if let Some(targets) = also_reads.get(&loc.agent_id) {
+            for t in targets {
+                if agents_in_group.contains(t.as_str()) {
+                    read_targets.insert(t.as_str());
+                }
+            }
+        }
+    }
+    if !read_targets.is_empty() {
+        let keeps: Vec<_> = group
+            .locations
+            .iter()
+            .filter(|l| l.writable && read_targets.contains(l.agent_id.as_str()))
+            .collect();
+        if !keeps.is_empty() {
+            return keeps;
+        }
+    }
     group
         .locations
         .iter()
         .find(|l| l.writable && l.agent_id == "general")
         .or_else(|| group.locations.iter().find(|l| l.writable))
+        .into_iter()
+        .collect()
 }
 
-fn resolve_keep_location<'a>(
+fn resolve_keep_locations<'a>(
     group: &'a DuplicateGroup,
     preferred_slot: Option<&str>,
-) -> Option<&'a DuplicateLocation> {
+    also_reads: &HashMap<String, Vec<String>>,
+) -> Vec<&'a DuplicateLocation> {
     if let Some(slot) = preferred_slot.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(loc) = group
             .locations
             .iter()
             .find(|l| l.writable && l.slot_path == slot)
         {
-            return Some(loc);
+            return vec![loc];
         }
     }
-    default_keep_location(group)
+    default_keep_locations(group, also_reads)
 }
 
 fn keep_map_from_choices(choices: &[DedupeKeepChoice]) -> HashMap<&str, &str> {
@@ -104,7 +132,11 @@ fn keep_map_from_choices(choices: &[DedupeKeepChoice]) -> HashMap<&str, &str> {
     map
 }
 
-/// Discover same-name (across registered slots) and same-hash duplicates.
+/// Discover load-set same-name duplicates, multi-installs, and same-hash (info) groups.
+///
+/// - `name`: 可清理重复 — same name co-located in some reader's load set
+/// - `multiInstall`: 多处安装 — same name across agents with no shared load set
+/// - `hash`: same content, different names, only within a load set (not cleanup)
 pub fn find_skill_duplicates(paths: &OpenPaths) -> Result<Vec<DuplicateGroup>, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let library = PathBuf::from(&profile.library_path);
@@ -113,6 +145,8 @@ pub fn find_skill_duplicates(paths: &OpenPaths) -> Result<Vec<DuplicateGroup>, O
     } else {
         list_library_skill_names(&library)?.into_iter().collect()
     };
+    let also_reads = also_reads_by_agent(&profile.agents);
+    let registered_ids: HashSet<String> = profile.agents.iter().map(|a| a.id.clone()).collect();
 
     let mut by_name: BTreeMap<String, Vec<DuplicateLocation>> = BTreeMap::new();
     let mut by_hash: BTreeMap<String, Vec<DuplicateLocation>> = BTreeMap::new();
@@ -159,8 +193,20 @@ pub fn find_skill_duplicates(paths: &OpenPaths) -> Result<Vec<DuplicateGroup>, O
         if distinct_slots.len() < 2 {
             continue;
         }
+        let refs: Vec<DuplicateLocRef<'_>> = locs
+            .iter()
+            .map(|l| DuplicateLocRef {
+                agent_id: l.agent_id.as_str(),
+                slot_path: l.slot_path.as_str(),
+            })
+            .collect();
+        let kind = if locs_share_load_set(&refs, &also_reads, &registered_ids) {
+            "name"
+        } else {
+            "multiInstall"
+        };
         groups.push(DuplicateGroup {
-            kind: "name".into(),
+            kind: kind.into(),
             key: name,
             locations: locs,
         });
@@ -174,9 +220,18 @@ pub fn find_skill_duplicates(paths: &OpenPaths) -> Result<Vec<DuplicateGroup>, O
         if distinct.len() < 2 {
             continue;
         }
-        // Skip pure name-duplicates already covered (same name everywhere).
         let names: HashSet<&str> = locs.iter().map(|l| l.skill_name.as_str()).collect();
         if names.len() == 1 {
+            continue;
+        }
+        let refs: Vec<DuplicateLocRef<'_>> = locs
+            .iter()
+            .map(|l| DuplicateLocRef {
+                agent_id: l.agent_id.as_str(),
+                slot_path: l.slot_path.as_str(),
+            })
+            .collect();
+        if !locs_share_load_set(&refs, &also_reads, &registered_ids) {
             continue;
         }
         let short = if hash.len() >= 12 {
@@ -207,22 +262,30 @@ fn duplicate_skill_names(groups: &[DuplicateGroup]) -> Vec<String> {
     names
 }
 
-/// Preview cleanup for selected skill names that are cross-slot name duplicates.
+/// Preview cleanup for selected skill names that are load-set name duplicates.
 ///
-/// Keep slot: use `keep_choices` when provided and valid; otherwise prefer 通用
-/// Agent, then the first writable location. Other writable copies are removed;
-/// read-only slots stay untouched. Never imports into the library — 收入库 stays
-/// an explicit user action.
+/// Keep slots: use `keep_choices` when provided and valid (single override);
+/// otherwise keep all also-read targets in the group, else 通用 Agent / first
+/// writable. Other writable copies are removed; read-only slots stay untouched.
+/// Never imports into the library — 收入库 stays an explicit user action.
+/// Skips `multiInstall` groups (no shared load set).
 pub fn preview_dedupe_cleanup(
     paths: &OpenPaths,
     skill_names: &[String],
     keep_choices: &[DedupeKeepChoice],
 ) -> Result<DedupeCleanupPreview, OpenError> {
+    let profile = load_profile(&paths.config_dir)?;
+    let also_reads = also_reads_by_agent(&profile.agents);
     let groups = find_skill_duplicates(paths)?;
     let name_groups: HashMap<&str, &DuplicateGroup> = groups
         .iter()
         .filter(|g| g.kind == "name")
         .map(|g| (g.key.as_str(), g))
+        .collect();
+    let multi_install: HashSet<&str> = groups
+        .iter()
+        .filter(|g| g.kind == "multiInstall")
+        .map(|g| g.key.as_str())
         .collect();
     let preferred = keep_map_from_choices(keep_choices);
 
@@ -248,13 +311,19 @@ pub fn preview_dedupe_cleanup(
     let mut removals_by_slot: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for name in &selected {
+        if multi_install.contains(name.as_str()) {
+            warnings.push(format!(
+                "「{name}」是多处安装（无共载关系），不走去重清理；请用期望安装对齐。"
+            ));
+            continue;
+        }
         let Some(group) = name_groups.get(name.as_str()) else {
-            warnings.push(format!("「{name}」不是多个 Agent 里的同名重复，已跳过。"));
+            warnings.push(format!("「{name}」不是加载集内的同名可清理重复，已跳过。"));
             continue;
         };
         let in_library = group.locations.iter().any(|l| l.in_library);
         let preferred_slot = preferred.get(name.as_str()).copied();
-        let keep_loc = match preferred_slot {
+        let keep_locs = match preferred_slot {
             Some(slot)
                 if group
                     .locations
@@ -264,18 +333,19 @@ pub fn preview_dedupe_cleanup(
                 group
                     .locations
                     .iter()
-                    .find(|l| l.writable && l.slot_path == slot)
+                    .filter(|l| l.writable && l.slot_path == slot)
+                    .collect::<Vec<_>>()
             }
             Some(_) => {
                 warnings.push(format!(
-                    "「{name}」指定要保留的 Agent 无效或只读，已改用默认保留规则。"
+                    "「{name}」指定要保留的槽位无效或只读，已改用默认保留规则。"
                 ));
-                default_keep_location(group)
+                default_keep_locations(group, &also_reads)
             }
-            None => default_keep_location(group),
+            None => default_keep_locations(group, &also_reads),
         };
-        let keep_slot = keep_loc.map(|l| l.slot_path.clone());
-        if let Some(keep) = keep_loc {
+        let keep_slot_set: HashSet<&str> = keep_locs.iter().map(|l| l.slot_path.as_str()).collect();
+        for keep in &keep_locs {
             if !keep_slots.iter().any(|s| s == &keep.slot_path) {
                 keep_slots.push(keep.slot_path.clone());
             }
@@ -283,14 +353,22 @@ pub fn preview_dedupe_cleanup(
                 skill_name: name.clone(),
                 slot_path: keep.slot_path.clone(),
             });
-            let keep_label = &keep.agent_display_name;
+        }
+        if !keep_locs.is_empty() {
+            let keep_labels: Vec<&str> = keep_locs
+                .iter()
+                .map(|l| l.agent_display_name.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let keep_label = keep_labels.join("、");
             if in_library {
                 warnings.push(format!(
-                    "「{name}」保留「{keep_label}」，卸掉其它可写的 Agent；库里已有正文时，会用库里的版本对齐保留的那一份。"
+                    "「{name}」保留「{keep_label}」，卸掉其它可写副本；库里已有正文时，会用库里的版本对齐保留的那一份。"
                 ));
             } else {
                 warnings.push(format!(
-                    "「{name}」库里没有正文；只保留「{keep_label}」上的这一份，卸掉其它 Agent，不会自动收入库。"
+                    "「{name}」库里没有正文；只保留「{keep_label}」上的副本，卸掉其它可写副本，不会自动收入库。"
                 ));
             }
         }
@@ -303,7 +381,7 @@ pub fn preview_dedupe_cleanup(
                 ));
                 continue;
             }
-            if keep_slot.as_ref().is_some_and(|s| s == &loc.slot_path) {
+            if keep_slot_set.contains(loc.slot_path.as_str()) {
                 continue;
             }
             remove.push(DedupeRemoval {
@@ -338,26 +416,24 @@ pub fn preview_dedupe_cleanup(
 }
 
 /// Execute the dedupe plan: delete extras; if the library already has the body,
-/// reinstall onto the keep slot. Does **not** import into the library.
+/// reinstall onto keep slots. Does **not** import into the library.
 pub fn cleanup_duplicates(
     paths: &OpenPaths,
     skill_names: &[String],
     keep_choices: &[DedupeKeepChoice],
 ) -> Result<(), OpenError> {
     let preview = preview_dedupe_cleanup(paths, skill_names, keep_choices)?;
+    let profile = load_profile(&paths.config_dir)?;
+    let also_reads = also_reads_by_agent(&profile.agents);
     let groups = find_skill_duplicates(paths)?;
     let name_groups: HashMap<&str, &DuplicateGroup> = groups
         .iter()
         .filter(|g| g.kind == "name")
         .map(|g| (g.key.as_str(), g))
         .collect();
-    let keep_by_name: HashMap<&str, &str> = preview
-        .keeps
-        .iter()
-        .map(|k| (k.skill_name.as_str(), k.slot_path.as_str()))
-        .collect();
+    let preferred = keep_map_from_choices(keep_choices);
 
-    // Group removals by slot. Preview already omits the keep slot.
+    // Group removals by slot. Preview already omits keep slots.
     let mut by_slot: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for rem in &preview.remove {
         by_slot
@@ -369,8 +445,8 @@ pub fn cleanup_duplicates(
         delete_slot_skills(paths, &slot, &names, false)?;
     }
 
-    // When the library already had the body, reinstall onto the keep slot so it
-    // matches the library after extras were deleted.
+    // When the library already had the body, reinstall onto keep slots so they
+    // match the library after extras were deleted.
     for name in &preview.skill_names {
         let Some(group) = name_groups.get(name.as_str()) else {
             continue;
@@ -379,20 +455,18 @@ pub fn cleanup_duplicates(
         if !in_library {
             continue;
         }
-        let Some(keep) = resolve_keep_location(group, keep_by_name.get(name.as_str()).copied())
-        else {
-            continue;
-        };
-        install_skill(paths, &keep.slot_path, name)?;
+        for keep in resolve_keep_locations(group, preferred.get(name.as_str()).copied(), &also_reads)
+        {
+            install_skill(paths, &keep.slot_path, name)?;
+        }
     }
 
     // Only adjust expected-install when the skill is already in the library.
     // Never create library/expected rows as a side effect of dedupe.
-    let library = {
-        let profile = load_profile(&paths.config_dir)?;
-        PathBuf::from(&profile.library_path)
-    };
+    // Converge agent list to keep agents; leave machines (安装范围) unchanged.
+    let library = PathBuf::from(&profile.library_path);
     let existing_expected = load_expected_install(&library).unwrap_or_default();
+    let mut keep_agents_by_skill: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for keep in &preview.keeps {
         let Some(group) = name_groups.get(keep.skill_name.as_str()) else {
             continue;
@@ -407,12 +481,19 @@ pub fn cleanup_duplicates(
         else {
             continue;
         };
+        keep_agents_by_skill
+            .entry(keep.skill_name.clone())
+            .or_default()
+            .insert(keep_loc.agent_id.clone());
+    }
+    for (skill_name, agent_ids) in keep_agents_by_skill {
         let machines = existing_expected
             .iter()
-            .find(|e| e.name == keep.skill_name)
+            .find(|e| e.name == skill_name)
             .map(|e| e.machines.clone())
             .unwrap_or_default();
-        set_expected_install(paths, &keep.skill_name, &[keep_loc.agent_id.clone()], &machines)?;
+        let agents: Vec<String> = agent_ids.into_iter().collect();
+        set_expected_install(paths, &skill_name, &agents, &machines)?;
     }
     let _ = reconcile_expected_to_installed_agents(paths);
 
@@ -457,16 +538,7 @@ mod tests {
         fs::create_dir_all(config.path()).unwrap();
         crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
         let paths = open_paths_in(config.path(), program.path());
-        register_agent(
-            &paths,
-            AgentRegistration {
-                id: "a".into(),
-                display_name: "A".into(),
-                slot_path: slot_a.path().to_string_lossy().into_owned(),
-                writable: true,
-            },
-        )
-        .unwrap();
+        // B is the read target; A also_reads B → load-set duplicate.
         register_agent(
             &paths,
             AgentRegistration {
@@ -474,6 +546,18 @@ mod tests {
                 display_name: "B".into(),
                 slot_path: slot_b.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "a".into(),
+                display_name: "A".into(),
+                slot_path: slot_a.path().to_string_lossy().into_owned(),
+                writable: true,
+                also_reads: Some(vec!["b".into()]),
             },
         )
         .unwrap();
@@ -483,21 +567,21 @@ mod tests {
         assert!(duplicate_skill_names(&groups).contains(&"shared".to_string()));
 
         let preview = preview_dedupe_cleanup(&paths, &["shared".into()], &[]).unwrap();
-        let keep_a = slot_a.path().to_string_lossy().into_owned();
-        assert_eq!(preview.keep_slots, vec![keep_a.clone()]);
+        let keep_b = slot_b.path().to_string_lossy().into_owned();
+        assert_eq!(preview.keep_slots, vec![keep_b.clone()]);
         assert_eq!(preview.remove.len(), 1);
-        assert_eq!(preview.remove[0].slot_path, slot_b.path().to_string_lossy());
+        assert_eq!(preview.remove[0].slot_path, slot_a.path().to_string_lossy());
         assert!(preview.warnings.iter().any(|w| {
-            w.contains("保留「A」") && w.contains("库里已有正文")
+            w.contains("保留「B」") && w.contains("库里已有正文")
         }));
         cleanup_duplicates(&paths, &["shared".into()], &[]).unwrap();
-        // First writable slot is kept and reinstalled from the library body.
-        assert!(slot_a.path().join("shared/SKILL.md").is_file());
+        // Read target kept and reinstalled from the library body.
+        assert!(slot_b.path().join("shared/SKILL.md").is_file());
         assert_eq!(
-            fs::read_to_string(slot_a.path().join("shared/SKILL.md")).unwrap(),
+            fs::read_to_string(slot_b.path().join("shared/SKILL.md")).unwrap(),
             "# shared lib\n"
         );
-        assert!(!slot_b.path().join("shared/SKILL.md").is_file());
+        assert!(!slot_a.path().join("shared/SKILL.md").is_file());
         assert!(library.join("skills/shared/SKILL.md").is_file());
     }
 
@@ -529,6 +613,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: cursor.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -539,6 +624,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: general.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -594,6 +680,7 @@ mod tests {
                 display_name: "Cursor".into(),
                 slot_path: cursor.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -604,6 +691,7 @@ mod tests {
                 display_name: "通用 Agent".into(),
                 slot_path: general.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -650,6 +738,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: slot_a.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -660,6 +749,7 @@ mod tests {
                 display_name: "Grok Build".into(),
                 slot_path: slot_b.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
@@ -686,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_same_hash_different_names() {
+    fn finds_same_hash_different_names_only_in_load_set() {
         let config = tempfile::tempdir().unwrap();
         let program = tempfile::tempdir().unwrap();
         let library = program.path().join("data");
@@ -708,25 +798,165 @@ mod tests {
         register_agent(
             &paths,
             AgentRegistration {
-                id: "a".into(),
-                display_name: "A".into(),
-                slot_path: slot_a.path().to_string_lossy().into_owned(),
+                id: "b".into(),
+                display_name: "B".into(),
+                slot_path: slot_b.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: None,
             },
         )
         .unwrap();
         register_agent(
             &paths,
             AgentRegistration {
-                id: "b".into(),
-                display_name: "B".into(),
-                slot_path: slot_b.path().to_string_lossy().into_owned(),
+                id: "a".into(),
+                display_name: "A".into(),
+                slot_path: slot_a.path().to_string_lossy().into_owned(),
                 writable: true,
+                also_reads: Some(vec!["b".into()]),
             },
         )
         .unwrap();
 
         let groups = find_skill_duplicates(&paths).unwrap();
         assert!(groups.iter().any(|g| g.kind == "hash"));
+    }
+
+    #[test]
+    fn general_plus_cursor_is_cleanup_duplicate() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/shared")).unwrap();
+        fs::write(library.join("skills/shared/SKILL.md"), "# lib\n").unwrap();
+
+        let general = tempfile::tempdir().unwrap();
+        let cursor = tempfile::tempdir().unwrap();
+        write_skill(general.path(), "shared", "# general changed\n");
+        write_skill(cursor.path(), "shared", "# cursor changed\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: general.path().to_string_lossy().into_owned(),
+                writable: true,
+                also_reads: None,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "cursor".into(),
+                display_name: "Grok Build".into(),
+                slot_path: cursor.path().to_string_lossy().into_owned(),
+                writable: true,
+                also_reads: None, // inherit preset → general
+            },
+        )
+        .unwrap();
+
+        let groups = find_skill_duplicates(&paths).unwrap();
+        assert!(groups.iter().any(|g| g.kind == "name" && g.key == "shared"));
+        assert!(!groups.iter().any(|g| g.kind == "multiInstall" && g.key == "shared"));
+
+        let home = tempfile::tempdir().unwrap();
+        let page = crate::agent::scan_skills(&paths, home.path(), "").unwrap();
+        let lib = page
+            .library_skills
+            .iter()
+            .find(|r| r.name == "shared")
+            .unwrap();
+        assert_eq!(
+            lib.agent_statuses.get("general").map(String::as_str),
+            Some("modified")
+        );
+        assert_eq!(
+            lib.agent_statuses.get("cursor").map(String::as_str),
+            Some("modified")
+        );
+    }
+
+    #[test]
+    fn general_plus_workbuddy_is_multi_install_not_cleanup() {
+        let config = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let library = program.path().join("data");
+        fs::create_dir_all(library.join("skills/shared")).unwrap();
+        fs::write(library.join("skills/shared/SKILL.md"), "# lib\n").unwrap();
+
+        let general = tempfile::tempdir().unwrap();
+        let workbuddy = tempfile::tempdir().unwrap();
+        write_skill(general.path(), "shared", "# general changed\n");
+        write_skill(workbuddy.path(), "shared", "# workbuddy changed\n");
+
+        let profile = MachineProfile {
+            machine_name: "box".into(),
+            library_path: library.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        fs::create_dir_all(config.path()).unwrap();
+        crate::open::write_profile(&config.path().join("profile.toml"), &profile).unwrap();
+        let paths = open_paths_in(config.path(), program.path());
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "general".into(),
+                display_name: "通用 Agent".into(),
+                slot_path: general.path().to_string_lossy().into_owned(),
+                writable: true,
+                also_reads: None,
+            },
+        )
+        .unwrap();
+        register_agent(
+            &paths,
+            AgentRegistration {
+                id: "workbuddy".into(),
+                display_name: "WorkBuddy".into(),
+                slot_path: workbuddy.path().to_string_lossy().into_owned(),
+                writable: true,
+                also_reads: None, // preset empty
+            },
+        )
+        .unwrap();
+
+        let groups = find_skill_duplicates(&paths).unwrap();
+        assert!(groups
+            .iter()
+            .any(|g| g.kind == "multiInstall" && g.key == "shared"));
+        assert!(!groups.iter().any(|g| g.kind == "name" && g.key == "shared"));
+
+        let preview = preview_dedupe_cleanup(&paths, &["shared".into()], &[]).unwrap();
+        assert!(preview.remove.is_empty());
+        assert!(preview.warnings.iter().any(|w| w.contains("多处安装")));
+        assert!(general.path().join("shared/SKILL.md").is_file());
+        assert!(workbuddy.path().join("shared/SKILL.md").is_file());
+
+        let home = tempfile::tempdir().unwrap();
+        let page = crate::agent::scan_skills(&paths, home.path(), "").unwrap();
+        let lib = page
+            .library_skills
+            .iter()
+            .find(|r| r.name == "shared")
+            .unwrap();
+        assert_eq!(
+            lib.agent_statuses.get("general").map(String::as_str),
+            Some("modified")
+        );
+        assert_eq!(
+            lib.agent_statuses.get("workbuddy").map(String::as_str),
+            Some("modified")
+        );
     }
 }

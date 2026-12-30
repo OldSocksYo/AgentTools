@@ -645,6 +645,7 @@ mod tests {
                 path: program.path().join("slot").to_string_lossy().into_owned(),
                 writable: true,
             }],
+            also_reads: None,
         });
         write_profile(&config.path().join("profile.toml"), &profile).unwrap();
         let with_agent = catalog_stamp(&paths).unwrap();

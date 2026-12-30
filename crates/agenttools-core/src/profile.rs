@@ -121,6 +121,10 @@ pub struct RegisteredAgent {
     pub id: String,
     pub display_name: String,
     pub slots: Vec<RegisteredSlot>,
+    /// Agents whose slots this one also loads at runtime.
+    /// `None` = inherit preset default (custom → empty). `Some([])` = explicitly none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub also_reads: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
