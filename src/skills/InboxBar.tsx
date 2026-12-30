@@ -58,19 +58,24 @@ type Props = {
 
 function InboxGlyph() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
-        d="M2.5 4.25h11v8.5H2.5v-8.5Z"
+        d="M6.2 9.2a5.8 5.8 0 0 1 11.6 0c0 3.6 1.4 5.4 2.2 6.8H4c.8-1.4 2.2-3.2 2.2-6.8Z"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.7"
         strokeLinejoin="round"
       />
       <path
-        d="m2.5 4.5 5.5 4 5.5-4"
+        d="M10 19.2a2 2 0 0 0 4 0"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.7"
         strokeLinecap="round"
-        strokeLinejoin="round"
+      />
+      <path
+        d="M12 3.2v1.2"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
       />
     </svg>
   );

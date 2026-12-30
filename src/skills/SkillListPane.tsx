@@ -191,7 +191,7 @@ export function duplicateMarkChip(group: DuplicateGroup): {
   tone: string;
 } {
   if (group.kind === "multiInstall") {
-    return { short: "多处", tone: "neutral" };
+    return { short: "多处", tone: "local" };
   }
   return { short: "重复", tone: "warn" };
 }
@@ -1027,7 +1027,7 @@ function LibraryList({
           const relationChip = dupMark
             ? { short: "重复", title: dupMark, tone: "warn" }
             : multiMark
-              ? { short: "多处", title: multiMark, tone: "neutral" }
+              ? { short: "多处", title: multiMark, tone: "local" }
               : null;
           return (
             <li
@@ -1061,12 +1061,7 @@ function LibraryList({
                 <span className="skill-row-main">
                   <span className="skill-title">
                     <span className="skill-name" title={row.name}>{row.name}</span>
-                    {starred ? (
-                      <StarButton
-                        disabled={busy}
-                        onToggle={() => onToggleStarred(row.name, false)}
-                      />
-                    ) : null}
+                    {starred ? <StarMark /> : null}
                   </span>
                   <span className={`row-status tone-${statusChip.tone}`}>
                     <span className="status-dot" aria-hidden />
@@ -1074,9 +1069,10 @@ function LibraryList({
                   </span>
                   {relationChip ? (
                     <span
-                      className={`light-chip tone-${relationChip.tone}`}
+                      className={`row-status tone-${relationChip.tone}`}
                       title={relationChip.title}
                     >
+                      <span className="status-dot" aria-hidden />
                       {relationChip.short}
                     </span>
                   ) : null}
@@ -1270,7 +1266,7 @@ function AgentSkillList({
                       ? {
                           short: "多处",
                           title: multiInstallMarks.get(skill.name)!,
-                          tone: "neutral",
+                          tone: "local",
                         }
                       : null;
               const duplicateMark = relationChip?.title;
@@ -1437,12 +1433,7 @@ function AgentSkillList({
                     <span className="skill-row-main">
                       <span className="skill-title">
                         <span className="skill-name" title={skill.name}>{skill.name}</span>
-                        {skill.inLibrary && skill.starred ? (
-                          <StarButton
-                            disabled={busy}
-                            onToggle={() => onToggleStarred(skill.name, false)}
-                          />
-                        ) : null}
+                        {skill.inLibrary && skill.starred ? <StarMark /> : null}
                       </span>
                       <span className={`row-status tone-${statusChip.tone}`}>
                         <span className="status-dot" aria-hidden />
@@ -1453,9 +1444,10 @@ function AgentSkillList({
                       ) : null}
                       {relationChip ? (
                         <span
-                          className={`light-chip tone-${relationChip.tone}`}
+                          className={`row-status tone-${relationChip.tone}`}
                           title={relationChip.title}
                         >
+                          <span className="status-dot" aria-hidden />
                           {relationChip.short}
                         </span>
                       ) : null}
@@ -1508,36 +1500,10 @@ function AgentSkillList({
   );
 }
 
-function StarButton({
-  disabled,
-  onToggle,
-}: {
-  starred?: boolean;
-  disabled: boolean;
-  onToggle: () => void;
-}) {
+/** Display-only; unstar via row menu「取消星标」. */
+function StarMark() {
   return (
-    <span
-      role="button"
-      className="skill-star-btn"
-      tabIndex={disabled ? -1 : 0}
-      aria-disabled={disabled || undefined}
-      aria-label="取消星标"
-      title="取消星标"
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!disabled) onToggle();
-      }}
-      onKeyDown={(event) => {
-        if (disabled) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          event.stopPropagation();
-          onToggle();
-        }
-      }}
-    >
+    <span className="skill-star-mark" aria-label="已星标" title="已星标 · 用菜单取消">
       <svg className="skill-star-icon" viewBox="0 0 24 24" aria-hidden="true">
         <path
           d="M12 4.2l2.2 5.2 5.6.5-4.25 3.75 1.25 5.45L12 16.2l-4.8 2.9 1.25-5.45-4.25-3.75 5.6-.5z"

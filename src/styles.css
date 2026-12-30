@@ -3306,7 +3306,7 @@ body,
   flex: 0 1 auto;
 }
 
-.skill-star-btn {
+.skill-star-mark {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -3316,10 +3316,9 @@ body,
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
   background: transparent;
   color: #e6b422;
-  cursor: pointer;
+  pointer-events: none;
   user-select: none;
   translate: 0 1.5px;
 }
@@ -3328,20 +3327,6 @@ body,
   display: block;
   width: 0.95rem;
   height: 0.95rem;
-}
-
-.skill-star-btn:hover:not([aria-disabled="true"]) {
-  background: color-mix(in srgb, #e6b422 16%, transparent);
-}
-
-.skill-star-btn[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.skill-star-btn:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--signal));
-  outline-offset: 1px;
 }
 
 .todo-chip.tone-signal {
