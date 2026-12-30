@@ -23,6 +23,7 @@
     "allow-register-agent",
     "allow-unregister-agent",
     "allow-remove-agent-slot",
+    "allow-set-agent-also-reads",
     "allow-remove-agent-dir-template",
     "allow-scan-skills",
     "allow-catalog-stamp",

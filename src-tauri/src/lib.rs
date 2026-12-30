@@ -51,6 +51,7 @@ use agenttools_core::{
     reconcile_webdav_on_open as core_reconcile_webdav_on_open,
     add_agent_dir_template as core_add_agent_dir_template,
     looks_like_dir_template, register_agent as core_register_agent,
+    set_agent_also_reads as core_set_agent_also_reads,
     register_mcp_client as core_register_mcp_client,
     remove_agent_dir_template as core_remove_agent_dir_template,
     remove_agent_slot as core_remove_agent_slot, resolve_unique_file_template,
@@ -488,6 +489,11 @@ fn unregister_agent(agent_id: String) -> Result<(), String> {
 #[tauri::command]
 fn remove_agent_slot(agent_id: String, slot_path: String) -> Result<(), String> {
     core_remove_agent_slot(&open_paths()?, &agent_id, &slot_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_agent_also_reads(agent_id: String, also_reads: Vec<String>) -> Result<(), String> {
+    core_set_agent_also_reads(&open_paths()?, &agent_id, &also_reads).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1427,6 +1433,7 @@ pub fn run() {
             register_agent,
             unregister_agent,
             remove_agent_slot,
+            set_agent_also_reads,
             remove_agent_dir_template,
             scan_skills,
             catalog_stamp,
