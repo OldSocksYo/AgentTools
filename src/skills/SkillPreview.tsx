@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { formatInvokeError } from "../formatError";
+import { parseSkillMarkdown } from "./parseSkillMarkdown";
 import type { SkillPreviewData } from "./types";
 
 type Props = {
@@ -18,48 +19,6 @@ type Props = {
   error: string | null;
   hideTitle?: string;
 };
-
-type ParsedSkillMd = {
-  title: string | null;
-  description: string | null;
-  meta: { key: string; value: string }[];
-  body: string;
-};
-
-function parseSkillMarkdown(raw: string): ParsedSkillMd {
-  const trimmed = raw.replace(/^\uFEFF/, "");
-  if (!trimmed.startsWith("---")) {
-    return { title: null, description: null, meta: [], body: trimmed.trim() };
-  }
-  const end = trimmed.indexOf("\n---", 3);
-  if (end < 0) {
-    return { title: null, description: null, meta: [], body: trimmed.trim() };
-  }
-  const front = trimmed.slice(3, end).trim();
-  const body = trimmed.slice(end + 4).replace(/^\r?\n/, "");
-  let title: string | null = null;
-  let description: string | null = null;
-  const meta: { key: string; value: string }[] = [];
-  for (const line of front.split(/\r?\n/)) {
-    const match = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
-    if (!match) {
-      continue;
-    }
-    const key = match[1];
-    const value = match[2].trim().replace(/^["']|["']$/g, "");
-    if (!value) {
-      continue;
-    }
-    if (key === "name" || key === "title") {
-      title = value;
-    } else if (key === "description") {
-      description = value;
-    } else {
-      meta.push({ key, value });
-    }
-  }
-  return { title, description, meta, body: body.trim() };
-}
 
 function MarkdownLink({
   href,

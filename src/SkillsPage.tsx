@@ -2545,6 +2545,7 @@ export default function SkillsPage({
       active={crossInbox ?? statusFilter}
       fillCount={fillCount}
       busy={busy}
+      mounted={active}
       onPick={(id) => openInbox(id as StatusFilter)}
       onFill={() => void fillThisMachine()}
       inboxOpen={crossInbox !== null}

@@ -8,6 +8,7 @@ type Props = {
   themePreference: ThemePreference;
   onThemePreference: (preference: ThemePreference) => void;
   syncStatus: string;
+  syncTone?: "ok" | "warn" | "miss" | "neutral";
   syncing?: boolean;
   canManualSync?: boolean;
   onSyncNow?: () => void;
@@ -49,6 +50,7 @@ export default function AppSettingsMenu({
   themePreference,
   onThemePreference,
   syncStatus,
+  syncTone = "neutral",
   syncing = false,
   canManualSync = false,
   onSyncNow,
@@ -57,15 +59,16 @@ export default function AppSettingsMenu({
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
 
   useLayoutEffect(() => {
-    if (!open || !rootRef.current) {
+    if (!open || !settingsBtnRef.current) {
       setPos(null);
       return;
     }
-    const rect = rootRef.current.getBoundingClientRect();
+    const rect = settingsBtnRef.current.getBoundingClientRect();
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - 260));
     const bottom = Math.max(8, window.innerHeight - rect.top + 6);
     setPos({ left, bottom });
@@ -101,8 +104,26 @@ export default function AppSettingsMenu({
   }
 
   return (
-    <div className="sidebar-settings" ref={rootRef}>
+    <div className="sidebar-footer" ref={rootRef}>
       <button
+        type="button"
+        className={`status-pill tone-${syncTone}${syncing ? " syncing" : ""} sidebar-sync-pill`}
+        title={syncing ? "正在同步" : "同步状态 · 打开同步设置"}
+        aria-label={syncing ? `同步中：${syncStatus}` : `同步状态：${syncStatus}，打开同步设置`}
+        onClick={() => {
+          close();
+          onOpenSettings("sync");
+        }}
+      >
+        {syncing ? (
+          <span className="status-pill-spinner" aria-hidden />
+        ) : (
+          <span className="status-dot" aria-hidden />
+        )}
+        <span className="sidebar-sync-label">{syncing ? "同步中" : syncStatus}</span>
+      </button>
+      <button
+        ref={settingsBtnRef}
         type="button"
         className={open ? "sidebar-settings-btn current" : "sidebar-settings-btn"}
         aria-label="设置"
@@ -113,7 +134,6 @@ export default function AppSettingsMenu({
         onClick={() => setOpen((value) => !value)}
       >
         <SettingsGlyph />
-        <span className="sidebar-settings-label">设置</span>
       </button>
       {open && pos
         ? createPortal(
@@ -176,20 +196,6 @@ export default function AppSettingsMenu({
                 );
               })}
               <div className="sidebar-settings-sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="sidebar-settings-item"
-                onClick={() => {
-                  close();
-                  onOpenSettings("sync");
-                }}
-              >
-                <span>同步</span>
-                <span className="sidebar-settings-detail">
-                  {syncing ? "同步中" : syncStatus}
-                </span>
-              </button>
               {canManualSync && onSyncNow ? (
                 <button
                   type="button"
@@ -204,7 +210,6 @@ export default function AppSettingsMenu({
                   <span>立即同步</span>
                 </button>
               ) : null}
-              <div className="sidebar-settings-sep" role="separator" />
               <button
                 type="button"
                 role="menuitem"

@@ -1081,6 +1081,8 @@ export default function McpPage({
       active={crossInbox ?? statusFilter}
       fillCount={mcpFillCount}
       busy={busy}
+      mounted={active}
+      fillLabel={`补齐这台电脑 ${mcpFillCount}`}
       onPick={(id) => setCrossInbox(id as McpStatusFilter)}
       onFill={() => {
         const targets: { serverName: string; clientId: string; label: string }[] = [];

@@ -158,6 +158,7 @@ export default function App() {
       themePreference={themePreference}
       onThemePreference={setTheme}
       syncStatus={syncStatus}
+      syncTone={syncStatusTone(syncStatus)}
       syncing={syncing}
       canManualSync={manualSyncVisible(syncMode, webdavUrl, gitRemoteUrl)}
       onSyncNow={() => void syncNow()}
@@ -484,7 +485,6 @@ export default function App() {
   }
 
   const brand = opened?.windowTitle ?? "AgentTools";
-  const syncTone = syncStatusTone(syncStatus);
 
   return (
     <div className="app">
@@ -532,29 +532,8 @@ export default function App() {
             onChange={(event) => void runGlobalSearch(event.target.value)}
           />
         </label>
-        <div className="topbar-sync">
-          <button
-            type="button"
-            className={`status-pill tone-${syncTone}${syncing ? " syncing" : ""}`}
-            title={syncing ? "正在同步" : "同步状态 · 打开同步设置"}
-            aria-label={syncing ? `同步中：${syncStatus}` : `同步状态：${syncStatus}，打开同步设置`}
-            onClick={() => {
-              if (showSyncSettings) {
-                void noteStamp();
-                setShowSyncSettings(false);
-              } else {
-                closeGlobalSearch();
-                openSettings("sync");
-              }
-            }}
-          >
-            {syncing ? (
-              <span className="status-pill-spinner" aria-hidden />
-            ) : (
-              <span className="status-dot" aria-hidden />
-            )}
-            {syncing ? "同步中" : syncStatus}
-          </button>
+        <div className="topbar-trailing">
+          <div id="topbar-inbox-slot" className="topbar-inbox-slot" />
         </div>
       </header>
 
