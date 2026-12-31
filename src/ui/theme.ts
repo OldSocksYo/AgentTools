@@ -9,15 +9,52 @@ export type ThemePreference =
   | "aurora"
   | "noir";
 
-export const THEME_OPTIONS: { value: ThemePreference; label: string; group: "base" | "look" }[] =
-  [
-    { value: "light", label: "浅色", group: "base" },
-    { value: "dark", label: "深色", group: "base" },
-    { value: "system", label: "跟随系统", group: "base" },
-    { value: "glass", label: "磨砂玻璃", group: "look" },
-    { value: "aurora", label: "极光渐变", group: "look" },
-    { value: "noir", label: "墨夜", group: "look" },
-  ];
+/** Mutually exclusive themes — not mixable “base + atmosphere”. */
+export const THEME_OPTIONS: {
+  value: ThemePreference;
+  label: string;
+  /** Short polarity hint shown under the label. */
+  hint: string;
+  /** Mini preview fills for settings / menu swatches (CSS colors). */
+  swatch: { a: string; b: string };
+}[] = [
+  {
+    value: "light",
+    label: "浅色",
+    hint: "平面浅色",
+    swatch: { a: "#f4f6f7", b: "#2f6f8f" },
+  },
+  {
+    value: "dark",
+    label: "深色",
+    hint: "平面深色",
+    swatch: { a: "#151b20", b: "#6aa8c4" },
+  },
+  {
+    value: "system",
+    label: "跟随系统",
+    hint: "随系统浅/深",
+    swatch: { a: "#eceff1", b: "#1e2226" },
+  },
+  {
+    value: "glass",
+    label: "磨砂玻璃",
+    hint: "浅色氛围",
+    swatch: { a: "#e8e8e8", b: "#2f6f8f" },
+  },
+  {
+    value: "aurora",
+    label: "极光渐变",
+    hint: "浅色氛围",
+    swatch: { a: "#d5dce4", b: "#3a6f88" },
+  },
+  {
+    value: "noir",
+    label: "墨夜",
+    hint: "深色氛围",
+    swatch: { a: "#12151a", b: "#7ebfd8" },
+  },
+];
 
 const STORAGE_KEY = "agenttools.theme";
 const KNOWN = new Set<ThemePreference>(THEME_OPTIONS.map((item) => item.value));

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { pickDirectory } from "./pickPath";
 import AgentRegister from "./skills/AgentRegister";
@@ -42,8 +49,17 @@ type Props = {
   themePreference: ThemePreference;
   onThemePreference: (preference: ThemePreference) => void;
   onClose: () => void;
-  initialTab?: "machine" | "sync" | "agent";
+  initialTab?: "machine" | "appearance" | "sync" | "agent";
 };
+
+type SettingsTabId = "machine" | "appearance" | "sync" | "agent";
+
+const SETTINGS_NAV: { id: SettingsTabId; label: string }[] = [
+  { id: "machine", label: "本机" },
+  { id: "appearance", label: "外观" },
+  { id: "sync", label: "同步" },
+  { id: "agent", label: "Agent" },
+];
 
 /** Turn a keydown into a stable accelerator string (e.g. Ctrl+Shift+P). */
 function acceleratorFromKeydown(event: KeyboardEvent<HTMLElement>): string | null {
@@ -169,7 +185,7 @@ export default function SyncSettings({
   const [recording, setRecording] = useState(false);
   const [hotkeySaving, setHotkeySaving] = useState(false);
   const [skillPage, setSkillPage] = useState<SkillPage | null>(null);
-  const [tab, setTab] = useState<"machine" | "sync" | "agent">(initialTab);
+  const [tab, setTab] = useState<SettingsTabId>(initialTab);
   const [machineDraft, setMachineDraft] = useState(machineName);
   const [machineSaving, setMachineSaving] = useState(false);
   const recordRef = useRef<HTMLButtonElement>(null);
@@ -389,271 +405,315 @@ export default function SyncSettings({
     void saveRecordedHotkey(combo);
   }
 
+  const navTitle = SETTINGS_NAV.find((item) => item.id === tab)?.label ?? "设置";
+
   return (
-    <section className="sync-settings" aria-label="设置">
-      <div className="sync-settings-head">
-        <div>
-          <h2 className="sync-settings-title">设置</h2>
-        </div>
-        <button type="button" className="btn secondary" onClick={onClose}>
-          返回工作台
-        </button>
-      </div>
-      {loading ? (
-        <p className="empty">读取中…</p>
-      ) : (
-        <div className="settings-stack">
-          <nav className="settings-tabs" aria-label="设置分页">
-            {(
-              [
-                ["machine", "本机"],
-                ["sync", "同步"],
-                ["agent", "Agent"],
-              ] as const
-            ).map(([id, label]) => (
+    <section className="settings-shell" aria-label="设置">
+      <aside className="settings-rail">
+        <h2 className="settings-rail-title">设置</h2>
+        {loading ? (
+          <p className="empty side-empty">读取中…</p>
+        ) : (
+          <nav className="settings-rail-nav" aria-label="设置分类">
+            {SETTINGS_NAV.map((item) => (
               <button
-                key={id}
+                key={item.id}
                 type="button"
-                className={tab === id ? "page-tab current" : "page-tab"}
-                aria-current={tab === id ? "page" : undefined}
-                onClick={() => setTab(id)}
+                className={tab === item.id ? "settings-rail-item selected" : "settings-rail-item"}
+                aria-current={tab === item.id ? "page" : undefined}
+                onClick={() => setTab(item.id)}
               >
-                {label}
+                {item.label}
               </button>
             ))}
           </nav>
-          {tab === "machine" ? (
-          <section className="settings-card">
-            <h3 className="settings-section-title">本机</h3>
-            <div className="settings-row">
-              <div className="settings-row-label">外观</div>
-              <div className="settings-row-control">
-                <select
-                  className="status-select"
-                  value={themePreference}
-                  aria-label="外观"
-                  onChange={(event) =>
-                    onThemePreference(event.target.value as ThemePreference)
-                  }
-                >
-                  {THEME_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <form className="settings-row" onSubmit={(event) => void saveMachineName(event)}>
-              <div className="settings-row-label">机器名</div>
-              <div className="settings-row-control library-path-actions">
-                <input
-                  value={machineDraft}
-                  onChange={(event) => setMachineDraft(event.target.value)}
-                  aria-label="机器名"
-                />
-                <button type="submit" className="btn primary" disabled={machineSaving}>
-                  {machineSaving ? "保存中…" : "保存机器名"}
-                </button>
-              </div>
-            </form>
-            <div className="settings-row settings-row-path">
-              <div className="settings-row-label">库路径</div>
-              <div className="settings-row-control library-path-actions">
-                <div className="settings-path" title={libraryPath}>
-                  {libraryPath || "—"}
-                </div>
-                <button
-                  type="button"
-                  className="btn secondary"
-                  disabled={pathSaving}
-                  onClick={() =>
-                    void pickDirectory("选择库文件夹").then((path) => {
-                      if (path) {
-                        void changeLibrary(path);
-                      }
-                    })
-                  }
-                >
-                  选择文件夹
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={
-                    pathSaving ||
-                    !portableLibraryPath ||
-                    pathsEqual(portableLibraryPath, libraryPath)
-                  }
-                  onClick={() => void changeLibrary(portableLibraryPath)}
-                >
-                  恢复为程序旁边的 data
-                </button>
-              </div>
-            </div>
-          </section>
-          ) : null}
-
-          {tab === "sync" ? (
-          <section className="settings-card">
-            <h3 className="settings-section-title">同步</h3>
-            <fieldset className="sync-mode-list" disabled={saving || webdavSaving || gitRemoteSaving}>
-              <legend className="visually-hidden">同步方式</legend>
-              {OPTIONS.map((option) => {
-                const selected = mode === option.mode;
-                return (
-                  <div key={option.mode} className="sync-mode-option">
-                    <label className={selected ? "sync-mode-label selected" : "sync-mode-label"}>
-                      <input
-                        type="radio"
-                        name="sync-mode"
-                        value={option.mode}
-                        checked={selected}
-                        onChange={() => void selectMode(option.mode)}
-                      />
-                      <span>{option.title}</span>
-                    </label>
-                    {selected ? (
-                      <p className="sync-mode-description">{option.description}</p>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </fieldset>
-            {mode === "git" ? (
-              <form className="webdav-settings" onSubmit={(e) => void saveGitRemote(e)}>
-                <label className="webdav-field">
-                  <span>远端 URL（origin）</span>
-                  <input
-                    type="url"
-                    value={gitRemoteDraft}
-                    onChange={(e) => setGitRemoteDraft(e.target.value)}
-                    placeholder="https://… 或 git@…"
-                    autoComplete="off"
-                  />
-                </label>
-                <button type="submit" className="webdav-save" disabled={gitRemoteSaving}>
-                  {gitRemoteSaving ? "保存中…" : "保存远端"}
-                </button>
-              </form>
-            ) : null}
-            {mode === "webdav" ? (
-              <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
-                <p className="webdav-warning">
-                  库目录不要放在网盘客户端同步文件夹里。
-                </p>
-                <label className="webdav-field">
-                  <span>地址</span>
-                  <input
-                    type="url"
-                    value={webdavUrl}
-                    onChange={(e) => setWebdavUrl(e.target.value)}
-                    placeholder="https://dav.jianguoyun.com/dav/"
-                    autoComplete="off"
-                    required
-                  />
-                </label>
-                <label className="webdav-field">
-                  <span>账号</span>
-                  <input
-                    type="text"
-                    value={webdavUsername}
-                    onChange={(e) => setWebdavUsername(e.target.value)}
-                    autoComplete="username"
-                    required
-                  />
-                </label>
-                <label className="webdav-field">
-                  <span>密码</span>
-                  <input
-                    type="password"
-                    value={webdavPassword}
-                    onChange={(e) => setWebdavPassword(e.target.value)}
-                    placeholder="留空则不修改已保存的密码"
-                    autoComplete="new-password"
-                  />
-                </label>
-                <fieldset className="webdav-tier">
-                  <legend>档位</legend>
-                  <label>
-                    <input
-                      type="radio"
-                      name="webdav-tier"
-                      checked={webdavTier === "free"}
-                      onChange={() => setWebdavTier("free")}
-                    />
-                    免费（600 次 / 30 分钟）
-                  </label>
-                  <label>
-                    <input
-                      type="radio"
-                      name="webdav-tier"
-                      checked={webdavTier === "paid"}
-                      onChange={() => setWebdavTier("paid")}
-                    />
-                    付费（1500 次 / 30 分钟）
-                  </label>
-                </fieldset>
-                <button type="submit" className="webdav-save" disabled={webdavSaving}>
-                  {webdavSaving ? "保存中…" : "保存 WebDAV 设置"}
-                </button>
-              </form>
-            ) : null}
-          </section>
-          ) : null}
-
-          {tab === "machine" ? (
-          <section className="settings-card">
-            <h3 className="settings-section-title">全局快捷键</h3>
-            <div className="settings-row">
-              <div>
-                <div className="settings-row-label">当前快捷键</div>
-                <p className="hotkey-current" aria-live="polite">
-                  {hotkey || "未设置"}
-                </p>
-              </div>
-              <div className="settings-row-control">
-                <button
-                  ref={recordRef}
-                  type="button"
-                  className={recording ? "hotkey-record-button recording" : "hotkey-record-button"}
-                  disabled={hotkeySaving}
-                  onClick={() => {
-                    setRecording(true);
-                    recordRef.current?.focus();
-                  }}
-                  onKeyDown={onHotkeyKeyDown}
-                >
-                  {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={hotkeySaving || !hotkey}
-                  onClick={() => void clearHotkey()}
-                >
-                  清除快捷键
-                </button>
-              </div>
-            </div>
-          </section>
-          ) : null}
-
-          {tab === "agent" ? (
-          <section className="settings-card">
-            <h3 className="settings-section-title">已登记 Agent</h3>
-            <AgentRegister
-              page={skillPage}
-              onRegistered={(result) => {
-                setSkillPage(result);
-                onListsChanged();
-              }}
-              onError={onError}
-            />
-          </section>
-          ) : null}
+        )}
+      </aside>
+      <div className="settings-main">
+        <div className="settings-main-head">
+          <h3 className="settings-main-title">{navTitle}</h3>
+          <button type="button" className="btn secondary" onClick={onClose}>
+            返回工作台
+          </button>
         </div>
-      )}
+        <div className="settings-main-body">
+        {loading ? (
+          <p className="empty">读取中…</p>
+        ) : (
+            <div className="settings-stack">
+              {tab === "machine" ? (
+                <>
+                  <section className="settings-card">
+                    <h4 className="settings-section-title">本机信息</h4>
+                    <form
+                      className="settings-row"
+                      onSubmit={(event) => void saveMachineName(event)}
+                    >
+                      <div className="settings-row-label">机器名</div>
+                      <div className="settings-row-control library-path-actions">
+                        <input
+                          value={machineDraft}
+                          onChange={(event) => setMachineDraft(event.target.value)}
+                          aria-label="机器名"
+                        />
+                        <button type="submit" className="btn primary" disabled={machineSaving}>
+                          {machineSaving ? "保存中…" : "保存机器名"}
+                        </button>
+                      </div>
+                    </form>
+                    <div className="settings-row settings-row-path">
+                      <div className="settings-row-label">库路径</div>
+                      <div className="settings-row-control library-path-actions">
+                        <div className="settings-path" title={libraryPath}>
+                          {libraryPath || "—"}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          disabled={pathSaving}
+                          onClick={() =>
+                            void pickDirectory("选择库文件夹").then((path) => {
+                              if (path) {
+                                void changeLibrary(path);
+                              }
+                            })
+                          }
+                        >
+                          选择文件夹
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={
+                            pathSaving ||
+                            !portableLibraryPath ||
+                            pathsEqual(portableLibraryPath, libraryPath)
+                          }
+                          onClick={() => void changeLibrary(portableLibraryPath)}
+                        >
+                          恢复为程序旁边的 data
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                  <section className="settings-card">
+                    <h4 className="settings-section-title">全局快捷键</h4>
+                    <div className="settings-row">
+                      <div>
+                        <div className="settings-row-label">当前快捷键</div>
+                        <p className="hotkey-current" aria-live="polite">
+                          {hotkey || "未设置"}
+                        </p>
+                      </div>
+                      <div className="settings-row-control">
+                        <button
+                          ref={recordRef}
+                          type="button"
+                          className={
+                            recording ? "hotkey-record-button recording" : "hotkey-record-button"
+                          }
+                          disabled={hotkeySaving}
+                          onClick={() => {
+                            setRecording(true);
+                            recordRef.current?.focus();
+                          }}
+                          onKeyDown={onHotkeyKeyDown}
+                        >
+                          {hotkeySaving ? "保存中…" : recording ? "按下组合键…" : "录制快捷键"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={hotkeySaving || !hotkey}
+                          onClick={() => void clearHotkey()}
+                        >
+                          清除快捷键
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </>
+              ) : null}
+
+              {tab === "appearance" ? (
+                <section className="settings-card">
+                  <h4 className="settings-section-title">主题</h4>
+                  <p className="sync-settings-lead">
+                    一次只选一套主题；氛围款会整页切换，不能和浅色/深色叠加。
+                  </p>
+                  <div className="theme-list" role="radiogroup" aria-label="主题">
+                    {THEME_OPTIONS.map((option) => {
+                      const selected = themePreference === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={
+                            selected ? "theme-list-item selected" : "theme-list-item"
+                          }
+                          onClick={() => onThemePreference(option.value)}
+                        >
+                          <span
+                            className="theme-swatch"
+                            style={
+                              {
+                                "--swatch-a": option.swatch.a,
+                                "--swatch-b": option.swatch.b,
+                              } as CSSProperties
+                            }
+                            aria-hidden
+                          />
+                          <span className="theme-picker-copy">
+                            <span className="theme-picker-label">{option.label}</span>
+                            <span className="theme-picker-hint">{option.hint}</span>
+                          </span>
+                          {selected ? (
+                            <span className="theme-list-check" aria-hidden>
+                              ✓
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
+
+              {tab === "sync" ? (
+                <section className="settings-card">
+                  <h4 className="settings-section-title">同步方式</h4>
+                  <fieldset
+                    className="sync-mode-list"
+                    disabled={saving || webdavSaving || gitRemoteSaving}
+                  >
+                    <legend className="visually-hidden">同步方式</legend>
+                    {OPTIONS.map((option) => {
+                      const selected = mode === option.mode;
+                      return (
+                        <div key={option.mode} className="sync-mode-option">
+                          <label
+                            className={
+                              selected ? "sync-mode-label selected" : "sync-mode-label"
+                            }
+                          >
+                            <input
+                              type="radio"
+                              name="sync-mode"
+                              value={option.mode}
+                              checked={selected}
+                              onChange={() => void selectMode(option.mode)}
+                            />
+                            <span className="sync-mode-copy">
+                              <span className="sync-mode-title">{option.title}</span>
+                              <span className="sync-mode-description">
+                                {option.description}
+                              </span>
+                            </span>
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </fieldset>
+                  {mode === "git" ? (
+                    <form className="webdav-settings" onSubmit={(e) => void saveGitRemote(e)}>
+                      <label className="webdav-field">
+                        <span>远端 URL（origin）</span>
+                        <input
+                          type="url"
+                          value={gitRemoteDraft}
+                          onChange={(e) => setGitRemoteDraft(e.target.value)}
+                          placeholder="https://… 或 git@…"
+                          autoComplete="off"
+                        />
+                      </label>
+                      <button type="submit" className="webdav-save" disabled={gitRemoteSaving}>
+                        {gitRemoteSaving ? "保存中…" : "保存远端"}
+                      </button>
+                    </form>
+                  ) : null}
+                  {mode === "webdav" ? (
+                    <form className="webdav-settings" onSubmit={(e) => void saveWebdav(e)}>
+                      <p className="webdav-warning">
+                        库目录不要放在网盘客户端同步文件夹里。
+                      </p>
+                      <label className="webdav-field">
+                        <span>地址</span>
+                        <input
+                          type="url"
+                          value={webdavUrl}
+                          onChange={(e) => setWebdavUrl(e.target.value)}
+                          placeholder="https://dav.jianguoyun.com/dav/"
+                          autoComplete="off"
+                          required
+                        />
+                      </label>
+                      <label className="webdav-field">
+                        <span>账号</span>
+                        <input
+                          type="text"
+                          value={webdavUsername}
+                          onChange={(e) => setWebdavUsername(e.target.value)}
+                          autoComplete="username"
+                          required
+                        />
+                      </label>
+                      <label className="webdav-field">
+                        <span>密码</span>
+                        <input
+                          type="password"
+                          value={webdavPassword}
+                          onChange={(e) => setWebdavPassword(e.target.value)}
+                          placeholder="留空则不修改已保存的密码"
+                          autoComplete="new-password"
+                        />
+                      </label>
+                      <fieldset className="webdav-tier">
+                        <legend>档位</legend>
+                        <label>
+                          <input
+                            type="radio"
+                            name="webdav-tier"
+                            checked={webdavTier === "free"}
+                            onChange={() => setWebdavTier("free")}
+                          />
+                          免费（600 次 / 30 分钟）
+                        </label>
+                        <label>
+                          <input
+                            type="radio"
+                            name="webdav-tier"
+                            checked={webdavTier === "paid"}
+                            onChange={() => setWebdavTier("paid")}
+                          />
+                          付费（1500 次 / 30 分钟）
+                        </label>
+                      </fieldset>
+                      <button type="submit" className="webdav-save" disabled={webdavSaving}>
+                        {webdavSaving ? "保存中…" : "保存 WebDAV 设置"}
+                      </button>
+                    </form>
+                  ) : null}
+                </section>
+              ) : null}
+
+              {tab === "agent" ? (
+                <section className="settings-card settings-card-flush">
+                  <AgentRegister
+                    page={skillPage}
+                    onRegistered={(result) => {
+                      setSkillPage(result);
+                      onListsChanged();
+                    }}
+                    onError={onError}
+                  />
+                </section>
+              ) : null}
+            </div>
+        )}
+        </div>
+      </div>
     </section>
   );
 }

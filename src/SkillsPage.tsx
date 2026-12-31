@@ -139,7 +139,7 @@ export default function SkillsPage({
   machineName?: string;
   active?: boolean;
   libraryPath?: string;
-  onOpenSettings?: (tab?: "machine" | "sync" | "agent") => void;
+  onOpenSettings?: (tab?: "machine" | "appearance" | "sync" | "agent") => void;
   settingsMenu?: ReactNode;
   onInboxCount?: (count: number) => void;
   focusHit?: {

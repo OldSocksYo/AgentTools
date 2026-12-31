@@ -139,7 +139,7 @@ export default function SkillSidebar({
           {onAddAgent ? (
             <button
               type="button"
-              className="btn secondary compact side-add"
+              className="btn ghost compact side-add"
               disabled={busy}
               onClick={onAddAgent}
             >

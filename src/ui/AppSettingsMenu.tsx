@@ -1,8 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 import { THEME_OPTIONS, type ThemePreference } from "./theme";
 
-export type SettingsTab = "machine" | "sync" | "agent";
+export type SettingsTab = "machine" | "appearance" | "sync" | "agent";
 
 type Props = {
   themePreference: ThemePreference;
@@ -15,8 +22,7 @@ type Props = {
   onOpenSettings: (tab?: SettingsTab) => void;
 };
 
-const BASE_THEMES = THEME_OPTIONS.filter((item) => item.group === "base");
-const LOOK_THEMES = THEME_OPTIONS.filter((item) => item.group === "look");
+type MenuView = "root" | "theme";
 
 function SettingsGlyph() {
   return (
@@ -46,6 +52,34 @@ function CheckGlyph() {
   );
 }
 
+function ChevronGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M6 3.5 10.5 8 6 12.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function BackGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M10 3.5 5.5 8 10 12.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export default function AppSettingsMenu({
   themePreference,
   onThemePreference,
@@ -57,11 +91,15 @@ export default function AppSettingsMenu({
   onOpenSettings,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<MenuView>("root");
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
+
+  const currentTheme =
+    THEME_OPTIONS.find((item) => item.value === themePreference) ?? THEME_OPTIONS[0];
 
   useLayoutEffect(() => {
     if (!open || !settingsBtnRef.current) {
@@ -69,13 +107,18 @@ export default function AppSettingsMenu({
       return;
     }
     const rect = settingsBtnRef.current.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 260));
+    const menuWidth = menuRef.current?.offsetWidth ?? 180;
+    // Anchor at icon center; CSS translateX(-50%) keeps the menu centered on the gear.
+    let left = rect.left + rect.width / 2;
+    const half = menuWidth / 2;
+    left = Math.max(8 + half, Math.min(left, window.innerWidth - 8 - half));
     const bottom = Math.max(8, window.innerHeight - rect.top + 6);
     setPos({ left, bottom });
-  }, [open]);
+  }, [open, view]);
 
   useEffect(() => {
     if (!open) {
+      setView("root");
       return;
     }
     function onPointerDown(event: PointerEvent) {
@@ -88,6 +131,10 @@ export default function AppSettingsMenu({
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (view === "theme") {
+          setView("root");
+          return;
+        }
         setOpen(false);
       }
     }
@@ -97,10 +144,11 @@ export default function AppSettingsMenu({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, view]);
 
   function close() {
     setOpen(false);
+    setView("root");
   }
 
   return (
@@ -131,96 +179,133 @@ export default function AppSettingsMenu({
         aria-expanded={open}
         aria-controls={menuId}
         title="设置"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() =>
+          setOpen((value) => {
+            if (value) {
+              setView("root");
+            }
+            return !value;
+          })
+        }
       >
         <SettingsGlyph />
       </button>
-      {open && pos
+      {open
         ? createPortal(
             <div
               ref={menuRef}
               className="sidebar-settings-menu"
               role="menu"
               id={menuId}
-              style={{ left: pos.left, bottom: pos.bottom }}
+              style={{
+                left: pos?.left ?? 0,
+                bottom: pos?.bottom ?? 8,
+                transform: "translateX(-50%)",
+                visibility: pos ? "visible" : "hidden",
+              }}
               onPointerDown={(event) => event.stopPropagation()}
             >
-              <p className="sidebar-settings-group" role="presentation">
-                外观
-              </p>
-              {BASE_THEMES.map((option) => {
-                const selected = themePreference === option.value;
-                return (
+              <div className="sidebar-settings-menu-body">
+              {view === "root" ? (
+                <>
                   <button
-                    key={option.value}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    className={
-                      selected
-                        ? "sidebar-settings-item selected"
-                        : "sidebar-settings-item"
-                    }
+                    role="menuitem"
+                    className="sidebar-settings-item"
+                    onClick={() => setView("theme")}
+                  >
+                    <span className="sidebar-settings-item-label">主题</span>
+                    <span className="sidebar-settings-detail">{currentTheme.label}</span>
+                    <span className="sidebar-settings-chevron" aria-hidden>
+                      <ChevronGlyph />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sidebar-settings-item"
                     onClick={() => {
-                      onThemePreference(option.value);
+                      close();
+                      onOpenSettings("machine");
                     }}
                   >
-                    <span>{option.label}</span>
-                    {selected ? <CheckGlyph /> : null}
+                    <span className="sidebar-settings-item-label">更多设置</span>
+                    <span className="sidebar-settings-chevron" aria-hidden>
+                      <ChevronGlyph />
+                    </span>
                   </button>
-                );
-              })}
-              <p className="sidebar-settings-group" role="presentation">
-                氛围
-              </p>
-              {LOOK_THEMES.map((option) => {
-                const selected = themePreference === option.value;
-                return (
+                  {canManualSync && onSyncNow ? (
+                    <>
+                      <div className="sidebar-settings-sep" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="sidebar-settings-item"
+                        disabled={syncing}
+                        onClick={() => {
+                          close();
+                          onSyncNow();
+                        }}
+                      >
+                        <span className="sidebar-settings-item-label">立即同步</span>
+                      </button>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>
                   <button
-                    key={option.value}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    className={
-                      selected
-                        ? "sidebar-settings-item selected"
-                        : "sidebar-settings-item"
-                    }
-                    onClick={() => {
-                      onThemePreference(option.value);
-                    }}
+                    role="menuitem"
+                    className="sidebar-settings-item sidebar-settings-back"
+                    onClick={() => setView("root")}
                   >
-                    <span>{option.label}</span>
-                    {selected ? <CheckGlyph /> : null}
+                    <span className="sidebar-settings-chevron" aria-hidden>
+                      <BackGlyph />
+                    </span>
+                    <span className="sidebar-settings-item-label">主题</span>
                   </button>
-                );
-              })}
-              <div className="sidebar-settings-sep" role="separator" />
-              {canManualSync && onSyncNow ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="sidebar-settings-item"
-                  disabled={syncing}
-                  onClick={() => {
-                    close();
-                    onSyncNow();
-                  }}
-                >
-                  <span>立即同步</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                role="menuitem"
-                className="sidebar-settings-item"
-                onClick={() => {
-                  close();
-                  onOpenSettings("machine");
-                }}
-              >
-                <span>全部设置…</span>
-              </button>
+                  <div className="sidebar-settings-sep" role="separator" />
+                  {THEME_OPTIONS.map((option) => {
+                    const selected = themePreference === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        className={
+                          selected
+                            ? "sidebar-settings-item selected"
+                            : "sidebar-settings-item"
+                        }
+                        onClick={() => {
+                          onThemePreference(option.value);
+                        }}
+                      >
+                        <span
+                          className="theme-swatch"
+                          style={
+                            {
+                              "--swatch-a": option.swatch.a,
+                              "--swatch-b": option.swatch.b,
+                            } as CSSProperties
+                          }
+                          aria-hidden
+                        />
+                        <span className="sidebar-settings-item-copy">
+                          <span className="sidebar-settings-item-label">
+                            {option.label}
+                          </span>
+                          <span className="sidebar-settings-item-hint">{option.hint}</span>
+                        </span>
+                        {selected ? <CheckGlyph /> : null}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              </div>
             </div>,
             document.body,
           )
