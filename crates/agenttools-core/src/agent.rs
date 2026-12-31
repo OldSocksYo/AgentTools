@@ -499,12 +499,6 @@ pub(crate) fn reconcile_machine_profile(paths: &OpenPaths, home: &Path) -> Resul
             dirty = true;
         }
     }
-    for client in &mut profile.mcp_clients {
-        if client.id == "cursor" && client.display_name != "Grok Build" {
-            client.display_name = "Grok Build".into();
-            dirty = true;
-        }
-    }
 
     if let Some(codex) = profile.agents.iter_mut().find(|a| a.id == "codex") {
         let mut next = Vec::new();
@@ -2596,7 +2590,6 @@ mod tests {
             },
         )
         .unwrap();
-        let mcp_path = home.path().join(".cursor/mcp.json");
         let mut saved = load_profile(config.path()).unwrap();
         saved
             .agents
@@ -2611,13 +2604,6 @@ mod tests {
             .unwrap()
             .slots[0]
             .writable = true;
-        saved.mcp_clients.push(crate::profile::RegisteredMcpClient {
-            id: "cursor".into(),
-            display_name: "Cursor".into(),
-            config_path: mcp_path.to_string_lossy().into_owned(),
-            format: "json".into(),
-            writable: true,
-        });
         crate::open::save_profile(config.path(), &saved).unwrap();
 
         let page = scan_skills(&paths, home.path(), "").unwrap();
@@ -2637,13 +2623,6 @@ mod tests {
         assert!(page.agents.iter().any(|a| a.id == "general"));
         assert!(home.path().join(".agents/skills").is_dir());
         assert!(!home.path().join(".agents/skills/old").exists());
-        let profile = load_profile(config.path()).unwrap();
-        assert_eq!(profile.mcp_clients[0].display_name, "Grok Build");
-        assert_eq!(profile.mcp_clients[0].id, "cursor");
-        assert!(profile.mcp_clients[0]
-            .config_path
-            .replace('\\', "/")
-            .ends_with("/.cursor/mcp.json"));
 
         remove_agent_slot(&paths, "codex", &codex.slots[0].path).unwrap();
         let again = scan_skills(&paths, home.path(), "").unwrap();

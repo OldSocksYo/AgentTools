@@ -47,9 +47,6 @@ pub struct MachineProfile {
     /// Agents registered on this machine. Slot paths stay here, never in the library.
     #[serde(default)]
     pub agents: Vec<RegisteredAgent>,
-    /// MCP clients registered on this machine. Config paths stay here, never in the library.
-    #[serde(default)]
-    pub mcp_clients: Vec<RegisteredMcpClient>,
     /// Sync mode for this machine. Missing key means 不同步.
     #[serde(default)]
     pub sync_mode: SyncMode,
@@ -84,9 +81,6 @@ pub struct MachineProfile {
     /// Local-only skills that must not count as 未入库. Not synced.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_skills: Vec<IgnoredSkill>,
-    /// Local-only MCP servers that must not count as 未入库. Not synced.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ignored_mcp: Vec<IgnoredMcp>,
     /// Unknown TOML keys preserved across load/save so newer fields survive older builds.
     #[serde(default, flatten)]
     pub extra: BTreeMap<String, toml::Value>,
@@ -109,13 +103,6 @@ pub struct IgnoredSkill {
     pub name: String,
 }
 
-/// One MCP server this machine should not offer to import. Keyed by client id + server name.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct IgnoredMcp {
-    pub client_id: String,
-    pub name: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RegisteredAgent {
     pub id: String,
@@ -135,20 +122,3 @@ pub struct RegisteredSlot {
     pub writable: bool,
 }
 
-/// One MCP client config file on this machine. Path stays in the machine profile.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RegisteredMcpClient {
-    pub id: String,
-    pub display_name: String,
-    /// Absolute path to the client MCP config file (e.g. mcp.json).
-    pub config_path: String,
-    /// `json` (Grok Build/Claude/Qoder `mcpServers`) or `toml` (Codex `[mcp_servers.*]`).
-    #[serde(default = "default_mcp_format")]
-    pub format: String,
-    /// true = 可管理, false = 只读.
-    pub writable: bool,
-}
-
-fn default_mcp_format() -> String {
-    "json".to_string()
-}

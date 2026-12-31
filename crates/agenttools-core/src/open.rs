@@ -72,8 +72,6 @@ pub enum OpenError {
     ProfileWrite(String),
     #[error("skill error: {0}")]
     Skill(String),
-    #[error("mcp error: {0}")]
-    Mcp(String),
     #[error("sync network error: {0}")]
     SyncNetwork(String),
     #[error("git sync error: {0}")]
@@ -119,21 +117,11 @@ pub(crate) fn prepare(paths: &OpenPaths) -> Result<Prepared, OpenError> {
         write_profile(&profile_path, &profile)?;
     }
 
-    scrub_retired_artifacts(Path::new(&profile.library_path), &paths.config_dir);
-
     Ok(Prepared {
         machine_name: profile.machine_name,
         library_path: profile.library_path,
         sync_mode: profile.sync_mode,
     })
-}
-
-/// Drop retired prompts/rules artifacts from library and local profile.
-fn scrub_retired_artifacts(library: &Path, config_dir: &Path) {
-    let _ = fs::remove_dir_all(library.join("prompts"));
-    let _ = fs::remove_dir_all(library.join("rules"));
-    let _ = fs::remove_file(library.join("prompt-counts.toml"));
-    let _ = fs::remove_file(config_dir.join("search-index.sqlite"));
 }
 
 /// Rename this machine in the local profile. Expected-install machine lists are not rewritten.
@@ -218,10 +206,10 @@ fn library_skill_count(library: &Path) -> Result<u32, OpenError> {
     Ok(crate::skill::list_library_skill_names(library)?.len() as u32)
 }
 
-/// Cheap fingerprint of what the Skill and MCP lists are built from.
+/// Cheap fingerprint of what the Skill lists are built from.
 ///
-/// Changes when a library skill appears or disappears, an Agent or MCP client is
-/// registered, or a slot / client config changes. It does not hash skill bodies.
+/// Changes when a library skill appears or disappears, an Agent is registered,
+/// or a slot changes. It does not hash skill bodies.
 pub fn catalog_stamp(paths: &OpenPaths) -> Result<String, OpenError> {
     let profile = load_profile(&paths.config_dir)?;
     let library = if profile.library_path.trim().is_empty() {
@@ -236,7 +224,6 @@ pub fn catalog_stamp(paths: &OpenPaths) -> Result<String, OpenError> {
     stamp_skill_dirs(&mut out, &library.join("skills"));
     stamp_file(&mut out, &library.join("expected-install.toml"));
     stamp_file(&mut out, &library.join("skill-meta.toml"));
-    stamp_mcp_files(&mut out, &library.join("mcp"));
     for agent in &profile.agents {
         out.push_str("agent ");
         out.push_str(&agent.id);
@@ -251,18 +238,6 @@ pub fn catalog_stamp(paths: &OpenPaths) -> Result<String, OpenError> {
             out.push('\n');
             stamp_skill_dirs(&mut out, Path::new(&slot.path));
         }
-    }
-    for client in &profile.mcp_clients {
-        out.push_str("mcp ");
-        out.push_str(&client.id);
-        out.push(' ');
-        out.push_str(&client.display_name);
-        out.push(' ');
-        out.push_str(&client.config_path);
-        out.push(' ');
-        out.push_str(&client.format);
-        out.push('\n');
-        stamp_file(&mut out, Path::new(&client.config_path));
     }
     Ok(out)
 }
@@ -301,34 +276,6 @@ fn stamp_skill_dirs(out: &mut String, dir: &Path) {
     }
 }
 
-fn stamp_mcp_files(out: &mut String, dir: &Path) {
-    out.push_str("mcpdir ");
-    out.push_str(&dir.to_string_lossy());
-    out.push('\n');
-    let mut rows = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if !name.ends_with(".json") {
-            continue;
-        }
-        let (modified, len) = file_mtime_len(&path);
-        rows.push(format!("{name}\t{modified}\t{len}"));
-    }
-    rows.sort();
-    for row in rows {
-        out.push_str(&row);
-        out.push('\n');
-    }
-}
 
 fn stamp_file(out: &mut String, path: &Path) {
     out.push_str("file ");
@@ -473,10 +420,7 @@ mod tests {
             .unwrap_or_else(|_| "localhost".to_string())
     }
 
-    fn assert_no_network_or_git_or_counts(library: &Path, program_dir: &Path) {
-        assert!(!library.join("prompt-counts.toml").exists());
-        assert!(!library.join("prompts").exists());
-        assert!(!library.join("rules").exists());
+    fn assert_no_network_or_git(library: &Path, program_dir: &Path) {
         assert!(!library.join(".git").exists());
         assert!(!program_dir.join(".git").exists());
         let _ = program_dir;
@@ -505,7 +449,7 @@ mod tests {
 
         // Profile lives in config_dir, never inside the library.
         assert!(!expected_library.join("profile.toml").exists());
-        assert_no_network_or_git_or_counts(&expected_library, program.path());
+        assert_no_network_or_git(&expected_library, program.path());
     }
 
     #[test]
@@ -544,7 +488,7 @@ mod tests {
             .collect();
         assert_eq!(children.len(), 1);
         assert_eq!(children[0], "data");
-        assert_no_network_or_git_or_counts(Path::new(&first.library_path), program.path());
+        assert_no_network_or_git(Path::new(&first.library_path), program.path());
     }
 
     #[test]
@@ -583,7 +527,7 @@ mod tests {
         assert_eq!(opened.library_path, expected.to_string_lossy());
         assert_eq!(opened.library_skill_count, 0);
         assert!(!program.path().join("data").exists());
-        assert_no_network_or_git_or_counts(custom_library.path(), program.path());
+        assert_no_network_or_git(custom_library.path(), program.path());
     }
 
     #[test]
@@ -668,25 +612,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn open_scrubs_retired_prompt_and_rule_artifacts() {
-        let config = tempfile::tempdir().unwrap();
-        let program = tempfile::tempdir().unwrap();
-        let paths = OpenPaths::new(config.path().to_path_buf(), program.path().to_path_buf());
-        let opened = open_app(&paths).unwrap();
-        let library = PathBuf::from(&opened.library_path);
-        fs::create_dir_all(library.join("prompts")).unwrap();
-        fs::write(library.join("prompts").join("old.md"), "x\n").unwrap();
-        fs::create_dir_all(library.join("rules")).unwrap();
-        fs::write(library.join("rules").join("old.md"), "y\n").unwrap();
-        fs::write(library.join("prompt-counts.toml"), "\"old.md\" = 1\n").unwrap();
-        fs::write(paths.config_dir.join("search-index.sqlite"), b"sqlite").unwrap();
-
-        let again = open_app(&paths).unwrap();
-        assert_eq!(again.page, "skills");
-        assert!(!library.join("prompts").exists());
-        assert!(!library.join("rules").exists());
-        assert!(!library.join("prompt-counts.toml").exists());
-        assert!(!paths.config_dir.join("search-index.sqlite").exists());
-    }
 }

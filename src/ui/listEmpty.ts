@@ -4,7 +4,7 @@ export function listEmptyKind(opts: {
   itemCount: number;
   visibleCount: number;
   registeredCount: number;
-  kind: "skill-library" | "mcp-library" | "skill-agent" | "mcp-client";
+  kind: "skill-library" | "skill-agent";
 }): "loading" | "no-agents" | "empty-library" | "no-match" | "empty-slot" | null {
   if (opts.loading) {
     return "loading";
@@ -15,7 +15,7 @@ export function listEmptyKind(opts: {
   if (opts.itemCount > 0) {
     return "no-match";
   }
-  if (opts.kind === "skill-library" || opts.kind === "mcp-library") {
+  if (opts.kind === "skill-library") {
     if (opts.registeredCount === 0) {
       return "no-agents";
     }
@@ -26,7 +26,6 @@ export function listEmptyKind(opts: {
 
 export function listEmptyCopy(
   kind: ReturnType<typeof listEmptyKind>,
-  page: "skill" | "mcp",
 ): { title: string; sub?: string; action?: string } | null {
   if (!kind) {
     return null;
@@ -36,35 +35,24 @@ export function listEmptyCopy(
   }
   if (kind === "no-match") {
     return {
-      title: page === "skill" ? "没有匹配的 skill。试试清空搜索或换筛选。" : "没有匹配的 MCP。试试清空搜索或换筛选。",
+      title: "没有匹配的 skill。试试清空搜索或换筛选。",
     };
   }
   if (kind === "no-agents") {
-    return page === "skill"
-      ? {
-          title: "尚未登记 Agent。",
-          sub: "先登记这台电脑上的 Agent，才能对照安装状态。库里的 skill 仍会列在这里。",
-          action: "去设置登记 Agent",
-        }
-      : {
-          title: "尚未登记客户端。",
-          sub: "先登记 MCP 客户端，才能对照安装状态。库里的 server 仍会列在这里。",
-          action: "去设置登记客户端",
-        };
+    return {
+      title: "尚未登记 Agent。",
+      sub: "先登记这台电脑上的 Agent，才能对照安装状态。库里的 skill 仍会列在这里。",
+      action: "去设置登记 Agent",
+    };
   }
   if (kind === "empty-library") {
-    return page === "skill"
-      ? {
-          title: "库里还没有 skill。",
-          sub: "从某个 Agent 保存到技能库，或新建一份。",
-          action: "新建 skill",
-        }
-      : {
-          title: "库里还没有 MCP。",
-          sub: "先登记客户端，再把客户端上的定义保存到 MCP 库。",
-        };
+    return {
+      title: "库里还没有 skill。",
+      sub: "从某个 Agent 保存到技能库，或新建一份。",
+      action: "新建 skill",
+    };
   }
   return {
-    title: page === "skill" ? "这个 Agent 里还没有 skill。" : "这个客户端还没有 MCP。",
+    title: "这个 Agent 里还没有 skill。",
   };
 }

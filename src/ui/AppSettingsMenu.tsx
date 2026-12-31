@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { THEME_OPTIONS, type ThemePreference } from "./theme";
 
-export type SettingsTab = "machine" | "sync" | "agent" | "mcp";
+export type SettingsTab = "machine" | "sync" | "agent";
 
 type Props = {
   themePreference: ThemePreference;

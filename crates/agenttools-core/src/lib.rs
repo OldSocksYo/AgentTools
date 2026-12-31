@@ -3,12 +3,10 @@
 //!
 //! Library layout (subdirs may be absent until a use case writes them):
 //! - `{library}/skills/` — skill bodies
-//! - `{library}/mcp/` — MCP server bodies (one JSON file per server)
 
 mod agent;
 mod dedupe;
 mod hotkey;
-mod mcp;
 mod open;
 mod profile;
 mod skill;
@@ -54,26 +52,12 @@ pub use skills_cli::{
 pub use hotkey::{
     activation_focus_skills, hotkey_is_recorded, read_hotkey, set_hotkey, FocusExistingSkills,
 };
-pub use mcp::{
-    adopt_mcp_from_client, copy_mcp, copy_mcp_overwrite, delete_mcp_from_client,
-    delete_mcp_from_client_with_credentials, delete_mcp_from_library,
-    delete_mcp_from_library_with_credentials, import_mcp, import_mcp_many, install_mcp,
-    install_mcp_many, mcp_preset_offers, mcp_secret_account_key, migrate_mcp,
-    overwrite_mcp_from_library, preview_delete_mcp, preview_delete_mcp_from_library, read_mcp_copy_diff,
-    read_mcp_diff,
-    list_mcp_secret_keys, register_mcp_client, scan_mcp, scan_mcp_with_credentials,
-    set_mcp_expected_install, set_mcp_ignored, set_mcp_secrets,
-    unregister_mcp_client, CopyMcpResult,
-    DeleteLibraryMcpPreview, DeleteMcpPreview, McpClientRegistration, McpClientScan, McpDiffSides,
-    McpEntry, McpGroup, McpPage, McpPresetOffer, McpServerBody,
-};
 pub use open::{
     catalog_stamp, library_path, library_place, open_app, set_library_path, set_machine_name,
     OpenError, OpenPaths, OpenedApp, OpenedLibraryPlace,
 };
 pub use profile::{
-    IgnoredMcp, IgnoredSkill, MachineProfile, RegisteredAgent, RegisteredMcpClient, RegisteredSlot,
-    SyncMode, WebDavTier,
+    IgnoredSkill, MachineProfile, RegisteredAgent, RegisteredSlot, SyncMode, WebDavTier,
 };
 pub use skill_dir::{
     looks_like_dir_template, resolve_dir_template, resolve_file_template,

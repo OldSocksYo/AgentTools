@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import McpClientRegister from "./mcp/McpClientRegister";
 import { pickDirectory } from "./pickPath";
-import type { McpPage } from "./mcp/types";
 import AgentRegister from "./skills/AgentRegister";
 import type { SkillPage } from "./skills/types";
 import { THEME_OPTIONS, type ThemePreference } from "./ui/theme";
@@ -44,7 +42,7 @@ type Props = {
   themePreference: ThemePreference;
   onThemePreference: (preference: ThemePreference) => void;
   onClose: () => void;
-  initialTab?: "machine" | "sync" | "agent" | "mcp";
+  initialTab?: "machine" | "sync" | "agent";
 };
 
 /** Turn a keydown into a stable accelerator string (e.g. Ctrl+Shift+P). */
@@ -171,8 +169,7 @@ export default function SyncSettings({
   const [recording, setRecording] = useState(false);
   const [hotkeySaving, setHotkeySaving] = useState(false);
   const [skillPage, setSkillPage] = useState<SkillPage | null>(null);
-  const [mcpPage, setMcpPage] = useState<McpPage | null>(null);
-  const [tab, setTab] = useState<"machine" | "sync" | "agent" | "mcp">(initialTab);
+  const [tab, setTab] = useState<"machine" | "sync" | "agent">(initialTab);
   const [machineDraft, setMachineDraft] = useState(machineName);
   const [machineSaving, setMachineSaving] = useState(false);
   const recordRef = useRef<HTMLButtonElement>(null);
@@ -190,11 +187,10 @@ export default function SyncSettings({
     let cancelled = false;
     (async () => {
       try {
-        const [view, savedHotkey, scanned, mcpScanned, remote] = await Promise.all([
+        const [view, savedHotkey, scanned, remote] = await Promise.all([
           invoke<SyncSettingsView>("read_sync_settings"),
           invoke<string>("read_hotkey"),
           invoke<SkillPage>("scan_skills", { nameQuery: "" }),
-          invoke<McpPage>("scan_mcp", { nameQuery: "" }),
           invoke<string>("read_git_remote"),
         ]);
         if (!cancelled) {
@@ -208,7 +204,6 @@ export default function SyncSettings({
           setGitRemoteDraft(remote);
           setHotkey(savedHotkey);
           setSkillPage(scanned);
-          setMcpPage(mcpScanned);
           onStatusChange(view.statusLabel, view.mode, view.webdavUrl ?? "", remote);
           onGitRemoteChange(remote);
           onError(null);
@@ -414,7 +409,6 @@ export default function SyncSettings({
                 ["machine", "本机"],
                 ["sync", "同步"],
                 ["agent", "Agent"],
-                ["mcp", "MCP"],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -652,20 +646,6 @@ export default function SyncSettings({
               page={skillPage}
               onRegistered={(result) => {
                 setSkillPage(result);
-                onListsChanged();
-              }}
-              onError={onError}
-            />
-          </section>
-          ) : null}
-
-          {tab === "mcp" ? (
-          <section className="settings-card">
-            <h3 className="settings-section-title">已登记 MCP 客户端</h3>
-            <McpClientRegister
-              page={mcpPage}
-              onRegistered={(result) => {
-                setMcpPage(result);
                 onListsChanged();
               }}
               onError={onError}

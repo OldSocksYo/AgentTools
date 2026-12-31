@@ -6,43 +6,29 @@ mod window_state;
 
 use agenttools_core::{
     activation_focus_skills, adopt_from_slot as core_adopt_from_slot,
-    adopt_skills as core_adopt_skills,
-    adopt_mcp_from_client as core_adopt_mcp_from_client,
-    apply_upgradable as core_apply_upgradable,
+    adopt_skills as core_adopt_skills, apply_upgradable as core_apply_upgradable,
     check_skill_updates as core_check_skill_updates,
-    cleanup_duplicates as core_cleanup_duplicates,
-    copy_mcp as core_copy_mcp, copy_mcp_overwrite as core_copy_mcp_overwrite,
-    copy_skills as core_copy_skills, copy_skills_overwrite as core_copy_skills_overwrite,
+    cleanup_duplicates as core_cleanup_duplicates, copy_skills as core_copy_skills,
+    copy_skills_overwrite as core_copy_skills_overwrite,
     delete_library_skills as core_delete_library_skills,
-    delete_mcp_from_client_with_credentials as core_delete_mcp_from_client_with_credentials,
-    delete_mcp_from_library_with_credentials as core_delete_mcp_from_library_with_credentials,
     delete_slot_skills as core_delete_slot_skills,
     find_skill_duplicates as core_find_skill_duplicates, hotkey_is_recorded,
-    import_mcp_many as core_import_mcp_many,
     import_all_local_skills as core_import_all_local_skills,
-    import_skills as core_import_skills,
-    import_skill_folder as core_import_skill_folder,
+    import_skills as core_import_skills, import_skill_folder as core_import_skill_folder,
     create_blank_skill as core_create_blank_skill,
     preview_import_all_local_skills as core_preview_import_all_local_skills,
-    install_mcp as core_install_mcp, install_mcp_many as core_install_mcp_many,
     install_skill as core_install_skill, install_skill_to_slots as core_install_skill_to_slots,
     list_skill_copy_diff_files as core_list_skill_copy_diff_files,
     list_skill_diff_files as core_list_skill_diff_files,
     catalog_stamp as core_catalog_stamp, library_path as core_library_path,
-    note_library_saved as core_note_library_saved,
-    open_app as core_open_app,
+    note_library_saved as core_note_library_saved, open_app as core_open_app,
     seed_existing_agent_presets as core_seed_existing_agent_presets,
-    set_library_path as core_set_library_path,
-    set_machine_name as core_set_machine_name,
+    set_library_path as core_set_library_path, set_machine_name as core_set_machine_name,
     overwrite_from_library as core_overwrite_from_library,
-    overwrite_mcp_from_library as core_overwrite_mcp_from_library,
     preview_dedupe_cleanup as core_preview_dedupe_cleanup,
     preview_delete_library_skills as core_preview_delete_library_skills,
-    preview_delete_mcp as core_preview_delete_mcp,
-    preview_delete_mcp_from_library as core_preview_delete_mcp_from_library,
     preview_delete_slot_skills as core_preview_delete_slot_skills,
-    read_hotkey as core_read_hotkey, read_mcp_copy_diff as core_read_mcp_copy_diff,
-    read_mcp_diff as core_read_mcp_diff,
+    read_hotkey as core_read_hotkey,
     read_skill_copy_diff_file as core_read_skill_copy_diff_file,
     read_skill_diff_file as core_read_skill_diff_file,
     read_skill_preview as core_read_skill_preview,
@@ -52,41 +38,26 @@ use agenttools_core::{
     add_agent_dir_template as core_add_agent_dir_template,
     looks_like_dir_template, register_agent as core_register_agent,
     set_agent_also_reads as core_set_agent_also_reads,
-    register_mcp_client as core_register_mcp_client,
     remove_agent_dir_template as core_remove_agent_dir_template,
-    remove_agent_slot as core_remove_agent_slot, resolve_unique_file_template,
-    unregister_agent as core_unregister_agent,
-    unregister_mcp_client as core_unregister_mcp_client,
+    remove_agent_slot as core_remove_agent_slot, unregister_agent as core_unregister_agent,
     run_due_sync as core_run_due_sync, save_webdav_settings as core_save_webdav_settings,
-    scan_mcp_with_credentials as core_scan_mcp_with_credentials,
-    list_mcp_secret_keys as core_list_mcp_secret_keys,
-    set_mcp_secrets as core_set_mcp_secrets,
     list_library_conflict_paths as core_list_library_conflict_paths,
-    scan_skills as core_scan_skills,
-    set_expected_install as core_set_expected_install,
+    scan_skills as core_scan_skills, set_expected_install as core_set_expected_install,
     set_skill_dir_templates as core_set_skill_dir_templates,
-    set_skill_meta as core_set_skill_meta,
-    set_skill_starred as core_set_skill_starred,
+    set_skill_meta as core_set_skill_meta, set_skill_starred as core_set_skill_starred,
     set_skills_ignored as core_set_skills_ignored,
     skill_dir_template_status as core_skill_dir_template_status,
-    set_hotkey as core_set_hotkey, set_mcp_expected_install as core_set_mcp_expected_install,
-    set_mcp_ignored as core_set_mcp_ignored,
-    set_sync_mode as core_set_sync_mode, agent_slot_path as core_agent_slot_path,
+    set_hotkey as core_set_hotkey, set_sync_mode as core_set_sync_mode,
+    agent_slot_path as core_agent_slot_path,
     merge_skill_lock_from_peer as core_merge_skill_lock_from_peer,
-    repair_skill_lock as core_repair_skill_lock,
-    upgrade_skills as core_upgrade_skills,
-    webdav_credential_key, AgentRegistration, CopyMcpResult, CopySkillsResult, CredentialStore,
-    DedupeCleanupPreview, DedupeKeepChoice, DeleteLibraryMcpPreview, DeleteLibrarySkillsPreview,
-    DeleteMcpPreview, DeleteSkillsPreview, DuplicateGroup,
-    MachineProfile,
-    McpClientRegistration, McpDiffSides, McpPage, OpenPaths, OpenedApp, OpenedLibraryPlace,
+    repair_skill_lock as core_repair_skill_lock, upgrade_skills as core_upgrade_skills,
+    webdav_credential_key, AgentRegistration, CopySkillsResult, CredentialStore,
+    DedupeCleanupPreview, DedupeKeepChoice, DeleteLibrarySkillsPreview, DeleteSkillsPreview,
+    DuplicateGroup, MachineProfile, OpenPaths, OpenedApp, OpenedLibraryPlace,
     ImportAllLocalPreview, ImportAllLocalResult, SkillDiffSides, SkillDirTemplateStatus,
-    SkillLockRepairResult, SkillPage,
-    SkillPreview, SkillUpdateCheck, SkillUpgradeResult, SyncIdleState,
-    SyncMode,
-    SyncSettingsView, SystemSkillsCli, WebDavTier, GitBackend,
+    SkillLockRepairResult, SkillPage, SkillPreview, SkillUpdateCheck, SkillUpgradeResult,
+    SyncIdleState, SyncMode, SyncSettingsView, SystemSkillsCli, WebDavTier, GitBackend,
 };
-use std::collections::BTreeMap;
 use credentials::SystemCredentials;
 use git_backend::SystemGit;
 use std::path::{Path, PathBuf};
@@ -115,7 +86,7 @@ fn local_time_label() -> String {
 
 fn open_paths() -> Result<OpenPaths, String> {
     // Package is portable; library defaults to `<exe_dir>/data` (sync the whole folder).
-    // Machine profile stays in %APPDATA% so each PC keeps its own Agent/MCP paths.
+    // Machine profile stays in %APPDATA% so each PC keeps its own Agent paths.
     let program_dir = portable::program_dir()?;
     let config_dir = portable::machine_config_dir()?;
     Ok(OpenPaths::portable_package(config_dir, program_dir))
@@ -125,10 +96,6 @@ fn home_dir() -> Result<PathBuf, String> {
     dirs::home_dir().ok_or_else(|| "could not resolve home directory".to_string())
 }
 
-/// Windows `%APPDATA%` (Roaming). Used for Qoder MCP preset path resolution.
-fn appdata_dir() -> Result<PathBuf, String> {
-    dirs::config_dir().ok_or_else(|| "could not resolve appdata / config directory".to_string())
-}
 
 fn mark_library_saved(state: &AppSyncState) {
     if let Ok(mut idle) = state.idle.lock() {
@@ -395,19 +362,6 @@ fn find_skill_roots(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-#[tauri::command]
-fn list_mcp_secret_keys(server_name: String) -> Result<Vec<String>, String> {
-    core_list_mcp_secret_keys(&open_paths()?, &server_name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn set_mcp_secrets(server_name: String, secrets: BTreeMap<String, String>) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_set_mcp_secrets(&open_paths()?, &mut creds, &server_name, &secrets)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn resolve_conflict_reveal_path(library: &Path, raw: &Path) -> PathBuf {
     if raw.is_absolute() {
         raw.to_path_buf()
@@ -716,16 +670,6 @@ fn set_skills_ignored(
 }
 
 #[tauri::command]
-fn set_mcp_ignored(
-    client_id: String,
-    server_names: Vec<String>,
-    ignored: bool,
-) -> Result<(), String> {
-    core_set_mcp_ignored(&open_paths()?, &client_id, &server_names, ignored)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn install_skill(slot_path: String, skill_name: String) -> Result<(), String> {
     core_install_skill(&open_paths()?, &slot_path, &skill_name).map_err(|e| e.to_string())
 }
@@ -924,204 +868,6 @@ fn delete_library_skills(
     skill_names: Vec<String>,
 ) -> Result<(), String> {
     core_delete_library_skills(&open_paths()?, &skill_names).map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(())
-}
-
-#[tauri::command]
-fn register_mcp_client(mut registration: McpClientRegistration) -> Result<(), String> {
-    if looks_like_dir_template(&registration.config_path) {
-        registration.config_path =
-            resolve_unique_file_template(&home_dir()?, &registration.config_path)?;
-    }
-    core_register_mcp_client(&open_paths()?, registration).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn unregister_mcp_client(client_id: String) -> Result<(), String> {
-    core_unregister_mcp_client(&open_paths()?, &client_id).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn scan_mcp(name_query: String) -> Result<McpPage, String> {
-    let creds = SystemCredentials::new();
-    core_scan_mcp_with_credentials(
-        &open_paths()?,
-        &home_dir()?,
-        &appdata_dir()?,
-        &name_query,
-        Some(&creds),
-    )
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn import_mcp_many(
-    state: State<'_, AppSyncState>,
-    client_id: String,
-    server_names: Vec<String>,
-    agent_ids: Vec<String>,
-    machines: Vec<String>,
-) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_import_mcp_many(
-        &open_paths()?,
-        &mut creds,
-        &client_id,
-        &server_names,
-        &agent_ids,
-        &machines,
-    )
-    .map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(())
-}
-
-#[tauri::command]
-fn set_mcp_expected_install(
-    state: State<'_, AppSyncState>,
-    server_name: String,
-    agent_ids: Vec<String>,
-    machines: Vec<String>,
-) -> Result<(), String> {
-    core_set_mcp_expected_install(&open_paths()?, &server_name, &agent_ids, &machines)
-        .map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(())
-}
-
-#[tauri::command]
-fn install_mcp(client_id: String, server_name: String) -> Result<(), String> {
-    let creds = SystemCredentials::new();
-    core_install_mcp(&open_paths()?, &creds, &client_id, &server_name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn install_mcp_many(server_name: String, client_ids: Vec<String>) -> Result<(), String> {
-    let creds = SystemCredentials::new();
-    core_install_mcp_many(&open_paths()?, &creds, &server_name, &client_ids)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn overwrite_mcp_from_library(client_id: String, server_name: String) -> Result<(), String> {
-    let creds = SystemCredentials::new();
-    core_overwrite_mcp_from_library(&open_paths()?, &creds, &client_id, &server_name)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn adopt_mcp_from_client(
-    state: State<'_, AppSyncState>,
-    client_id: String,
-    server_name: String,
-) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_adopt_mcp_from_client(&open_paths()?, &mut creds, &client_id, &server_name)
-        .map_err(|e| e.to_string())?;
-    mark_library_saved(&state);
-    Ok(())
-}
-
-#[tauri::command]
-fn copy_mcp(
-    source_client_id: String,
-    server_names: Vec<String>,
-    target_client_id: String,
-) -> Result<CopyMcpResult, String> {
-    let mut creds = SystemCredentials::new();
-    core_copy_mcp(
-        &open_paths()?,
-        &mut creds,
-        &source_client_id,
-        &server_names,
-        &target_client_id,
-    )
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn copy_mcp_overwrite(
-    source_client_id: String,
-    server_names: Vec<String>,
-    target_client_id: String,
-) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_copy_mcp_overwrite(
-        &open_paths()?,
-        &mut creds,
-        &source_client_id,
-        &server_names,
-        &target_client_id,
-    )
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn read_mcp_diff(client_id: String, server_name: String) -> Result<McpDiffSides, String> {
-    core_read_mcp_diff(&open_paths()?, &client_id, &server_name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn read_mcp_copy_diff(
-    source_client_id: String,
-    target_client_id: String,
-    server_name: String,
-) -> Result<McpDiffSides, String> {
-    core_read_mcp_copy_diff(
-        &open_paths()?,
-        &source_client_id,
-        &target_client_id,
-        &server_name,
-    )
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn preview_delete_mcp(
-    client_id: String,
-    server_names: Vec<String>,
-) -> Result<DeleteMcpPreview, String> {
-    core_preview_delete_mcp(&open_paths()?, &client_id, &server_names).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn delete_mcp_from_client(
-    state: State<'_, AppSyncState>,
-    client_id: String,
-    server_names: Vec<String>,
-    also_delete_library: bool,
-) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_delete_mcp_from_client_with_credentials(
-        &open_paths()?,
-        &mut creds,
-        &client_id,
-        &server_names,
-        also_delete_library,
-    )
-    .map_err(|e| e.to_string())?;
-    if also_delete_library {
-        mark_library_saved(&state);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn preview_delete_mcp_from_library(
-    server_names: Vec<String>,
-) -> Result<DeleteLibraryMcpPreview, String> {
-    core_preview_delete_mcp_from_library(&open_paths()?, &server_names).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn delete_mcp_from_library(
-    state: State<'_, AppSyncState>,
-    server_names: Vec<String>,
-) -> Result<(), String> {
-    let mut creds = SystemCredentials::new();
-    core_delete_mcp_from_library_with_credentials(&open_paths()?, &mut creds, &server_names)
-        .map_err(|e| e.to_string())?;
     mark_library_saved(&state);
     Ok(())
 }
@@ -1426,8 +1172,6 @@ pub fn run() {
             import_skill_zip,
             export_skill_zip,
             create_blank_skill,
-            list_mcp_secret_keys,
-            set_mcp_secrets,
             list_sync_conflicts,
             update_tray_status,
             register_agent,
@@ -1446,7 +1190,6 @@ pub fn run() {
             skill_dir_template_status,
             set_skill_dir_templates,
             set_skills_ignored,
-            set_mcp_ignored,
             install_skill,
             install_skill_to_slots,
             list_skill_diff_files,
@@ -1473,23 +1216,6 @@ pub fn run() {
             repair_skill_lock,
             merge_skill_lock_from_peer,
             scan_skills_with_upgradable,
-            register_mcp_client,
-            unregister_mcp_client,
-            scan_mcp,
-            import_mcp_many,
-            set_mcp_expected_install,
-            install_mcp,
-            install_mcp_many,
-            overwrite_mcp_from_library,
-            adopt_mcp_from_client,
-            copy_mcp,
-            copy_mcp_overwrite,
-            read_mcp_diff,
-            read_mcp_copy_diff,
-            preview_delete_mcp,
-            delete_mcp_from_client,
-            preview_delete_mcp_from_library,
-            delete_mcp_from_library,
             read_sync_settings,
             set_sync_mode,
             save_webdav_settings,

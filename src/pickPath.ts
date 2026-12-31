@@ -13,22 +13,6 @@ export async function pickDirectory(title: string): Promise<string | null> {
   return null;
 }
 
-/** Native file picker for MCP config files; returns absolute path or null. */
-export async function pickMcpConfigFile(title: string): Promise<string | null> {
-  const selected = await open({
-    multiple: false,
-    title,
-    filters: [
-      { name: "MCP 配置", extensions: ["json", "toml"] },
-      { name: "全部文件", extensions: ["*"] },
-    ],
-  });
-  if (typeof selected === "string" && selected.length > 0) {
-    return selected;
-  }
-  return null;
-}
-
 /** Native file picker for a skill zip; returns absolute path or null. */
 export async function pickSkillZipFile(title: string): Promise<string | null> {
   const selected = await open({

@@ -3,7 +3,7 @@ export type DiffLine = {
   text: string;
 };
 
-/** Line-oriented LCS diff. Fine for skill/MCP text sizes. */
+/** Line-oriented LCS diff. Fine for skill text sizes. */
 export function diffLines(left: string, right: string): DiffLine[] {
   const a = splitLines(left);
   const b = splitLines(right);

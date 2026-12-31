@@ -4,10 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import AppStatus, { type StatusNotice, type StatusTone } from "./AppStatus";
 import { formatInvokeError } from "./formatError";
-import McpPage from "./McpPage";
 import SkillsPage from "./SkillsPage";
 import SyncSettings, { type LibraryPlaceInfo, type SyncMode } from "./SyncSettings";
-import type { McpPage as McpPageData } from "./mcp/types";
 import { globalSearchSkillWhere } from "./skills/rowKey";
 import type { SkillPage } from "./skills/types";
 import { resolveConflictRevealPath } from "./ui/conflictPath";
@@ -21,8 +19,6 @@ import {
   writeThemePreference,
   type ThemePreference,
 } from "./ui/theme";
-
-type AppPage = "skills" | "mcp";
 
 type OpenedApp = LibraryPlaceInfo & {
   windowTitle: string;
@@ -38,12 +34,10 @@ type ManualSyncResult = {
 };
 
 type GlobalHit = {
-  page: AppPage;
   name: string;
   where: string;
   agentId?: string;
   slotPath?: string;
-  clientId?: string;
 };
 
 export type PageFocusHit = GlobalHit;
@@ -83,7 +77,6 @@ export default function App() {
   const [notices, setNotices] = useState<StatusNotice[]>([]);
   const noticeIdRef = useRef(0);
   const [progress, setProgress] = useState<string | null>(null);
-  const [page, setPage] = useState<AppPage>("skills");
   const [showSyncSettings, setShowSyncSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("machine");
   const [syncStatus, setSyncStatus] = useState("不同步");
@@ -99,7 +92,6 @@ export default function App() {
   const [watchCatalog, setWatchCatalog] = useState(false);
   const stampRef = useRef<string | null>(null);
   const [skillInboxCount, setSkillInboxCount] = useState(0);
-  const [mcpInboxCount, setMcpInboxCount] = useState(0);
   const [conflictFiles, setConflictFiles] = useState<string[] | null>(null);
   const [globalQuery, setGlobalQuery] = useState("");
   const [globalHits, setGlobalHits] = useState<GlobalHit[] | null>(null);
@@ -221,7 +213,6 @@ export default function App() {
         setSyncMode(settings.mode);
         setWebdavUrl(settings.webdavUrl ?? "");
         setGitRemoteUrl(remote);
-        setPage("skills");
         if (result.syncMessage) {
           const id = ++noticeIdRef.current;
           setNotices([
@@ -264,7 +255,7 @@ export default function App() {
     }
   }, []);
 
-  // Library files and agent/MCP registration change without a restart.
+  // Library files and agent registration change without a restart.
   useEffect(() => {
     if (!watchCatalog) {
       return;
@@ -350,14 +341,13 @@ export default function App() {
   }, [pushNotice]);
 
   useEffect(() => {
-    const pending = skillInboxCount + mcpInboxCount;
     void invoke("update_tray_status", {
-      pending,
+      pending: skillInboxCount,
       syncStatus,
     }).catch(() => {
       // Tray may be unavailable in tests or before setup.
     });
-  }, [mcpInboxCount, skillInboxCount, syncStatus]);
+  }, [skillInboxCount, syncStatus]);
 
   useEffect(() => {
     if (!syncStatus.includes("冲突")) {
@@ -409,17 +399,14 @@ export default function App() {
       return;
     }
     try {
-      const [skills, mcp] = await Promise.all([
-        invoke<SkillPage>("scan_skills", { nameQuery: needle }),
-        invoke<McpPageData>("scan_mcp", { nameQuery: needle }),
-      ]);
+      const skills = await invoke<SkillPage>("scan_skills", { nameQuery: needle });
       const hits: GlobalHit[] = [];
       for (const row of skills.librarySkills ?? []) {
         if (
           row.name.toLowerCase().includes(needle.toLowerCase()) ||
           (row.description ?? "").toLowerCase().includes(needle.toLowerCase())
         ) {
-          hits.push({ page: "skills", name: row.name, where: "技能库" });
+          hits.push({ name: row.name, where: "技能库" });
         }
       }
       for (const agent of skills.agents) {
@@ -444,7 +431,6 @@ export default function App() {
                 (skill.description ?? "").toLowerCase().includes(needle.toLowerCase())
               ) {
                 hits.push({
-                  page: "skills",
                   name: skill.name,
                   where: globalSearchSkillWhere(
                     agent.displayName,
@@ -455,25 +441,6 @@ export default function App() {
                   slotPath: slot.path,
                 });
               }
-            }
-          }
-        }
-      }
-      for (const row of mcp.libraryServers) {
-        if (row.name.toLowerCase().includes(needle.toLowerCase())) {
-          hits.push({ page: "mcp", name: row.name, where: "MCP 库" });
-        }
-      }
-      for (const client of mcp.clients) {
-        for (const group of client.groups) {
-          for (const server of group.servers) {
-            if (server.name.toLowerCase().includes(needle.toLowerCase())) {
-              hits.push({
-                page: "mcp",
-                name: server.name,
-                where: client.displayName,
-                clientId: client.id,
-              });
             }
           }
         }
@@ -491,44 +458,12 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-leading">
           <div className="brand">{brand}</div>
-          <nav className="page-nav page-nav-segment" aria-label="页面">
-            <button
-              type="button"
-              className={page === "skills" ? "page-tab current" : "page-tab"}
-              aria-current={page === "skills" ? "page" : undefined}
-              onClick={() => {
-                if (showSyncSettings) {
-                  void noteStamp();
-                }
-                setShowSyncSettings(false);
-                closeGlobalSearch();
-                setPage("skills");
-              }}
-            >
-              Skill
-            </button>
-            <button
-              type="button"
-              className={page === "mcp" ? "page-tab current" : "page-tab"}
-              aria-current={page === "mcp" ? "page" : undefined}
-              onClick={() => {
-                if (showSyncSettings) {
-                  void noteStamp();
-                }
-                setShowSyncSettings(false);
-                closeGlobalSearch();
-                setPage("mcp");
-              }}
-            >
-              MCP
-            </button>
-          </nav>
         </div>
         <label className="global-search">
           <span className="visually-hidden">全局搜索</span>
           <input
             value={globalQuery}
-            placeholder="搜索库、Agent、客户端"
+            placeholder="搜索库、Agent"
             onChange={(event) => void runGlobalSearch(event.target.value)}
           />
         </label>
@@ -616,17 +551,16 @@ export default function App() {
             </button>
           </div>
           {globalHits.length === 0 ? (
-            <p className="empty">没有匹配的 skill 或 MCP。</p>
+            <p className="empty">没有匹配的 skill。</p>
           ) : (
             <ul className="global-hit-list">
               {globalHits.map((hit, index) => (
-                <li key={`${hit.page}-${hit.where}-${hit.name}-${index}`}>
+                <li key={`${hit.where}-${hit.name}-${index}`}>
                   <button
                     type="button"
                     className="btn ghost"
                     onClick={() => {
                       setShowSyncSettings(false);
-                      setPage(hit.page);
                       setGlobalHits(null);
                       setGlobalQuery("");
                       setPageFocusHit(hit);
@@ -635,7 +569,7 @@ export default function App() {
                   >
                     {hit.name}
                     <span className="skill-desc">
-                      {hit.page === "skills" ? "Skill" : "MCP"} · {hit.where}
+                      Skill · {hit.where}
                     </span>
                   </button>
                 </li>
@@ -654,7 +588,7 @@ export default function App() {
 
       <main
         className="skills-workspace"
-        hidden={showSyncSettings || page !== "skills" || globalHits !== null}
+        hidden={showSyncSettings || globalHits !== null}
       >
         <SkillsPage
           onError={reportError}
@@ -662,28 +596,12 @@ export default function App() {
           focusSearchNonce={focusSearchNonce}
           scanEpoch={scanEpoch}
           machineName={opened?.machineName ?? ""}
-          active={!showSyncSettings && page === "skills" && globalHits === null}
+          active={!showSyncSettings && globalHits === null}
           libraryPath={opened?.libraryPath ?? ""}
           onOpenSettings={openSettings}
           settingsMenu={renderSettingsMenu()}
           onInboxCount={setSkillInboxCount}
-          focusHit={page === "skills" ? pageFocusHit : null}
-          focusHitNonce={pageFocusNonce}
-        />
-      </main>
-      <main className="skills-workspace" hidden={showSyncSettings || page !== "mcp" || globalHits !== null}>
-        <McpPage
-          onError={reportError}
-          onProgress={reportProgress}
-          focusSearchNonce={focusSearchNonce}
-          scanEpoch={scanEpoch}
-          machineName={opened?.machineName ?? ""}
-          active={!showSyncSettings && page === "mcp" && globalHits === null}
-          libraryPath={opened?.libraryPath ?? ""}
-          onOpenSettings={openSettings}
-          settingsMenu={renderSettingsMenu()}
-          onInboxCount={setMcpInboxCount}
-          focusHit={page === "mcp" ? pageFocusHit : null}
+          focusHit={pageFocusHit}
           focusHitNonce={pageFocusNonce}
         />
       </main>

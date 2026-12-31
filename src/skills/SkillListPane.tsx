@@ -718,7 +718,7 @@ export default function SkillListPane(props: Props) {
               registeredCount: props.registeredCount,
               kind: "skill-library",
             });
-            const empty = listEmptyCopy(emptyKind, "skill");
+            const empty = listEmptyCopy(emptyKind);
             if (empty) {
               return (
                 <div className="empty empty-hero">
