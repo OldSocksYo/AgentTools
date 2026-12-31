@@ -761,12 +761,8 @@ export default function SkillsPage({
 
   useEffect(() => {
     const slotPath = selectedSkill?.slotPath ?? null;
-    if (
-      !selectedSkill ||
-      selectedSkill.source !== "modified" ||
-      view === "library" ||
-      !slotPath
-    ) {
+    // Library「查看差异」also carries slotPath + source=modified without leaving 技能库.
+    if (!selectedSkill || selectedSkill.source !== "modified" || !slotPath) {
       setDiffFiles([]);
       setSelectedDiffPath(null);
       setDiffSides(null);
@@ -819,7 +815,7 @@ export default function SkillsPage({
     [page],
   );
 
-  function openSkill(skill: SkillEntry, source: string) {
+  function openSkill(skill: SkillEntry, source: string, showDiff = false) {
     cancelDrawerClose();
     setSelectedSkill({
       skill,
@@ -829,6 +825,7 @@ export default function SkillsPage({
     });
     setSelectedDiffPath(null);
     setDiffSides(null);
+    setDiffPreview(showDiff);
   }
 
   function openLibrarySkill(row: LibrarySkillRow) {
@@ -839,6 +836,7 @@ export default function SkillsPage({
     });
     setSelectedDiffPath(null);
     setDiffSides(null);
+    setDiffPreview(false);
   }
 
   function toggleLibrarySkill(row: LibrarySkillRow) {
@@ -893,6 +891,7 @@ export default function SkillsPage({
     setSelectedDiffPath(null);
     setDiffSides(null);
     setDiffFiles([]);
+    setDiffPreview(false);
   }, []);
   const {
     entered: drawerEntered,
@@ -1681,12 +1680,19 @@ export default function SkillsPage({
       onError("没有可查看差异的 Agent");
       return;
     }
-    pendingOpenRef.current = {
+    // Stay on 技能库 — switching to Agent remounts the list (jitter) and used to
+    // forget showDiff, so the first click opened content instead of the diff drawer.
+    cancelDrawerClose();
+    const entry = libraryEntryAsSkill(row);
+    setSelectedSkill({
+      skill: { ...entry, slotPath: hit.slotPath },
+      source: "modified",
       agentId: hit.agent.id,
       slotPath: hit.slotPath,
-      name: row.name,
-    };
-    setView({ agentId: hit.agent.id, slotPath: hit.slotPath });
+    });
+    setSelectedDiffPath(null);
+    setDiffSides(null);
+    setDiffPreview(true);
   }
 
   function sourceOfChecked(key: string): string | null {
@@ -2772,8 +2778,7 @@ export default function SkillsPage({
             void installClickedSkill(skill);
           }}
           onDiffSkill={(skill, source) => {
-            openSkill(skill, source);
-            setDiffPreview(true);
+            openSkill(skill, source, true);
           }}
           busy={busy}
           canTransfer={
